@@ -91,6 +91,6 @@ orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief
 
 # 見せる・マージする・片付ける
 手順は references/merge.md。毎回守るのは次の 3 つ。
-- マージは人間の承認を待つのが既定。worker が作業を終えたら worktree を in-review・`--unread` にし、diff を開いて報告し、そこで止まる
+- マージは窓口か担当（coordinator）が行い、深田の承認を待たない。worker の作業を検証し、要るレビューを通したら、そのままマージして片付ける。本番（prod）への反映だけは深田の指示を待つ
 - 完了報告は、要約より先に「確かめたコマンドとその出力」を置き、「決めたこと・置いた仮定」の一覧を付ける
 - マージは、検証とレビューを済ませた commit の SHA を控えて `git merge --ff-only <その SHA>` で行い、取り込んだ worktree は消す（references/cleanup.md）
