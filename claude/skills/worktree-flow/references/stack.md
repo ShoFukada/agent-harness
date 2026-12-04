@@ -7,4 +7,4 @@ worktree-flow skill の SKILL.md から分けた細部。1 つの機能を依存
 - レビューで下の層を直すときは、その層を checkout して commit し、`gh stack rebase --upstack` で上の層に反映する。上の層に下の層の修正を混ぜない
 - worktree のブランチを一番下の層にして `gh stack init <そのブランチ>` で取り込み、上の層は同じ worktree の中で `gh stack add <branch>` する。コマンドと非対話で叩くときの注意は gh-stack skill
 - 既存の PR の上に積むときは、その worktree の worker に `orca orchestration send --to dispatch:<id>` で続きを渡す。worker がもういなければ、その worktree に `orca-launch` で立てる
-- stack のマージは人間が `gh stack merge` で行う。stack が全部マージされるまで worktree を rm しない（stack のローカル状態が worktree と一緒に消える）
+- stack のマージは窓口か担当（coordinator）が `gh stack merge` で行い、深田の承認を待たない。stack が全部マージされるまで worktree を rm しない（stack のローカル状態が worktree と一緒に消える）
