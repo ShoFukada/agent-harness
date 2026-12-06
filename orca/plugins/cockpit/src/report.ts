@@ -1,10 +1,10 @@
 // 状態の CLI（window/state.ts）が出す窓口向けの報告。derive の結果から、hook とメインが読む検査（checks）と 1 行の要約を作る。
-import { missingFields, stageOf, timeOf, unappliedOps, openTidyOps, UNDO_GRACE_MS, unmappedElements, type Card, type CardKind, type CardView, type Cockpit, type TaskShown, type TaskState, type UserLog, type Utterance } from './model.ts'
+import { busyDispatch, isSynthetic, missingFields, stageOf, timeOf, unappliedOps, openTidyOps, UNDO_GRACE_MS, unmappedElements, type Card, type CardKind, type CardView, type Cockpit, type TaskShown, type TaskState, type UserLog, type Utterance } from './model.ts'
 import type { StopReason } from './protocol.ts'
 import { fmtDate, isOver } from './dates.ts'
 import { NAME_MAX, ownerName, streamName, workerName, workspaceNameCheck } from './names.ts'
 import { delegatedScopes } from './rulings-lookup.ts'
-import { basisChanges, countedRow, countsText, currentDispatch, derive, openOutsideWaits, routeProblem, sortedForWaits, type Counts, type DeriveOpts, type JobState, type OrcaFacts, type RequestState } from './state.ts'
+import { basisChanges, countedRow, countsText, currentDispatch, derive, openOutsideWaits, routeProblem, sortedForWaits, type Counts, type Derived, type DeriveOpts, type JobState, type OrcaFacts, type RequestState, type TaskView } from './state.ts'
 import { unreflectedReturns, type AskUnreflected, type Unreflected } from './unreflected.ts'
 
 /**
@@ -74,7 +74,10 @@ export type StateReport = {
     incomplete_requests: { id: string; missing: string[] }[]
     /** 仕分けていない発言の id（R33）。窓口がそのターンのうちに依頼か none に結ぶ。 */
     unsorted: string[]
-    /** 今の Dispatch が済んで Orca のタスクも終わったのに、手書きの state が run のままのタスク。 */
+    /**
+     * 済にし忘れたタスク。今の Dispatch が済んで Orca のタスクも終わったのに手書きの state が run のままのもの（id だけ）と、
+     * 結んだカードが全部閉じたのに済でないもの（「t12（結んだカードが全部閉じた）」の形。closedCardTasks）。
+     */
     stale_tasks: string[]
     /** 線を越えて動いていないタスク（R170）。hook は「task@since」ごとに最初の 1 回だけ窓口に流す（since は動くたびに変わる）。 */
     idle_tasks: { task: string; since: string; hours: number }[]
@@ -126,6 +129,31 @@ export function unsortedNotices(c: Cockpit, notices: Utterance[], done: Set<stri
   const at = notices.findIndex((n) => n.id === c.intake?.notices_through)
   const seen = sortedForWaits(c)
   return notices.filter((n, i) => i > at && n.id && timeOf(n.at) >= from && !seen.has(n.id)).map((n) => n.id!)
+}
+
+export const CARDS_CLOSED = '結んだカードが全部閉じた'
+
+/**
+ * 結んだカード（tasks に持つカード。帳簿から退いたものも）が 1 枚以上あり、その全部が閉じたのに済でないタスク（t208）。12/6 の棚卸しで、
+ * 深田さんが確認を済ませたページのタスクが 2 週間 open のまま残っていたため。judgeTasks が「着手できる」まで落ちたもの（開いたカード・
+ * 解けていない wait・済んでいない after・worker の取り込み待ちや停止が無い）だけを見る。日付の待ちは日が来ても「確かめる日が来た」で
+ * 出るので除く。worker の記録があるものは、Orca で今の Dispatch が終わっていると分かるときだけ出す（担当の受け取りとして読むものも）。
+ */
+export function closedCardTasks(d: Derived, facts: OrcaFacts | undefined): string[] {
+  const cards = new Map<string, CardView[]>()
+  for (const v of d.views) {
+    if (isSynthetic(v.card.id)) continue
+    for (const id of v.card.tasks ?? []) cards.set(id, [...(cards.get(id) ?? []), v])
+  }
+  const idle = (t: TaskView) => {
+    if (!t.task.worker) return true
+    const fact = facts?.dispatches?.[currentDispatch(t.task, facts) ?? '']
+    return !!facts?.dispatches && (!fact || !busyDispatch(fact))
+  }
+  return [...d.tasks.values()]
+    .filter((t) => t.state === 'run' && t.why === 'record' && !t.hold && t.task.wait?.kind !== 'date' && idle(t))
+    .filter((t) => (cards.get(t.task.id) ?? []).length && cards.get(t.task.id)!.every((v) => v.status === 'closed'))
+    .map((t) => `${t.task.id}（${CARDS_CLOSED}）`)
 }
 
 const INTAKE_GRACE_MS = 10 * 60_000
@@ -190,7 +218,10 @@ export function report(c: Cockpit, log: UserLog, archive: Card[], facts: OrcaFac
       incomplete_requests: d.requests.filter((r) => r.missing.length).map((r) => ({ id: r.req.id, missing: r.missing })),
       unsorted: d.unsorted.map((g) => g.id),
       idle_tasks: d.idle.map((x) => ({ task: x.task, since: x.since, hours: x.hours })),
-      stale_tasks: tasks.filter((t) => t.task.state !== 'ok' && t.why === 'intake' && facts?.dispatches?.[currentDispatch(t.task, facts) ?? '']?.taskStatus === 'completed').map((t) => t.task.id),
+      stale_tasks: [
+        ...tasks.filter((t) => t.task.state !== 'ok' && t.why === 'intake' && facts?.dispatches?.[currentDispatch(t.task, facts) ?? '']?.taskStatus === 'completed').map((t) => t.task.id),
+        ...closedCardTasks(d, facts)
+      ],
       loose_tasks: live.filter((t) => !c.streams.some((s) => s.id === t.stream)).map((t) => t.id),
       unknown_phase: live.filter((t) => !stageOf(t.phase)).map((t) => `${t.id}（${t.phase}）`),
       no_form: d.jobs.filter((j) => j.state !== 'done' && !c.streams.find((s) => s.id === j.id)?.form).map((j) => j.id),

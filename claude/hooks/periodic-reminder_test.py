@@ -540,6 +540,9 @@ class Version3Checks(unittest.TestCase):
         self.assertIn("【操縦席】帳簿の直し: incomplete_cards 2 件（v90、p97）・stale_tasks 1 件（t58）・loose_tasks 1 件（t70）・"
                       "unknown_phase 1 件（t66）・no_form 1 件（s9）\n", out)
         self.assertNotIn("u-160", out)  # 帳簿を移すまでは未仕分けを出さない
+        # 結んだカードが全部閉じたタスクは、理由を添えた文字列のまま出す（t208。state.ts の closedCardTasks）
+        out = self.v3_prompt({"stale_tasks": ["t58", "t60（結んだカードが全部閉じた）"]})
+        self.assertIn("stale_tasks 2 件（t58、t60（結んだカードが全部閉じた））", out)
 
     def test_unsorted_utterances_are_named_once_the_switch_is_on_and_the_ledger_is_moved(self):
         out = self.v3_prompt({"unsorted": ["u-160", {"id": "u-161"}]}, COCKPIT_LEDGER_GUARD="1")
