@@ -1792,7 +1792,7 @@ LOGIN = "ログインが要る（Orca のアカウントの画面でログイン
 class SwitchBranchTest(unittest.TestCase):
     """switch() の分岐（切り替えない・--seat に無い・待つ・行き先が無い・往復・切り替える）ごとに、返り値（帯の知らせ・今の席・
     古い席の claude を移さない理由）と、本番と dry_run それぞれの副作用（通知・記録・状態の保存・orca）と表示を固定する。
-    dry_run の帯の知らせは run() が使わないので見ない。"""
+    dry_run の帯の知らせは run() が使わないので、--seat に無い分岐のほかは見ない。"""
 
     @classmethod
     def setUpClass(cls):
@@ -1806,8 +1806,8 @@ class SwitchBranchTest(unittest.TestCase):
         return usage(**dict({"session": 100, "session_reset": self.back}, **kw))
 
     def switch(self, active, readings, state=None, dry_run=False, assume_full=False, seats=(A, B, C), previous=(),
-               select_takes=True):
-        """switch() を 1 回動かし、(返り値, 副作用の列, 表示の行, 呼んだあとの state) を返す。"""
+               select_takes=True, log_fails=False):
+        """switch() を 1 回動かし、(返り値, 副作用の列, 表示の行, 呼んだあとの state) を返す。log_fails なら履歴への追記が OSError で落ちる。"""
         mod, effects = self.mod, []
         self.effects = effects
         accounts = {"claude": {"activeAccountId": active, "accounts": [{"id": i, "email": EMAIL[i], "home": "/seat/" + i[:8]} for i in (C, B, A)]},
@@ -1821,13 +1821,17 @@ class SwitchBranchTest(unittest.TestCase):
                 accounts["claude"]["activeAccountId"] = args[-1]
             return copy.deepcopy(accounts), "", 0
         a = argparse.Namespace(seat=[EMAIL.get(s, s) for s in seats], dry_run=dry_run, assume_full=assume_full)
+        def log(record):
+            effects.append(("log", record))
+            if log_fails:
+                raise OSError("履歴に書けない")
         out = io.StringIO()
         with mock.patch.object(mod.sw, "orca", orca), \
                 mock.patch.object(mod.sw, "notify", lambda texts, title=None: effects.append(("notify", title, texts))), \
                 mock.patch.object(mod.sw, "save", lambda path, data: effects.append(("save", os.path.basename(path), copy.deepcopy(data)))), \
                 mock.patch.object(mod.sw, "load", lambda path, default: {"alerts": list(previous)} if path == mod.STATUS else default), \
                 mock.patch.object(mod.sw, "seat_screens", lambda home: []), \
-                mock.patch.object(mod, "log", lambda record: effects.append(("log", record))), \
+                mock.patch.object(mod, "log", log), \
                 contextlib.redirect_stdout(out):
             got = mod.switch(a, state, accounts, self.now)
         return got, effects, out.getvalue().splitlines(), state
@@ -1869,9 +1873,8 @@ class SwitchBranchTest(unittest.TestCase):
         previous = [{"id": "failover:switched:1", "text": "前の帯"}]
         for dry_run in (False, True):
             got, effects, out, _ = self.switch(A, {A: self.full(), B: usage(), C: usage()}, seats=(B, C), previous=previous, dry_run=dry_run)
-            self.assertEqual((got[1:], effects), ((A, self.full_hold(A)), []))
+            self.assertEqual((got, effects), ((previous, A, self.full_hold(A)), []))
             self.assertEqual(out, ["今の席 %s は --seat に無いので切り替えない。[%s=空き, %s=空き]" % (EMAIL[A], EMAIL[B], EMAIL[C])])
-        self.assertEqual(self.switch(A, {A: self.full(), B: usage(), C: usage()}, seats=(B, C), previous=previous)[0][0], previous)
 
     def test_waits_after_a_switch_until_orca_reads_the_seat_but_a_dry_run_shows_the_switch(self):
         readings = {A: self.full(updated=self.now - 6 * MIN), B: usage(), C: usage()}
@@ -1960,6 +1963,19 @@ class SwitchBranchTest(unittest.TestCase):
                                                  "古い席で動いている claude を、手が空いたものから今の席へ移す（移せないものは帯に出す）" % (EMAIL[A], EMAIL[B]))
             got, effects, out, _ = self.switch(A, readings, dry_run=True)
             self.assertEqual((got[1:], effects), ((B, hold), []))
+
+    def test_a_history_that_cannot_be_written_is_told_again_next_time_but_a_switch_stays_counted(self):
+        # 全部の席が上限: 記録に書けなければ繰り返さない印を残さず、次の回に知らせ直す
+        readings = {A: self.full(), B: self.full(), C: self.full()}
+        with self.assertRaisesRegex(OSError, "履歴に書けない"):
+            self.switch(A, readings, log_fails=True)
+        self.assertEqual([e[0] for e in self.effects], ["notify", "log"])
+        # A → B の切り替え: 記録に書けなくても、切り替えは保存済み（10 分待つ・往復の数えに入る）
+        with self.assertRaisesRegex(OSError, "履歴に書けない"):
+            self.switch(A, {A: self.full(), B: usage(), C: usage()}, log_fails=True)
+        self.assertEqual([e[0] for e in self.effects], ["orca", "orca", "save", "notify", "log"])
+        saved = self.effects[2][2]
+        self.assertEqual((saved["moved_to"], saved["switches"]), ({"id": B, "at": self.now}, [{"at": self.now, "from": A, "to": B}]))
 
     def test_a_select_that_does_not_take_fails_before_saving(self):
         with self.assertRaisesRegex(RuntimeError, "orca account select のあとも席が seat-a@example.com のまま"):
