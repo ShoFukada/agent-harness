@@ -1,5 +1,9 @@
+import argparse
+import contextlib
+import copy
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import re
@@ -1780,6 +1784,197 @@ class UnitTest(unittest.TestCase):
             argv, env = self.mod.proc_args(os.getpid())
             self.assertEqual(env.get("HOME"), os.environ.get("HOME"))
             self.assertTrue(any(a.endswith("account_failover_test.py") for a in argv) or argv)
+
+
+LOGIN = "ログインが要る（Orca のアカウントの画面でログインし直す）"
+
+
+class SwitchBranchTest(unittest.TestCase):
+    """switch() の分岐（切り替えない・--seat に無い・待つ・行き先が無い・往復・切り替える）ごとに、返り値（帯の知らせ・今の席・
+    古い席の claude を移さない理由）と、本番と dry_run それぞれの副作用（通知・記録・状態の保存・orca）と表示を固定する。
+    dry_run の帯の知らせは run() が使わないので見ない。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_module()
+
+    def setUp(self):
+        self.now = now_ms()
+        self.back = self.now + 2 * HOUR
+
+    def full(self, **kw):
+        return usage(**dict({"session": 100, "session_reset": self.back}, **kw))
+
+    def switch(self, active, readings, state=None, dry_run=False, assume_full=False, seats=(A, B, C), previous=(),
+               select_takes=True):
+        """switch() を 1 回動かし、(返り値, 副作用の列, 表示の行, 呼んだあとの state) を返す。"""
+        mod, effects = self.mod, []
+        self.effects = effects
+        accounts = {"claude": {"activeAccountId": active, "accounts": [{"id": i, "email": EMAIL[i], "home": "/seat/" + i[:8]} for i in (C, B, A)]},
+                    "rateLimits": {"claude": dict(readings[active], usageMetadata={"readingAccount": {"accountId": active}}),
+                                   "inactiveClaudeAccounts": [{"accountId": i, "rateLimits": r} for i, r in readings.items() if i != active]}}
+        state = dict({"left": {}, "switches": []}, **copy.deepcopy(state or {}))
+
+        def orca(*args, timeout=30):
+            effects.append(("orca",) + args)
+            if args[:2] == ("account", "select") and select_takes:
+                accounts["claude"]["activeAccountId"] = args[-1]
+            return copy.deepcopy(accounts), "", 0
+        a = argparse.Namespace(seat=[EMAIL.get(s, s) for s in seats], dry_run=dry_run, assume_full=assume_full)
+        out = io.StringIO()
+        with mock.patch.object(mod.sw, "orca", orca), \
+                mock.patch.object(mod.sw, "notify", lambda texts, title=None: effects.append(("notify", title, texts))), \
+                mock.patch.object(mod.sw, "save", lambda path, data: effects.append(("save", os.path.basename(path), copy.deepcopy(data)))), \
+                mock.patch.object(mod.sw, "load", lambda path, default: {"alerts": list(previous)} if path == mod.STATUS else default), \
+                mock.patch.object(mod.sw, "seat_screens", lambda home: []), \
+                mock.patch.object(mod, "log", lambda record: effects.append(("log", record))), \
+                contextlib.redirect_stdout(out):
+            got = mod.switch(a, state, accounts, self.now)
+        return got, effects, out.getvalue().splitlines(), state
+
+    def summary(self, *shown):
+        return ", ".join("%s=%s" % (EMAIL[s], v if v != "上限" else "上限（%s に戻る）" % self.mod.clock(self.back, self.now))
+                         for s, v in zip((A, B, C), shown))
+
+    def full_hold(self, sid):
+        return "今の Claude の席 %s が利用枠の上限なので、古い席の claude を移さない（空きの席へ切り替えたら移す）" % EMAIL[sid]
+
+    def test_stay_keeps_bands_still_due_and_names_seats_it_will_not_switch_to(self):
+        readings = {A: usage(session=10), B: usage(), C: usage(status="error", failure="missing-credentials")}
+        previous = [{"id": "failover:switched:1", "text": "まだ出す", "until": self.now + MIN},
+                    {"id": "failover:switched:0", "text": "期限切れ", "until": self.now - MIN},
+                    {"id": "failover:all-full:", "text": "全部が上限"}, {"id": "failover:converge:term_1", "text": "移せない"}]
+        got, effects, out, _ = self.switch(A, readings, state={"all_full": "failover:all-full:"}, previous=previous)
+        self.assertEqual(got, ([previous[0], {"id": "failover:seat:" + C, "text": "上限に当たっても Claude の席 %s へは切り替えない: %s" % (EMAIL[C], LOGIN)}], A, None))
+        self.assertEqual(effects, [("save", "failover-state.json", {"left": {}, "switches": []})])
+        self.assertEqual(out, [])
+        got, effects, out, _ = self.switch(A, readings, state={"all_full": "failover:all-full:"}, previous=previous, dry_run=True)
+        self.assertEqual((got[1:], effects), ((A, None), []))
+        self.assertEqual(out, ["行き先にできない席: %s は%s" % (EMAIL[C], LOGIN),
+                               "今の席 %s は上限ではない。切り替えない。[%s]" % (EMAIL[A], self.summary("空き", "空き", "使用量不明"))])
+
+    def test_stay_on_a_seat_orca_has_not_read_since_the_switch_holds_then_tells_it_is_blind(self):
+        readings = {A: usage(status="error"), B: usage(), C: usage()}
+        hold = self.mod.unread_text(EMAIL[A], 5 * MIN)
+        for dry_run in (False, True):
+            got, effects, out, _ = self.switch(A, readings, state={"moved_to": {"id": A, "at": self.now - 5 * MIN}}, dry_run=dry_run)
+            self.assertEqual(got[1:], (A, hold))
+        self.assertEqual(out, ["今の席 %s は上限ではない（使用量が読めない）。切り替えない。[%s]" % (EMAIL[A], self.summary("使用量不明", "空き", "空き"))])
+        got, effects, out, _ = self.switch(A, readings, state={"moved_to": {"id": A, "at": self.now - 16 * MIN}})
+        self.assertEqual(got, ([{"id": "failover:blind:" + A, "text": "今の Claude の席 %s の使用量を Orca が読めていない。上限に当たっても自動では切り替えられない"
+                                                                       "（古い席の claude は今の席へ移す）" % EMAIL[A]}], A, None))
+        self.assertEqual([e[0] for e in effects], ["save"])
+
+    def test_a_full_seat_not_in_the_list_is_kept_and_nothing_is_saved(self):
+        previous = [{"id": "failover:switched:1", "text": "前の帯"}]
+        for dry_run in (False, True):
+            got, effects, out, _ = self.switch(A, {A: self.full(), B: usage(), C: usage()}, seats=(B, C), previous=previous, dry_run=dry_run)
+            self.assertEqual((got[1:], effects), ((A, self.full_hold(A)), []))
+            self.assertEqual(out, ["今の席 %s は --seat に無いので切り替えない。[%s=空き, %s=空き]" % (EMAIL[A], EMAIL[B], EMAIL[C])])
+        self.assertEqual(self.switch(A, {A: self.full(), B: usage(), C: usage()}, seats=(B, C), previous=previous)[0][0], previous)
+
+    def test_waits_after_a_switch_until_orca_reads_the_seat_but_a_dry_run_shows_the_switch(self):
+        readings = {A: self.full(updated=self.now - 6 * MIN), B: usage(), C: usage()}
+        state = {"switches": [{"at": self.now - 5 * MIN, "from": B, "to": A}]}
+        previous = [{"id": "failover:switched:1", "text": "前の帯"}]
+        got, effects, out, _ = self.switch(A, readings, state=state, previous=previous)
+        self.assertEqual((got, effects), ((previous, A, self.full_hold(A)), []))
+        self.assertEqual(out, ["前の切り替えから 5 分なので待つ。[%s]" % self.summary("上限", "空き", "空き")])
+        got, effects, out, _ = self.switch(A, readings, state=state, dry_run=True)
+        self.assertEqual((got[1:], effects), ((B, None), []))
+        self.assertEqual(out, ["切り替える: %s → %s [%s]" % (EMAIL[A], EMAIL[B], self.summary("上限", "空き", "空き"))])
+        # Orca が切り替えのあとに今の席を読んで上限と言っていれば待たない
+        readings[A] = self.full(updated=self.now - MIN)
+        self.assertEqual(self.switch(A, readings, state=state)[0][1], B)
+
+    def test_all_seats_full_is_told_once_per_earliest_return(self):
+        soon = self.now + 30 * MIN
+        readings = {A: self.full(), B: usage(session=100, session_reset=soon), C: usage(weekly=100, weekly_reset=self.now + 48 * HOUR)}
+        summary = ", ".join(["%s=上限（%s に戻る）" % (EMAIL[A], self.mod.clock(self.back, self.now)),
+                             "%s=上限（%s に戻る）" % (EMAIL[B], self.mod.clock(soon, self.now)),
+                             "%s=上限（%s に戻る）" % (EMAIL[C], self.mod.clock(self.now + 48 * HOUR, self.now))])
+        aid = "failover:all-full:%d" % soon
+        text = "Claude の全部の席が利用枠の上限。切り替えずに待つ（最初に戻るのは %s の %s）" % (EMAIL[B], self.mod.clock(soon, self.now))
+        got, effects, out, state = self.switch(A, readings)
+        self.assertEqual(got, ([{"id": aid, "text": text}], A, self.full_hold(A)))
+        self.assertEqual(effects, [("notify", "Claude の席", [text]), ("log", {"event": "all-full", "seats": summary, "text": text}),
+                                   ("save", "failover-state.json", {"left": {}, "switches": [], "all_full": aid})])
+        self.assertEqual(out, [])
+        got, effects, out, _ = self.switch(A, readings, state=state)
+        self.assertEqual(got, ([{"id": aid, "text": text}], A, self.full_hold(A)))
+        self.assertEqual(effects, [("save", "failover-state.json", {"left": {}, "switches": [], "all_full": aid})])
+        got, effects, out, _ = self.switch(A, readings, dry_run=True)
+        self.assertEqual((got[1:], effects, out), ((A, self.full_hold(A)), [], [text + " [%s]" % summary]))
+
+    def test_no_seat_left_because_a_seat_is_blocked_names_it(self):
+        readings = {A: self.full(), B: self.full(), C: usage(status="error", failure="missing-credentials")}
+        aid = "failover:no-seat:%d" % self.back
+        text = "Claude の席 %s が利用枠の上限で、切り替えられる席が無い。%s は%s。切り替えずに待つ（最初に戻るのは %s の %s）" % (
+            EMAIL[A], EMAIL[C], LOGIN, EMAIL[A], self.mod.clock(self.back, self.now))
+        got, effects, out, _ = self.switch(A, readings)
+        self.assertEqual(got, ([{"id": aid, "text": text}], A, self.full_hold(A)))
+        self.assertEqual([e[0] for e in effects], ["notify", "log", "save"])
+        self.assertEqual(effects[1][1]["event"], "all-full")
+        got, effects, out, _ = self.switch(A, readings, dry_run=True)
+        self.assertEqual((got[1:], effects), ((A, self.full_hold(A)), []))
+        self.assertEqual(out, ["行き先にできない席: %s は%s" % (EMAIL[C], LOGIN), text + " [%s]" % self.summary("上限", "上限", "使用量不明")])
+
+    def test_too_many_switches_stop_switching_and_are_told_once_but_a_dry_run_shows_the_switch(self):
+        readings = {A: self.full(), B: usage(), C: usage()}
+        state = {"switches": [{"at": self.now - (20 + i) * MIN, "from": B, "to": A} for i in range(6)]}
+        text = "Claude の席の切り替えが 6 時間で 6 回を超えたので、自動の切り替えを止めた（往復していないか確かめる）"
+        got, effects, out, after = self.switch(A, readings, state=state)
+        self.assertEqual(got, ([{"id": "failover:flapping", "text": text}], A, self.full_hold(A)))
+        self.assertEqual(effects, [("notify", "Claude の席", [text]), ("log", {"event": "flapping", "seats": self.summary("上限", "空き", "空き")}),
+                                   ("save", "failover-state.json", dict(state, left={}, all_full="failover:flapping"))])
+        self.assertEqual(out, [])
+        got, effects, out, _ = self.switch(A, readings, state=after)
+        self.assertEqual([e[0] for e in effects], ["save"])
+        got, effects, out, _ = self.switch(A, readings, state=state, dry_run=True)
+        self.assertEqual((got[1:], effects), ((B, None), []))
+        self.assertEqual(out, ["切り替える: %s → %s [%s]" % (EMAIL[A], EMAIL[B], self.summary("上限", "空き", "空き"))])
+
+    def test_switch_selects_saves_then_tells(self):
+        readings = {A: self.full(), B: usage(updated=self.now - MIN), C: usage()}
+        text = "Claude の席を %s から %s に切り替えた。古い席で動いている claude を、手が空いたものから今の席へ移す（移せないものは帯に出す）" % (EMAIL[A], EMAIL[B])
+        got, effects, out, _ = self.switch(A, readings, state={"all_full": "failover:all-full:1"})
+        self.assertEqual(got, ([{"id": "failover:switched:%d" % self.now, "text": text, "until": self.now + 30 * MIN}], B, None))
+        self.assertEqual(effects, [
+            ("orca", "account", "select", "--agent", "claude", "--account", B), ("orca", "account", "list"),
+            ("save", "failover-state.json", {"left": {A: {"at": self.now, "back": self.back}}, "switches": [{"at": self.now, "from": A, "to": B}],
+                                             "moved_to": {"id": B, "at": self.now}}),
+            ("notify", "Claude の席を切り替えた", [text]),
+            ("log", {"event": "switched", "from": EMAIL[A], "to": EMAIL[B], "seats": self.summary("上限", "空き", "空き")})])
+        self.assertEqual(out, [])
+        got, effects, out, _ = self.switch(A, readings, dry_run=True)
+        self.assertEqual((got[1:], effects), ((B, None), []))
+        self.assertEqual(out, ["切り替える: %s → %s [%s]" % (EMAIL[A], EMAIL[B], self.summary("上限", "空き", "空き"))])
+
+    def test_switch_to_a_seat_not_freshly_read_free_holds_the_move(self):
+        for b in (usage(status="error"), usage(updated=self.now - 2 * HOUR)):
+            readings = {A: self.full(), B: b, C: self.full()}
+            hold = self.mod.unread_text(EMAIL[B], 0)
+            got, effects, out, _ = self.switch(A, readings)
+            self.assertEqual(got[1:], (B, hold))
+            self.assertEqual(got[0][0]["text"], "Claude の席を %s から %s に切り替えた。Orca がこの席の使用量を読んで空きと分かったら、"
+                                                 "古い席で動いている claude を、手が空いたものから今の席へ移す（移せないものは帯に出す）" % (EMAIL[A], EMAIL[B]))
+            got, effects, out, _ = self.switch(A, readings, dry_run=True)
+            self.assertEqual((got[1:], effects), ((B, hold), []))
+
+    def test_a_select_that_does_not_take_fails_before_saving(self):
+        with self.assertRaisesRegex(RuntimeError, "orca account select のあとも席が seat-a@example.com のまま"):
+            self.switch(A, {A: self.full(), B: usage(), C: usage()}, select_takes=False)
+        self.assertEqual([e[:3] for e in self.effects], [("orca", "account", "select"), ("orca", "account", "list")])
+
+    def test_assume_full_shows_the_switch_from_a_seat_with_room(self):
+        got, effects, out, _ = self.switch(A, {A: usage(session=10), B: usage(), C: usage()}, dry_run=True, assume_full=True)
+        self.assertEqual((got[1:], effects), ((B, None), []))
+        # 席の一覧の表示は、上限と見なす前の読みのまま
+        self.assertEqual(out, ["切り替える: %s → %s [%s]" % (EMAIL[A], EMAIL[B], self.summary("空き", "空き", "空き"))])
+
+    def test_a_seat_orca_does_not_have_fails(self):
+        with self.assertRaisesRegex(RuntimeError, "Orca に無い席: nobody@example.com"):
+            self.switch(A, {A: usage(), B: usage(), C: usage()}, seats=(A, "nobody@example.com"))
 
 
 if __name__ == "__main__":
