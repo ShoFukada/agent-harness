@@ -8,25 +8,19 @@ import { stripTypeScriptTypes } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ASK_ID, askItem, COWORK_ID, escapeAskSections, isAnswerItem, requestCards, OP_TYPES, overlay, textError, unanswered, type AskThread, type Card, type Cockpit, type ConsultMemo, type OpType } from '../src/model.ts'
-import { clipDraft, isDraftFormat } from '../src/clip.ts'
+import { requestCards, type AskThread, type Card, type Cockpit, type ConsultMemo } from '../src/model.ts'
+import type { clipDraft } from '../src/clip.ts'
 import { draftLinter } from '../src/lint.ts'
-import type { AnswerResult, Ask, AskDecideResult, AskResult, AutomationFact, AutomationRun, ClipResult, CockpitView, DispatchFact, FocusResult, OpenResult, OpInput, OwnerLive, QuestionFact, RulingHit, TalkResult, WindowView } from '../src/protocol.ts'
-import { ownerName } from '../src/names.ts'
-import { matchRulings } from '../src/rulings-lookup.ts'
-import { agentCardId, coworkIdle, coworkSessions, ownerOf } from '../src/state.ts'
+import type { AutomationFact, AutomationRun, CockpitView, OwnerLive, WindowView } from '../src/protocol.ts'
 import { returnedUtterances } from '../src/unreflected.ts'
-import {
-  carryLast, coordinating, currentDispatches, descendants, failuresOf, readRuns, openQuestions, orcaAgents, orcaDispatches, PLUGIN_KEY, pluginProblem, questionFacts, screenAsk, SHORT,
-  type Failure, type InboxMessage, type OpenQuestion, type PluginRow, type PsRow, type RunPage, type RunTask, type RunWorker, type TaskLink, type WorkerShow, CHAT_HANDLE, chatHandles, liveChats } from './orca-state.ts'
+import { CHAT_HANDLE, descendants, PLUGIN_KEY, SHORT, type InboxMessage, type PluginRow, type PsRow, type RunPage, type RunTask, type RunWorker, type TaskLink, type WorkerShow } from './orca-state.ts'
 export { jobOf, stopReason, type PluginRow, type PsAgent, type PsRow } from './orca-state.ts'
-import { deliverAnswer, type AnswerPlan } from './answer.ts'
-import { localPage, openInChrome } from './local-page.ts'
-import { mailboxOf, type MailOrca } from './mail.ts'
+import { createApi, HttpError } from './api.ts'
 import { askTabs, type AskWs } from './ask-tabs.ts'
 import { signals, type SignalWs } from './notify.ts'
-import { readStuckBand, RUN_INBOX_LIMIT, type RunMail } from './undelivered.ts'
-import { appendOp, appendOpOnce, emptyFiles, lastAskDecide, loadFiles, readAsks, reserveAskId, readAskSent, readNotified, recordFirstSeen, recordTaskSeen, splitLine, writeAskTab, type Files } from '../src/store.ts'
+import { agentsIn, automationFact, emptyCache, emptySnapshot, readSnapshot, type OrcaSnapshot } from './orca-snapshot.ts'
+import { RUN_INBOX_LIMIT, type RunMail } from './undelivered.ts'
+import { emptyFiles, loadFiles, readAskSent, readNotified, recordFirstSeen, recordTaskSeen, type Files } from '../src/store.ts'
 
 const PLUGIN = fileURLToPath(new URL('..', import.meta.url))
 const SERVED = new Set(['window/page.ts', 'src/controller.ts', 'src/dates.ts', 'src/model.ts', 'src/morph.ts', 'src/sanitize.ts', 'src/state.ts', 'src/style.ts', 'src/unreflected.ts', 'src/view.ts', 'src/window-view.ts', 'src/window-asks.ts', 'src/window-answer.ts', 'src/window-tidy.ts', 'src/window-parts.ts', 'src/markdown.ts', 'src/since.ts'])
@@ -45,15 +39,6 @@ const REFRESH_GAP_MS = 5_000
 export type TerminalRow = { handle: string; tabId: string; leafId: string }
 /** orca automations list の 1 件のうち窓が使う欄。 */
 export type AutomationRow = { id: string; name: string; rrule: string; timezone?: string; enabled: boolean; nextRunAt?: number; lastRunAt?: number }
-/**
- * 窓に渡す Bot の今。読んだ実行（cached、読んだときの lastRunAt を添える）が今の lastRunAt のものだけを前回として渡す
- * （読み直しに失敗したとき、前の実行を最新として出さない。Codex 3）。Orca に無い id は name の無い行。
- */
-export function automationFact(id: string, a: AutomationRow | undefined, cached: { at: number | undefined; run: AutomationRun | null } | undefined): AutomationFact {
-  if (!a) return { id }
-  const fresh = cached !== undefined && cached.at === a.lastRunAt
-  return { id, name: a.name, rrule: a.rrule, timezone: a.timezone, enabled: a.enabled, nextRunAt: a.nextRunAt, last: fresh ? cached.run ?? undefined : undefined, ...(a.lastRunAt && !fresh ? { lastUnread: true as const } : {}) }
-}
 /** 端末の一覧を読む上限。上限まで返ったら一覧が切れているかもしれないので、無い handle を「閉じた」と言い切らない。 */
 export const TERMINAL_LIMIT = 500
 export const MAILBOX_TITLE = '操縦席｜郵便受け'
@@ -280,16 +265,9 @@ export function tabsOf(list: unknown, root: string): AskTabRow[] {
 }
 
 /** 案件ごとの見張り（watcher・timer）と、合図（notify.ts）・質問のタブ（ask-tabs.ts）が案件に持つ様子。 */
-type Ws = SignalWs & AskWs & { watcher?: FSWatcher; timer?: ReturnType<typeof setTimeout> }
+export type Ws = SignalWs & AskWs & { watcher?: FSWatcher; timer?: ReturnType<typeof setTimeout> }
 
 type Focus = { path?: string; agents_at?: number }
-class HttpError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
 
 /**
  * カードの相談のタブを立てる（開いていれば前に出す）道具。返すのはタブの端末の handle。失敗は理由を message に持つ例外。
@@ -363,22 +341,9 @@ export function createServer(opts: Options) {
   const { orca } = opts
   let port = opts.port
   const wss = new Map<string, Ws>()
-  let ps: PsRow[] = []
-  let terms = new Map<string, string>()
-  /** 開いているチャットの相談の handle と、閉じたと分かったもの（閉じたものは問い合わせ直さない）。 */
-  let chats = new Set<string>()
-  const closedChats = new Set<string>()
-  let owners: OwnerLive[] = []
-  /** orca agent list を読めなかった。チャットが「無い」と言い切らないために持つ。 */
-  let ownersStale = false
-  /** 見張る仕事の Bot（読めていなければ undefined）と、automation の id → 最後の実行（読んだときの lastRunAt を添える）。 */
-  let autos: AutomationRow[] | undefined
-  const runs = new Map<string, { at: number | undefined; run: AutomationRun | null }>()
-  /** Orca が止まったチャットに残した理由（orca-state.ts の Failure）。 */
-  let failures: Record<string, Failure> = {}
-  /** 答えの無い orchestration の question（全案件）と、案件ごとに結んだもの。 */
-  let questions: OpenQuestion[] = []
-  const questionsBy = new Map<string, QuestionFact[]>()
+  /** Orca から読んだ事実（読み終えた回）。読み直しは丸ごと差し替える（orca-snapshot.ts）。 */
+  let snap = emptySnapshot()
+  const cache = emptyCache()
   /** 案件ごとの、質問 id を採って consult --ask を呼ぶ順番（同じ id を 2 つの質問に付けない）。 */
   const asking = new Map<string, Promise<unknown>>()
   /** 同じ案件の質問の処理（聞く・続けて聞く・窓口に返す・タブを閉じる）を 1 本の順番に並べる。 */
@@ -387,26 +352,8 @@ export function createServer(opts: Options) {
     asking.set(root, run.catch(() => undefined))
     return run
   }
-  /** 端末の画面から読んだ問い（「handle@止まった時刻」→ 問い）。同じ停止のあいだは読み直さない。 */
-  let screens = new Map<string, Ask>()
-  /** 窓から答えを送っている端末の handle と行の id。 */
-  const answering = new Set<string>()
-  let orcaError: string | undefined
-  let pluginNote: string | undefined
-  /** ワークスペースの root → worker の記録の Dispatch の様子。まだ読んでいなければ無い。 */
-  const facts = new Map<string, Record<string, DispatchFact | null>>()
-  /** ワークスペースの root → タスクの id → 今の Dispatch。 */
-  const currents = new Map<string, Record<string, string>>()
-  /** Orca のタスク → その Dispatch と、何の続きか（変わらないので覚えておく）。 */
-  const links = new Map<string, TaskLink>()
-  /** Run → それを作った担当の handle（変わらないので覚えておく）。 */
-  const runsBy = new Map<string, string | null>()
-  /** ワークスペースの root → 一緒に作る仕事の担当の id → その担当の Run で終わっていない worker の Dispatch。 */
-  let coordinatingBy = new Map<string, Record<string, string[]>>()
   /** stallwatch が書く alerts.json の、Orca の監督の外で止まったもの。 */
   let alerts: string[] = []
-  /** ワークスペースの root → 窓口に届いていない知らせの帯（undelivered.ts）。読み直しのたびに、その回に確かめられたものだけで置き換える。 */
-  let stuckBy = new Map<string, string>()
   let focus: Focus = {}
   const clients = new Set<http.ServerResponse>()
   let poll: ReturnType<typeof setInterval> | undefined
@@ -418,41 +365,29 @@ export function createServer(opts: Options) {
   // close() のあとに、Orca の返事を待っていた回が端末を閉じに進まないようにする。
   let stopped = false
   let refreshing: Promise<void> | undefined
-  let lastRefresh = 0
   const jsCache = new Map<string, { mtime: number; code: string }>()
   const sig = signals({ orca, dir: opts.dir, broadcast })
   const asks = askTabs<Ws>({ orca, dir: opts.dir, workspaces: () => wss.values(), inQueue, reload, broadcast, stopped: () => stopped })
 
   const hasCockpit = (root: string) => !!wss.get(root)?.files.cockpit || existsSync(path.join(root, '.orca', 'cockpit.json'))
-  const rowOf = (root: string) => ps.find((r) => r.path === root)
 
   /** Orca の前面に当たる行。前面が担当や worker の worktree（窓口の子・孫）なら、操縦席のある祖先。 */
   function followRoot(): string | undefined {
     const p = focus.path
     if (!p) return undefined
+    const { ps } = snap
     const owner = ps.find((r) => !r.parentWorktreeId && hasCockpit(r.path) && descendants(ps, r).some((x) => x.path === p))
     return owner?.path ?? p
   }
 
   function autoFacts(c: Cockpit | undefined): AutomationFact[] | undefined {
     const ids = [...new Set((c?.streams ?? []).flatMap((s) => (s.form === 'watch' && s.watch ? [s.watch.automation] : [])))]
+    const { autos } = snap
     if (!autos || !ids.length) return undefined
-    return ids.map((id) => automationFact(id, autos!.find((x) => x.id === id), runs.get(id)))
+    return ids.map((id) => automationFact(id, autos.find((x) => x.id === id), snap.autoRuns.get(id)))
   }
 
-  /** 見張る仕事のある案件があるときだけ automations を読み、前の実行から変わった（lastRunAt が進んだ）ものだけ最後の実行を読み直す。 */
-  async function readAutomations(): Promise<void> {
-    const ids = new Set([...wss.values()].flatMap((ws) => (ws.files.cockpit?.streams ?? []).flatMap((s) => (s.form === 'watch' && s.watch ? [s.watch.automation] : []))))
-    if (!ids.size || !orca.automations) return void (autos = undefined)
-    autos = await orca.automations().catch((e: Error) => void console.error(`automations: ${e.message}`))
-    await Promise.all((autos ?? []).filter((a) => ids.has(a.id) && orca.automationRun && runs.get(a.id)?.at !== a.lastRunAt).map(async (a) => {
-      const run = await orca.automationRun!(a.id).catch((e: Error) => void console.error(`automations runs: ${e.message}`))
-      if (run !== undefined) runs.set(a.id, { at: a.lastRunAt, run })
-    }))
-  }
-
-  const agentsOf = (root: string, files: Files) => orcaAgents(root, ps, terms, files.cockpit, facts.get(root), currents.get(root), failures)
-  const workersOf = (root: string, files: Files) => agentsOf(root, files).workers
+  const workersOf = (root: string, files: Files) => agentsIn(snap, root, files).workers
 
   const lint = opts.lint ?? draftLinter()
   async function cockpitView(root: string | undefined, slim = false): Promise<CockpitView> {
@@ -474,13 +409,13 @@ export function createServer(opts: Options) {
       state: !root ? 'no-workspace' : files.missing ? 'missing' : 'ok',
       root, cockpit, log: files.log, figures: files.figures, errors: files.errors,
       archive,
-      workers: root ? workersOf(root, files) : [], dispatches: root ? facts.get(root) : undefined, current: root ? currents.get(root) : undefined, owners, ownersStale: ownersStale || undefined,
+      workers: root ? workersOf(root, files) : [], dispatches: root ? snap.facts.get(root) : undefined, current: root ? snap.currents.get(root) : undefined, owners: snap.owners, ownersStale: snap.ownersStale || undefined,
       notifiedOp: root ? await readNotified(opts.dir, root) : 0, askSent: root ? await readAskSent(opts.dir).then((v) => v[root] ?? [], () => undefined) : undefined, signal: ws?.signal, handoff: files.handoff,
       // 仕分けの検査は intake の位置より後と結ばれていない行だけを見るので、本文は頭だけ送る。
       utterances: files.utterances.map((u) => ({ ...u, prompt: u.prompt?.slice(0, 80) })), firstSeen: files.firstSeen, taskSeen: files.taskSeen,
       returned: files.cockpit ? returnedUtterances(files.cockpit, files.rulings, files.consults, files.asks) : undefined,
-      terminals: lastRefresh && !orcaError ? [...terms.values(), ...chats] : undefined, terminalsPartial: terms.size >= TERMINAL_LIMIT || undefined,
-      consults: consultsFor(files.consults, cockpit, archive), questions: root ? questionsBy.get(root) : undefined, coordinating: root ? coordinatingBy.get(root) : undefined, automations: autoFacts(files.cockpit),
+      terminals: snap.at && !snap.error ? [...snap.terms.values(), ...snap.chats] : undefined, terminalsPartial: snap.terms.size >= TERMINAL_LIMIT || undefined,
+      consults: consultsFor(files.consults, cockpit, archive), questions: root ? snap.questionsBy.get(root) : undefined, coordinating: root ? snap.coordinatingBy.get(root) : undefined, automations: autoFacts(files.cockpit),
       asks: slimAsks(files.asks), drafts: await drafts
     }
   }
@@ -512,12 +447,13 @@ export function createServer(opts: Options) {
   }
 
   async function windowView(): Promise<WindowView> {
+    const { ps } = snap
     // ターンを終えたエージェントは、端末が開いたままでも動いているに数えない（済んだ worker が残るたびに数が増え、動いているものが読めなくなった。t176）。
     const live = ps.flatMap((r) => r.agents).filter((a) => a.hasLivePty !== false && a.state !== 'done').length
     const boards = await Promise.all([...wss.values()].filter((ws) => ws.files.cockpit || ws.files.errors.length).map((ws) => cockpitView(ws.root, true)))
     // Orca にある本線のうち、操縦席の無いもの（見ていない案件）。worker の worktree と、操縦席の窓のある本線は除く。
     const unseen = ps.filter((r) => !r.parentWorktreeId && !hasCockpit(r.path)).map((r) => ({ name: r.displayName?.trim() || path.basename(r.path), path: r.path }))
-    return { focused: followRoot(), boards, unseen, live, errors: [orcaError, pluginNote, ...alerts, ...[...wss.keys()].map((r) => stuckBy.get(r))].filter((e): e is string => !!e) }
+    return { focused: followRoot(), boards, unseen, live, errors: [snap.error, snap.pluginNote, ...alerts, ...[...wss.keys()].map((r) => snap.stuckBy.get(r))].filter((e): e is string => !!e) }
   }
 
   function broadcast(): void {
@@ -552,7 +488,8 @@ export function createServer(opts: Options) {
     }
   }
 
-  async function sync(): Promise<void> {
+  /** 見張る案件を Orca の本線の行に合わせる。 */
+  async function sync(ps: PsRow[]): Promise<void> {
     const want = new Set(ps.filter((r) => !r.parentWorktreeId && hasCockpit(r.path)).map((r) => r.path))
     for (const [root, ws] of wss)
       if (!want.has(root)) {
@@ -587,116 +524,20 @@ export function createServer(opts: Options) {
   }
 
   /**
-   * 一緒に作る仕事の担当がターンを終えたときの最後の返事（R128）。同じターン（session と updatedAt）は問い合わせ直さない（本文の無い返事も空として覚える）。
-   * 読めなかった回は覚えず、次の読み直しで聞き直す。担当は Dispatch から引くこともあるので、Dispatch を読んだあとに呼ぶ。
+   * Orca を読み直す（readSnapshot が、そろった値を 2 度に分けて公開する）。読んでいるあいだに開いたチャットの相談（talk）は、公開したあとも残す。
    */
-  let lasts = new Map<string, string>()
-  async function withLast(ags: OwnerLive[]): Promise<OwnerLive[]> {
-    if (!orca.chatLast) return ags
-    const cowork = new Set([...wss.values()].flatMap((ws) => coworkSessions(ws.files.cockpit, { workers: workersOf(ws.root, ws.files), dispatches: facts.get(ws.root), current: currents.get(ws.root) })))
-    const next = new Map<string, string>()
-    const out = await Promise.all(ags.map(async (a) => {
-      if (a.state !== 'done' || !cowork.has(a.session)) return a
-      const k = `${a.session}@${a.updatedAt}`
-      const last = lasts.get(k) ?? (await orca.chatLast!(`${CHAT_HANDLE}${a.session}`).then((x) => x ?? '', () => undefined))
-      if (last === undefined) return a
-      // 空の返事と時刻の無いターンは覚えず、次の読み直しで聞き直す（返事を読めないと返事待ちに倒すので、取り違えを長引かせない）。
-      if (last && a.updatedAt !== undefined) next.set(k, last)
-      return last ? { ...a, last } : a
-    }))
-    lasts = next
-    return out
-  }
-
-  /**
-   * 一緒に作る仕事の担当が worker を待っているか（担当の Run の worker-list）。
-   * run-list を読めなければ覚えている Run で決める。Dispatch を読んだあとに呼ぶ（担当の handle を済んでいないタスクの Dispatch から引くため）。
-   */
-  async function readCoordinating(): Promise<void> {
-    const idle = [...wss.values()].map((ws) => [ws, coworkIdle(ws.files.cockpit, { workers: workersOf(ws.root, ws.files), dispatches: facts.get(ws.root), current: currents.get(ws.root), owners })] as const)
-    const next = new Map<string, Record<string, string[]>>()
-    if (idle.some(([, o]) => o.length) && orca.runs && orca.runWorkers) {
-      await readRuns(orca.runs, runsBy).catch((e: Error) => console.error(`run-list: ${e.message}`))
-      for (const [ws, o] of idle) if (o.length) next.set(ws.root, await coordinating(o, runsBy, orca.runWorkers, ws.files.cockpit?.main?.run_id))
-    }
-    coordinatingBy = next
-  }
-
   function refreshOrca(): Promise<void> {
     return (refreshing ??= (async () => {
-      try {
-        const [rowsNow, tl, plugins, ags] = await Promise.all([orca.ps(), orca.terminals(), orca.plugins().catch(() => undefined), orca.agents().catch(() => undefined)])
-        // 窓には深田さんの手が要るもの（承認待ち・入っていない・止まった）だけを出す。写しの入れ直しと開発用の読み込みは窓口の仕事（初見 8）。
-        pluginNote = plugins && pluginProblem(plugins, true)
-        if (ags) owners = carryLast(ags, owners)
-        ownersStale = !ags
-        ps = rowsNow
-        terms = new Map(tl.map((t) => [`${t.tabId}:${t.leafId}`, t.handle]))
-        chats = new Set(await liveChats([...new Set([...chats, ...chatHandles([...wss.values()].flatMap((ws) => ws.files.log.ops))])], orca.chatOpen, closedChats))
-        // 失敗の理由と答えの無い question は inbox にしかない。読めなければ前のまま（失敗の理由は文から推す）。
-        const inbox = await orca.inbox?.().catch((e: Error) => void console.error(`inbox: ${e.message}`))
-        if (inbox) {
-          failures = failuresOf(inbox)
-          questions = openQuestions(inbox, questions)
-        }
-        await readScreens()
-        orcaError = undefined
-      } catch (e) {
-        orcaError = 'Orca に繋がりません'
-        console.error(`orca: ${(e as Error).message}`)
+      const base = snap
+      const publish = (next: OrcaSnapshot) => {
+        const opened = [...snap.chats].filter((h) => !base.chats.has(h))
+        snap = opened.length ? { ...next, chats: new Set([...next.chats, ...opened]) } : next
       }
-      lastRefresh = Date.now()
-      await sync()
-      // 帳簿を読んだあとに読む（見張る仕事のある案件だけ問い合わせるため）。
-      if (!orcaError) await readAutomations()
-      // 1 回の読み直しの中では、同じ Dispatch の worker-show を案件ごとに問い合わせ直さない。
-      const shown = new Map<string, Promise<WorkerShow | null>>()
-      const showOnce = (d: string) => shown.get(d) ?? (shown.set(d, orca.show(d)), shown.get(d)!)
-      const termAt = new Map(ps.flatMap((r) => r.agents.map((a) => [terms.get(a.paneKey) ?? '', r.path] as const)).filter(([h]) => h))
-      const ended = new Set<string>()
-      const stuck = new Map<string, string>()
-      if (!orcaError)
-        for (const ws of wss.values()) {
-          const c = ws.files.cockpit
-          if (!c) continue
-          try {
-            const { current, status } = await currentDispatches(c, { tasks: orca.runTasks, link: orca.taskLink }, links)
-            currents.set(ws.root, current)
-            facts.set(ws.root, await orcaDispatches(c, showOnce, current, status))
-            questionsBy.set(ws.root, await questionFacts(c, ws.root, ps, questions, facts.get(ws.root)!, current, owners, showOnce, termAt, ended))
-          } catch (e) {
-            console.error(`orchestration: ${(e as Error).message}`)
-          }
-          // 読めなければ readStuckBand が理由をログに出し、帯は出さない。
-          const band = orca.runInbox && (await readStuckBand({ runInbox: orca.runInbox }, ws.root, c, Date.now(), ws.warnings))
-          if (band) stuck.set(ws.root, band)
-        }
-      stuckBy = stuck
-      if (ended.size) questions = questions.filter((q) => !ended.has(q.id))
-      if (!orcaError) await readCoordinating()
-      if (!orcaError && !ownersStale) owners = await withLast(owners)
+      publish(await readSnapshot({ orca, cache, publish, sync, workspaces: () => wss.values() }, base))
       broadcast()
     })().finally(() => {
       refreshing = undefined
     }))
-  }
-
-  /**
-   * 許可待ち・返事待ちの端末の問いを、画面の末尾から読む（AskUserQuestion は道具の欄に本文が無く、許可の確認は選択肢の文が画面にしか無い）。
-   * 読めた問いは ps の行に足す（orca-state.ts の toAgent が使う）。チャットは画面を読めないので、読めなかったと出す。
-   */
-  async function readScreens(): Promise<void> {
-    const next = new Map<string, Ask>()
-    // 毎回読み直す（AskUserQuestion の 2 問目に進んでも止まった時刻は変わらない）。読めなかった回は、同じ停止の前の問いを使う。
-    // 端末ごとに並べて読み、1 本が 15 秒待たせても他の端末の分を待たせない。
-    await Promise.all(ps.flatMap((r) => r.agents).map(async (a) => {
-      const handle = terms.get(a.paneKey)
-      if ((a.state !== 'blocked' && a.state !== 'waiting') || !handle || !orca.screen) return
-      const key = `${handle}@${a.stateStartedAt}`
-      const ask = screenAsk(await orca.screen(handle).catch(() => []), a.state === 'blocked' ? 'permit' : 'question') ?? screens.get(key)
-      if (ask) next.set(key, (a.screen = ask))
-    }))
-    screens = next
   }
 
   const background = () => void refreshOrca().catch((e) => console.error(`refresh: ${(e as Error).message}`))
@@ -706,7 +547,7 @@ export function createServer(opts: Options) {
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined
       if (clients.size) background()
-    }, Math.max(0, lastRefresh + REFRESH_GAP_MS - Date.now()))
+    }, Math.max(0, snap.at + REFRESH_GAP_MS - Date.now()))
   }
 
   async function readFocus(): Promise<void> {
@@ -774,8 +615,6 @@ export function createServer(opts: Options) {
     return v as Record<string, unknown>
   }
 
-  const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
-
   function knownWs(root: unknown): Ws {
     const ws = typeof root === 'string' ? wss.get(root) : undefined
     if (!ws) throw new HttpError(409, '表示中のワークスペースが変わりました。もう一度押してください')
@@ -787,10 +626,16 @@ export function createServer(opts: Options) {
   function sweepTick(now = Date.now()): Promise<void> {
     return (ticking ??= (async () => {
       if (!clients.size) {
+        // 読み直しの途中なら終えてから読む（読み直しの公開が、ここで差し替えた行を古い行で上書きしないように）。
+        await refreshing?.catch(() => undefined)
+        const at = snap.at
         const rows = await orca.ps()
         if (stopped) return
-        ps = rows
-        await sync()
+        // 読むあいだに読み直しが始まった・済んだなら、この古い行で見張る案件を減らさない。
+        if (!refreshing && snap.at === at) {
+          snap = { ...snap, ps: rows }
+          await sync(rows)
+        }
       }
       if (stopped) return
       await asks.resend().catch((e: Error) => console.error(`質問のタブへの送り直し: ${e.message}`))
@@ -798,373 +643,17 @@ export function createServer(opts: Options) {
     })().finally(() => (ticking = undefined)))
   }
 
-  const liveTerminal = (t: string | null | undefined): t is string => !!t && (t.startsWith(CHAT_HANDLE) ? chats.has(t) : [...terms.values()].includes(t))
+  const liveTerminal = (t: string | null | undefined): t is string => !!t && (t.startsWith(CHAT_HANDLE) ? snap.chats.has(t) : [...snap.terms.values()].includes(t))
 
-  type Target = { terminal: string; how: string } | { worktree: string; how: string; tab?: string } | { how: string; reason: string }
-  /**
-   * 担当と話す先。端末の担当はその端末、チャットの担当はチャットのある worktree（Orca にはチャットのタブを前に出す手段が無い）、
-   * 担当の無いカードは窓口。開けないときは理由を返す。
-   */
-  const ownerFor = (ws: Ws, c: Cockpit, card: Card) => ownerOf(c, card, { workers: workersOf(ws.root, ws.files), dispatches: facts.get(ws.root), owners, current: currents.get(ws.root) })
-  function talkTarget(ws: Ws, c: Cockpit, card: Card): Target {
-    const o = ownerFor(ws, c, card)
-    if (o.how === 'main') {
-      // cockpit.json の main が古い（開き直した）ときは、本線に 1 つだけいるエージェントの端末を使う。窓口がチャット（main.terminal が空）なら推さない。
-      const t = o.terminal ? [o.terminal, agentsOf(ws.root, ws.files).main?.terminalId].find(liveTerminal) : undefined
-      if (t) return { terminal: t, how: '窓口の端末' }
-      // 窓口はチャット。本線を開き、本線で動いているチャット（済んでいないもの、新しいもの）の題を案内する。
-      const chat = owners
-        .filter((x) => x.kind === 'chat' && x.worktree === ws.root)
-        .sort((x, y) => Number(x.state === 'done') - Number(y.state === 'done') || (y.updatedAt ?? 0) - (x.updatedAt ?? 0))[0]
-      return { worktree: ws.root, how: '窓口', tab: chat?.title ?? '窓口' }
+  const api = createApi({
+    opts, snap: () => snap, knownWs, cockpitView, broadcast, background, reload, inQueue, liveTerminal, sig, asks,
+    stale: () => !!refreshing || Date.now() - snap.at > REFRESH_GAP_MS,
+    refresh: refreshOrca,
+    openedChat: (handle) => {
+      cache.closedChats.delete(handle)
+      snap = { ...snap, chats: new Set([...snap.chats, handle]) }
     }
-    const who = `担当「${o.title}」`
-    if (o.how === 'terminal') {
-      if (liveTerminal(o.terminal)) return { terminal: o.terminal, how: `${o.title}の端末` }
-      return { how: `${o.title}の端末`, reason: `${who}の端末（${o.terminal}）が Orca にありません。閉じたか、開き直して handle が変わりました。窓口に操縦席の担当の記録を修正するよう依頼してください` }
-    }
-    if (!o.session)
-      return { how: `${o.title}のチャット`, reason: `${who}のチャットが分かりません。操縦席の担当の記録に session が無く、記録の Dispatch からも引けません。窓口に担当の記録を修正するよう依頼してください` }
-    const chat = owners.find((x) => x.session === o.session)
-    if (!chat)
-      return { how: `${o.title}のチャット`, reason: ownersStale ? 'Orca からチャットの一覧を読めません。少し待ってもう一度押してください' : `${who}のチャットが Orca にありません。閉じられたようです` }
-    if (!chat.worktree || !rowOf(chat.worktree))
-      return { how: `${o.title}のチャット`, reason: `${who}のチャットの居場所の worktree${chat.worktree ? `（${path.basename(chat.worktree)}）` : ' '}が Orca にありません。片付けられたようです` }
-    return { worktree: chat.worktree, how: `${o.title}の担当`, tab: chat.title ?? (o.owner ? ownerName(c, o.owner) : o.title) }
-  }
-
-  function answerPlan(ws: Ws, c: Cockpit, id: string): AnswerPlan | { reason: string } {
-    const agents = agentsOf(ws.root, ws.files)
-    const keysTo = (a: (typeof agents.workers)[number], who: string): AnswerPlan | { reason: string } =>
-      a.chat ? { reason: 'チャットの問いは窓から選べません。チャットを開いて答えてください' }
-        : !a.terminalId || !a.ask?.sig ? { reason: '端末の画面から問いを読めていません。端末を開いて答えてください' }
-        : { via: 'keys', terminal: a.terminalId, kind: a.ask.kind, how: `${who}の端末` }
-    if (id.startsWith('#ask:')) {
-      const msg = id.slice('#ask:'.length)
-      const q = questionsBy.get(ws.root)?.find((x) => x.id === msg)
-      const open = questions.find((x) => x.id === msg)
-      if (!q || !open) return { reason: 'この問いはもう答えが付いたか、聞いた worker が終わっています' }
-      const task = c.tasks.find((t) => t.id === q.task)
-      const stream = c.streams.find((s) => s.id === (task?.stream ?? q.stream))
-      const who = q.byOwner ? `担当（${stream?.title ?? q.asker ?? '名前不明'}）` : `worker（${task?.title ?? stream?.title ?? q.asker ?? '名前不明'}）`
-      return { via: 'reply', id: msg, copyTo: `run:${open.run}`, who, line: q.line, how: `${who}と${q.to === 'main' ? '窓口' : '担当'}` }
-    }
-    if (id.startsWith('#agent:')) {
-      const a = [agents.main, ...agents.workers].find((x) => x && agentCardId(x) === id && (x.stop === 'blocked' || x.stop === 'waiting'))
-      return a ? keysTo(a, a.title ?? 'エージェント') : { reason: '止まっていたエージェントが見つかりません。もう動き出したか、閉じられました' }
-    }
-    const stream = c.streams.find((s) => `${COWORK_ID}${s.id}` === id)
-    if (!stream) return { reason: '仕事が見つかりません。再読み込みしてからもう一度押してください' }
-    const o = ownerFor(ws, c, { id: '', rev: 0, kind: 'talk', state: 'open', title: '', stream: stream.id })
-    if (o.how === 'main') return { reason: `「${stream.title}」に担当がいません` }
-    const self = (x: { session?: string; terminalId: string | null }) => (!!o.session && x.session === o.session) || (!!o.terminal && x.terminalId === o.terminal)
-    const asked = agents.workers.find((x) => self(x) && !!x.ask && (x.stop === 'blocked' || x.stop === 'waiting'))
-    if (asked) return keysTo(asked, `担当「${o.title}」`)
-    const handle = o.owner?.terminal
-    const d = Object.entries(facts.get(ws.root) ?? {}).find(([, f]) => f && ((!!o.session && f.session === o.session) || (!!handle && f.terminal === handle))
-      && f.state !== 'succeeded' && f.state !== 'failed' && f.liveness !== 'exited')
-    if (!d) return { reason: `担当「${o.title}」の今の Dispatch が見つかりません。${o.how === 'chat' ? 'チャット' : '端末'}を開いて答えてください` }
-    return { via: 'dispatch', to: `dispatch:${d[0]}`, how: `担当「${o.title}」` }
-  }
-
-  /**
-   * 私の番で、まだ話し中の印が無いときだけ記録する（取り消したあとにもう一度押したときも記録する）。印が付いてもカードは私の番に残る。
-   * カードの相談はタブの handle を残し、別のタブで話し中なら（閉じて立て直した）新しいタブで記録し直す。
-   */
-  async function markTalk(ws: Ws, c: Cockpit, card: Card, rev: unknown): Promise<void> {
-    const now = overlay(c, ws.files.log, [], liveTerminal).find((v) => v.card.id === card.id)
-    if (now?.status !== 'mine' || (now.talking && !now.talking.terminal) || card.kind === 'report' || rev !== card.rev) return
-    await recordTalk(ws, c, { root: ws.root, item_id: card.id, item_rev: card.rev, type: 'talk' })
-  }
-  /**
-   * 開いた相談のタブは、種類や状態（報告・修正待ち・片付いた）に関わらず handle を残す（片付いたあとに残るタブを stale_consults で探すため）。
-   * 同じタブの記録の重なりは追記のロックの中で省く。古い版で押したなら版の食い違いとして断る。
-   */
-  async function markConsult(ws: Ws, c: Cockpit, card: Card, rev: unknown, terminal: string): Promise<void> {
-    if (typeof rev !== 'number') throw new HttpError(400, '版がありません')
-    await recordTalk(ws, c, { root: ws.root, item_id: card.id, item_rev: rev, type: 'talk', terminal })
-  }
-  async function recordTalk(ws: Ws, c: Cockpit, input: OpInput): Promise<void> {
-    const { log, added } = await appendOpOnce(ws.root, c, input)
-    ws.files = { ...ws.files, log }
-    // 同じ協議の記録が既にあれば追記は省かれる。省かれた呼び出しは合図を送らない。
-    if (!added) return
-    broadcast()
-    sig.soon(ws)
-  }
-
-  const api: Record<string, (b: Record<string, unknown>) => Promise<unknown>> = {
-    async op(b) {
-      const ws = knownWs(b.root)
-      if (!OP_TYPES.includes(b.type as OpType) || typeof b.item_id !== 'string' || typeof b.item_rev !== 'number')
-        throw new HttpError(400, '操作の形が違います')
-      if (b.type === 'ask_decide') throw new HttpError(400, '「これで決める」は質問の欄から押してください')
-      if (b.type === 'answer') throw new HttpError(400, '答えは停止の行の答えの欄から送ってください')
-      const input: OpInput = {
-        root: ws.root, item_id: b.item_id, item_rev: b.item_rev, type: b.type as OpType,
-        option_id: str(b.option_id), undo_of: typeof b.undo_of === 'number' ? b.undo_of : undefined,
-        target: typeof b.target === 'number' ? b.target : undefined, text: typeof b.text === 'string' ? b.text : undefined
-      }
-      const log = await appendOp(ws.root, ws.files.cockpit, input)
-      ws.files = { ...ws.files, log }
-      broadcast()
-      await sig.auto(ws)
-      // 応答のログはこの追記の直後のものにする（末尾がこの操作。待つあいだに別の画面が追記しても、画面が取り消す番号を取り違えない）。
-      return { view: { ...(await cockpitView(ws.root, true)), log } }
-    },
-    /** 担当と話す。担当の端末かチャットのワークスペースを Orca で前に出し、開けたらカードに話し中の印を付ける（私の番に残す）。 */
-    async talk(b): Promise<TalkResult> {
-      const ws = knownWs(b.root)
-      const c = ws.files.cockpit
-      // 全体のタブの「担当と話す」は仕事（stream）で頼む。カードが無いので話し中の印は付けない。
-      const card: Card | undefined = typeof b.stream === 'string'
-        ? (c?.streams.some((x) => x.id === b.stream) ? { id: '', rev: 0, kind: 'consult', state: 'open', title: '', stream: b.stream } : undefined)
-        : c?.cards.find((x) => x.id === b.item_id)
-      if (!c || !card) throw new HttpError(409, typeof b.stream === 'string' ? '仕事が見つかりません。再読み込みしてからもう一度押してください' : 'カードが見つかりません。再読み込みしてからもう一度押してください')
-      // 読み直しの途中（lastRefresh は Dispatch を読む前に進む）なら終わりを待つ。チャットの担当は Dispatch から引くため。
-      if (refreshing || Date.now() - lastRefresh > REFRESH_GAP_MS) await refreshOrca()
-      // 担当のいない帳簿のカードは、カードの相談のタブを立てる（2 回目は consult が同じタブを前に出す）。
-      // 全体のタブの仕事の協議（id の空の仮のカード）は相談に分けない（設計 10.7 の 7）。
-      let note: string | undefined
-      if (card.id && opts.consult && ownerFor(ws, c, card).how === 'main') {
-        let handle: string | undefined
-        try {
-          handle = await opts.consult(ws.root, card.id)
-        } catch (e) {
-          note = `相談のタブを開けませんでした（${(e as Error).message}）`
-        }
-        if (handle) {
-          // 立てたタブを端末の一覧に入れる（入るまでは協議中の印が外れて見える）。チャットは consult が開いたばかりなので開いているとして持つ。
-          if (handle.startsWith(CHAT_HANDLE)) {
-            closedChats.delete(handle)
-            chats.add(handle)
-          }
-          await refreshOrca()
-          // タブは開いたので、記録できなくても窓口には回さない（版が変わったなど。開いたタブはそのまま使える）。
-          return markConsult(ws, c, card, b.item_rev, handle).then(
-            () => ({ opened: true, how: '相談のタブ' }),
-            (e: Error) => ({ opened: true, how: '相談のタブ', reason: e.message, terminal: handle })
-          )
-        }
-      }
-      const to = talkTarget(ws, c, card)
-      // 開けないのに話し中の印を付けると、誰とも話していないのに話し中に見える。
-      if ('reason' in to) return { opened: false, how: to.how, reason: to.reason, ...(note && { note }) }
-      // 前に出せてから記録する（調べた直後に端末が閉じられても、話し中にだけ移らないように）。
-      try {
-        if ('terminal' in to) await orca.switchTerminal(to.terminal)
-        else await orca.activate(to.worktree)
-      } catch (e) {
-        return { opened: false, how: to.how, reason: `Orca が前に出せませんでした: ${(e as Error).message}`, ...(note && { note }) }
-      }
-      await markTalk(ws, c, card, b.item_rev)
-      return { opened: true, how: to.how, ...('worktree' in to && { tab: to.tab }), ...(note && { note }) }
-    },
-    /** 窓から質問する。新しい質問は id を採って consult --ask で質問のタブを立て、続きは同じ id で開いているタブに送る。 */
-    async ask(b): Promise<AskResult> {
-      const ws = knownWs(b.root)
-      const c = ws.files.cockpit
-      if (!c) throw new HttpError(409, '操縦席がありません')
-      const question = str(b.question)?.trim() && escapeAskSections(str(b.question)!.trim())
-      if (!question) throw new HttpError(400, '質問を書いてください')
-      const bad = textError(question)
-      if (bad) throw new HttpError(400, bad)
-      const cont = str(b.ask)
-      if (cont !== undefined && !(ASK_ID.test(cont) && ws.files.asks.some((a) => a.id === cont))) throw new HttpError(409, `質問 ${cont} が見つかりません。再読み込みしてからもう一度押してください`)
-      const card = cont ? undefined : str(b.card)
-      const task = cont ? undefined : str(b.task)
-      const stream = cont ? undefined : str(b.stream)
-      // consult は結び先を 1 つしか受けない（--on-card・--on-task・--on-stream）。
-      if ([card, task, stream].filter(Boolean).length > 1) throw new HttpError(400, '質問を結ぶ先はカード・タスク・仕事のどれか 1 つです')
-      if (card && !c.cards.some((x) => x.id === card)) throw new HttpError(409, 'カードが見つかりません。再読み込みしてからもう一度押してください')
-      if (task && !c.tasks.some((x) => x.id === task)) throw new HttpError(409, 'タスクが見つかりません。再読み込みしてからもう一度押してください')
-      if (stream && !c.streams.some((x) => x.id === stream)) throw new HttpError(409, '仕事が見つかりません。再読み込みしてからもう一度押してください')
-      if (!opts.ask) return { opened: false, reason: '質問の道具（consult --ask）が渡されていません' }
-      return inQueue(ws.root, async (): Promise<AskResult> => {
-        // 新しい質問は id を予約し、consult が控えの頭を書くまでほかのプロセスにも採らせない。
-        const r = cont ? undefined : await reserveAskId(ws.root)
-        const id = cont ?? r!.id
-        try {
-          // 続きは順番が来た時点の控えで、前の質問の答えが届いているかを見る（別の窓・開き直した窓から重ねて送らない）。
-          if (cont && unanswered((await readAsks(ws.root)).find((a) => a.id === cont)?.entries ?? [])) return { opened: false, ask: cont, reason: '前の質問の答えを待っています。答えが届いてから続けて聞いてください' }
-          // まだ写しに届いていない「窓口に返す」があれば、続きより先に届け、届けたらその答えを待ってから続けて聞かせる（Codex 1）。
-          // 届けられない（タブが閉じた）ときは、続きで consult にタブを立て直させる。続きが控えに入ると、その op は会話が先に進んだものとして送り直さない。
-          if (cont) {
-            await reload(ws)
-            const due = asks.undelivered(ws, await asks.sentOf(ws.root)).filter((x) => x.id === cont)
-            let delivered = false
-            for (const { op } of due) delivered = (await asks.deliver(ws, cont, op)).sent || delivered
-            if (delivered) {
-              broadcast()
-              return { opened: false, ask: cont, reason: '先に窓口に返した言葉を写しの会話に届けました。その答えが届いてから続けて聞いてください' }
-            }
-          }
-          // 題のタブが無いときだけ consult が端末を立てる。立てた端末だけを窓のものとして覚える（開いているタブに送った分は覚え直さない）。
-          const before = cont ? await asks.find(ws, cont).catch(() => undefined) : { reason: '' }
-          const handle = await opts.ask!(ws.root, id, { card, task, stream, question })
-          if (before && 'reason' in before) await writeAskTab(opts.dir, ws.root, id, handle).catch((e: Error) => console.error(`asktabs.json: ${e.message}`))
-        } catch (e) {
-          return { opened: false, ask: cont, reason: (e as Error).message }
-        } finally {
-          await r?.release()
-        }
-        // consult が書いた控えの頭をすぐ読み、窓の「答えを待っています」を質問に結ぶ（見張りの知らせを待たない）。
-        await reload(ws)
-        broadcast()
-        return { opened: true, ask: id }
-      })
-    },
-    async answer(b): Promise<AnswerResult> {
-      const ws = knownWs(b.root)
-      const c = ws.files.cockpit
-      if (!c) throw new HttpError(409, '操縦席がありません')
-      const id = str(b.item_id)
-      if (!id || !isAnswerItem(id) || typeof b.rev !== 'number' || !Number.isInteger(b.rev)) throw new HttpError(400, '答える行の形が違います')
-      if (b.text !== undefined && typeof b.text !== 'string') throw new HttpError(400, '答えの形が違います')
-      if (b.choice !== undefined && !(typeof b.choice === 'number' && Number.isInteger(b.choice) && b.choice > 0)) throw new HttpError(400, '選んだ番号の形が違います')
-      const text = (b.text as string | undefined)?.trim() || undefined
-      const choice = b.choice as number | undefined
-      if (!text && choice === undefined) throw new HttpError(400, '答えを書くか、選択肢を選んでください')
-      const bad = textError(text)
-      if (bad) throw new HttpError(400, bad)
-      if (refreshing || Date.now() - lastRefresh > REFRESH_GAP_MS) await refreshOrca()
-      const plan = answerPlan(ws, c, id)
-      if ('reason' in plan) return { sent: false, reason: plan.reason }
-      // 見ていた画面と届け方が食い違えば送らない（端末の問いに書いた文を担当への知らせにしない・その逆もしない）。
-      if ((plan.via === 'keys') !== (typeof b.sig === 'string')) return { sent: false, reason: '答える先の様子が変わりました。読み直してから、もう一度答えてください' }
-      if (plan.via !== 'keys' && choice !== undefined) throw new HttpError(400, 'この問いには番号ではなく文で答えてください')
-      // 同じ端末・同じ行へ重ねて送らない（2 つの窓から同時に押すと、両方が同じ画面で照合を通り、後の番号が次の問いに入る）。
-      const lock = plan.via === 'keys' ? plan.terminal : `${ws.root}\n${id}`
-      if (answering.has(lock)) return { sent: false, reason: '同じ問いに答えを送っている途中です。少し待って、画面を確かめてください' }
-      answering.add(lock)
-      const r = await deliverAnswer(plan, { text, choice, sig: b.sig as string | undefined }, { orca, from: () => mailboxOf(orca as MailOrca, opts.dir, ws.root) })
-        .finally(() => answering.delete(lock))
-      if (!r.sent) return r
-      background()
-      try {
-        const log = await appendOp(ws.root, c, { root: ws.root, item_id: id, item_rev: b.rev, type: 'answer', text: r.text, via: plan.via, to: r.to, ...(r.key !== undefined && { key: r.key }) })
-        ws.files = { ...ws.files, log }
-        broadcast()
-        sig.soon(ws)
-        return { sent: true, how: plan.how, op: log.ops.at(-1)?.op_id, ...(r.note && { note: r.note }) }
-      } catch (e) {
-        return { sent: true, how: plan.how, note: `${r.note ? `${r.note}。` : ''}答えは届けましたが、操作の記録に残せませんでした: ${(e as Error).message}` }
-      }
-    },
-    /** 質問の前に、判断の記録から有効な判断を語で引く。 */
-    async asklookup(b): Promise<{ hits: RulingHit[] }> {
-      const ws = knownWs(b.root)
-      const q = str(b.q) ?? ''
-      return { hits: matchRulings(ws.files.rulings, q).map((r) => ({ id: r.id, at: r.at, kind: r.kind, text: r.text!, quote: r.quote })) }
-    },
-    /**
-     * 窓口に返す。案を選んだ（choice）か、書いた文（text）で返す。op を先に書き、そのあと質問のタブに深田さんの言葉と「返しを書いて」を送る
-     * （タブが見つからなくても op は残り、窓が見回りで送り直す）。どちらも無いのは古い画面の「この答えを窓口に返す」。
-     */
-    async askdecide(b): Promise<AskDecideResult> {
-      const ws = knownWs(b.root)
-      const id = str(b.ask)
-      const a = ws.files.asks.find((x) => x.id === id)
-      if (!id || !a) throw new HttpError(409, '質問が見つかりません。再読み込みしてからもう一度押してください')
-      const ans = b.answer as { at?: unknown; head?: unknown; n?: unknown } | undefined
-      const answer = { at: str(ans?.at) ?? '', head: str(ans?.head) ?? '', n: typeof ans?.n === 'number' ? ans.n : 0 }
-      if (b.choice !== undefined && typeof b.choice !== 'string') throw new HttpError(400, '案の記号の形が違います')
-      if (b.text !== undefined && typeof b.text !== 'string') throw new HttpError(400, '窓口に返す文の形が違います')
-      const how = { ...(b.choice !== undefined && { choice: b.choice as string }), ...(b.text !== undefined && { text: escapeAskSections((b.text as string).trim()) }) }
-      // 記録から知らせまでを、タブを自動で閉じる処理と同じ順番に並べる（返しを待つタブを閉じない。Codex 36 2 巡目 2）。
-      return inQueue(ws.root, async (): Promise<AskDecideResult> => {
-        const { log, added } = await appendOpOnce(ws.root, ws.files.cockpit, { root: ws.root, item_id: askItem(id), item_rev: 0, type: 'ask_decide', answer, ...how })
-        if (!added) {
-          ws.files = { ...ws.files, log }
-          broadcast()
-          return { op: lastAskDecide(log, askItem(id), answer, how)?.op_id ?? 0, sent: false, again: true }
-        }
-        ws.files = { ...ws.files, log }
-        broadcast()
-        const r = await asks.deliver(ws, id, added)
-        if (r.sent) broadcast()
-        return { op: added.op_id, ...r }
-      })
-    },
-    /** 質問のタブを前に出す。閉じていれば立て直さずに理由を返す（立て直すと窓口の会話をもう一度読み込むため、続きを聞いたときだけ立てる）。 */
-    async asktab(b): Promise<OpenResult> {
-      const ws = knownWs(b.root)
-      const id = str(b.ask)
-      if (!id || !ws.files.asks.some((x) => x.id === id)) throw new HttpError(409, '質問が見つかりません。再読み込みしてからもう一度押してください')
-      const tab = await asks.find(ws, id)
-      if ('reason' in tab) return { opened: false, reason: tab.reason }
-      await orca.switchTerminal(tab.handle)
-      return { opened: true }
-    },
-    async notify(b) {
-      const ws = knownWs(b.root)
-      const r = await sig.notify(ws)
-      ws.signal = r.sent ? undefined : { state: 'failed', reason: r.reason }
-      broadcast()
-      return r
-    },
-    async open(b): Promise<OpenResult> {
-      const ws = knownWs(b.root)
-      const href = str(b.path)
-      if (!href) return { opened: false, reason: '開く先がありません' }
-      const page = await localPage(href, opts.pagesDir)
-      if (page) return 'reason' in page ? { opened: false, reason: page.reason } : (await (opts.openPage ?? openInChrome)(page.file), { opened: true, how: 'Chrome' })
-      const { file, line } = splitLine(href.startsWith('file://') ? fileURLToPath(href) : href)
-      // 開けるのは、操縦席のある本線と、orca worktree ps で本線の子孫（担当とその worker）と分かる worktree の中のファイルだけ。
-      const row = rowOf(ws.root)
-      const roots = row ? descendants(ps, row).map((r) => r.path) : [ws.root]
-      const real = await fsp.realpath(path.resolve(ws.root, file)).catch(() => '')
-      if (!real) return { opened: false, reason: `ファイルが見つかりません: ${file}` }
-      for (const root of roots) {
-        const base = await fsp.realpath(root).catch(() => '')
-        if (base && real.startsWith(base + path.sep)) {
-          if (!(await fsp.stat(real)).isFile()) return { opened: false, reason: `ファイルではありません（フォルダ）: ${file}` }
-          await orca.openFile(root, real, line)
-          return { opened: true }
-        }
-      }
-      return { opened: false, reason: `ワークスペースと、その担当・worker の worktree の外のファイルは開かない: ${file}` }
-    },
-    async clip(b): Promise<ClipResult> {
-      if (typeof b.text !== 'string' || !isDraftFormat(b.format)) throw new HttpError(400, '本文か書式の形が違います')
-      return (opts.clip ?? clipDraft)(b.text, b.format)
-    },
-    async openurl(b) {
-      const url = str(b.url)
-      let u: URL | undefined
-      try {
-        u = url ? new URL(url) : undefined
-      } catch {
-        u = undefined
-      }
-      if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return { opened: false, reason: 'http と https の URL だけ開きます' }
-      await orca.openUrl(u.href)
-      return { opened: true }
-    },
-    async activate(b) {
-      const root = str(b.root)
-      if (!root || !rowOf(root)) throw new HttpError(409, 'Orca にないワークスペースです')
-      await orca.activate(root)
-      return { ok: true }
-    },
-    async focus(b): Promise<FocusResult> {
-      const terminal = str(b.terminalId)
-      if (liveTerminal(terminal)) {
-        await orca.switchTerminal(terminal)
-        return { focused: true, how: '端末' }
-      }
-      if (terminal && [...runs].some(([id, x]) => x.run?.chat === terminal && automationFact(id, autos?.find((a) => a.id === id), x).last)) {
-        await orca.switchTerminal(terminal)
-        return { focused: true, how: 'Bot の実行のチャット' }
-      }
-      const wt = str(b.worktree)
-      if (wt && rowOf(wt)) {
-        await orca.activate(wt)
-        return { focused: true, how: '作業場所' }
-      }
-      return { focused: false }
-    }
-  }
+  })
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const reply = (status: number, type: string, text: string) => {

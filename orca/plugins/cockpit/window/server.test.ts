@@ -12,7 +12,8 @@ import { boardsOf, keyOf, newUi, ROW_ACTS, rowSource, talkVia, type Board, type 
 import { renderWindow, todoRows, todoSections } from '../src/window-view.ts'
 import type { AutomationRun, OwnerLive, WindowView } from '../src/protocol.ts'
 import { SIGNAL } from '../src/store.ts'
-import { askCli, automationFact, createServer, orcaCli, parseTailnetHosts, stopReason, tabsOf, type AskCmd, type Consult, type Options, type Orca, type PluginRow, type PsAgent, type PsRow } from './server.ts'
+import { automationFact } from './orca-snapshot.ts'
+import { askCli, createServer, orcaCli, parseTailnetHosts, stopReason, tabsOf, type AskCmd, type Consult, type Options, type Orca, type PluginRow, type PsAgent, type PsRow } from './server.ts'
 import { askMessage, askNotice, askTitle } from './ask-tabs.ts'
 import type { WorkerShow } from './orca-state.ts'
 import type { Op } from '../src/model.ts'
@@ -255,6 +256,21 @@ test('ページが import でたどるファイルは全部配る', async () => 
   }
   await walk('window/page.ts')
   assert.ok(seen.has('src/morph.ts'))
+})
+
+test('画面の操作の表: 決まった名前だけを受け、空の要求には名前ごとに決まった応答を返す（t203）', async () => {
+  const { post } = await start([])
+  const stale = { status: 409, body: { error: '表示中のワークスペースが変わりました。もう一度押してください' } }
+  const got = Object.fromEntries(await Promise.all(['op', 'talk', 'ask', 'answer', 'asklookup', 'askdecide', 'asktab', 'notify', 'open', 'clip', 'openurl', 'activate', 'focus', 'nope', 'hasOwnProperty'].map(async (n) => [n, await post(n, {})])))
+  assert.deepEqual(got, {
+    op: stale, talk: stale, ask: stale, answer: stale, asklookup: stale, askdecide: stale, asktab: stale, notify: stale, open: stale,
+    clip: { status: 400, body: { error: '本文か書式の形が違います' } },
+    openurl: { status: 200, body: { opened: false, reason: 'http と https の URL だけ開きます' } },
+    activate: { status: 409, body: { error: 'Orca にないワークスペースです' } },
+    focus: { status: 200, body: { focused: false } },
+    nope: { status: 404, body: { error: 'ありません' } },
+    hasOwnProperty: { status: 404, body: { error: 'ありません' } }
+  })
 })
 
 test('全案件の操縦席を送る。操縦席の無い本線は「見ていない」、前面が worker なら親を Orca で表示中にする', async () => {

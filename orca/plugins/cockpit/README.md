@@ -286,6 +286,8 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
 | `src/worker.ts` | パネルの worker。前面のワークスペースのファイルを見張ってパネルに送り、下の帯を更新し、前面が変わるたびに `focus.json` を書く |
 | `src/panel.ts` | パネル（controller の送り先を worker にする） |
 | `window/server.ts` | 窓の常駐プロセス（launchd） |
+| `window/orca-snapshot.ts` | 窓の常駐プロセスが Orca から読む事実の 1 回分（`OrcaSnapshot`）と読み方（`readSnapshot`）。読み終えた回を丸ごと差し替える |
+| `window/api.ts` | 窓の画面の操作の表（`/api/<名前>` の受け口）。常駐プロセスが ctx を渡して作る |
 | `window/ask-tabs.ts` | 窓から立てた質問のタブの寿命（探す・「返しを書いて」を届ける・届かなかった分を送り直す・答えの済んだタブを閉じる） |
 | `window/notify.ts` | 取り消しの猶予が過ぎた操作を、郵便受けから窓口のRunに知らせる合図 |
 | `window/page.ts` | 窓のページ（controller の送り先を常駐プロセスにする） |
