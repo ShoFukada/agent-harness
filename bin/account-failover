@@ -1120,7 +1120,7 @@ def log(record):
 
 def switch(a, state, accounts, now):
     """今の席が上限なら切り替える。(帯に出す知らせ, 今の席の id（dry_run では切り替えたなら移る先）, 古い席の claude を移さない理由か None)。
-    決めるのは decide、行うのは apply。dry_run は決めたことを出すだけで、帯の知らせは返さない（run が使わない）。"""
+    決めるのは decide、行うのは apply。dry_run は決めたことを出すだけ。"""
     claude, limits = accounts.get("claude"), accounts.get("rateLimits")
     by_email = {(x.get("email") or "").lower(): x["id"] for x in claude.get("accounts") or []}
     missing = [e for e in a.seat if e.lower() not in by_email]
@@ -1137,7 +1137,7 @@ def switch(a, state, accounts, now):
     if blocked:
         print("行き先にできない席: " + blocked_text(blocked, seats))
     print(d.say)
-    return [], d.seat, d.hold
+    return (d.alerts if d.kind == "unlisted" else []), d.seat, d.hold
 
 
 @dataclasses.dataclass
