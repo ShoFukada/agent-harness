@@ -47,7 +47,18 @@ elif args[:2] == ["orchestration", "worker-start"]:
     spec = args[args.index("--spec-file") + 1]
     with open(os.environ["FAKE_LOG"] + ".spec", "w") as fh:
         fh.write(open(spec).read())
-    out({"runId": "run_1", "taskId": "task_1", "dispatchId": "ctx_1", "terminal": "term_x", "state": "ready"})
+    if os.environ.get("FAKE_START_FAIL"):
+        print(os.environ["FAKE_START_FAIL"])
+        sys.exit(1)
+    out({"runId": "run_1", "taskId": "task_1", "dispatchId": "ctx_1", "terminal": "term_x", "state": "ready",
+         **json.loads(os.environ.get("FAKE_START") or "{}")})
+elif args[:2] == ["orchestration", "worker-show"] and "--full" not in args:
+    # 要約の worker-show は呼ばれた順に FAKE_TURN の値を返し、尽きたら最後の値を返す
+    seen = [l for l in open(os.environ["FAKE_LOG"]) if l.startswith('["orchestration", "worker-show"') and "--full" not in l]
+    turns = json.loads(os.environ.get("FAKE_TURN") or '[{"state": "ready", "liveness": "live", "activity": "working"}]')
+    out(turns[min(len(seen), len(turns)) - 1])
+elif args[:2] == ["terminal", "send"]:
+    out({"send": {"accepted": True}})
 elif args[:2] == ["orchestration", "worker-show"]:
     out(json.loads(os.environ.get("FAKE_SHOW") or '{"terminalResource": {"endpointIncarnation": "structured:sess_new"}, "terminal": {"handle": "term_w"}}'))
 elif args[:2] == ["orchestration", "worker-stop"]:
@@ -115,6 +126,84 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(setw[setw.index("--display-name") + 1], "作業｜t")
         self.assertEqual(setw[setw.index("--workspace-status") + 1], "in-progress")
         self.assertEqual(json.loads(r.stdout)["dispatchId"], "ctx_1")
+
+    WAITING = {"state": "ready", "stage": "input_accepted", "liveness": "unverifiable"}
+    LIVE = {"state": "ready", "stage": "input_accepted", "liveness": "live", "activity": "working"}
+
+    def turn(self, *turns, start=None, **env):
+        return self.run_launch(**{"ORCA_LAUNCH_TURN_WAIT_S": "0", "FAKE_TURN": json.dumps(list(turns)),
+                                  "FAKE_START": json.dumps(start or {"turnStart": "unsupported"}), **env})
+
+    def sends(self):
+        return [c for c in self.calls() if c[:2] == ["terminal", "send"]]
+
+    def shows(self):
+        return [c for c in self.calls() if c[:2] == ["orchestration", "worker-show"]]
+
+    def test_ready_without_an_observed_turn_waits_for_the_worker_to_go_live(self):
+        # 2026-12-06: worker-start は ready を返したが、brief は入力欄に入ったまま送信されず、liveness は unverifiable のままだった
+        r = self.turn(self.WAITING, self.LIVE, ORCA_LAUNCH_TURN_WAIT_S="5")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sends(), [])
+        self.assertEqual(self.shows(), [["orchestration", "worker-show", "--dispatch", "ctx_1", "--json"]] * 2)
+        out = json.loads(r.stdout)
+        self.assertEqual((out["state"], out["turnStart"], out["turnStarted"]), ("ready", "unsupported", True))
+
+    def test_turn_that_does_not_start_gets_one_more_enter(self):
+        r = self.turn(self.WAITING, self.LIVE)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sends(), [["terminal", "send", "--terminal", "term_x", "--enter", "--json"]])
+        out = json.loads(r.stdout)
+        self.assertEqual((out["enterResent"], out["turnStarted"]), (True, True))
+
+    def test_turn_that_never_starts_fails_after_one_enter(self):
+        r = self.turn(self.WAITING)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(len(self.sends()), 1)
+        out = json.loads(r.stdout)
+        self.assertEqual((out["dispatchId"], out["turnStarted"], out["enterResent"]), ("ctx_1", False, True))
+        self.assertIn("orca terminal read --terminal term_x --screen", r.stderr)
+        self.assertIn("orca-launch --stop ctx_1", r.stderr)
+
+    def test_worker_that_already_reported_counts_as_started(self):
+        r = self.turn({"state": "succeeded", "liveness": "unverifiable"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sends(), [])
+
+    def test_turn_orca_saw_start_is_not_checked_again(self):
+        for seen in ("observed", "permission", "queued"):
+            open(self.log, "w").close()
+            r = self.turn(self.WAITING, start={"turnStart": seen})
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((self.shows(), self.sends()), ([], []))
+
+    def test_start_orca_still_holds_is_not_checked(self):
+        r = self.turn(self.WAITING, start={"state": "starting"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.shows(), self.sends()), ([], []))
+
+    def test_codex_turn_is_not_checked(self):
+        # codex の hook が Orca に状態を送るかは確かめていないので、liveness で見ない
+        r = self.run_launch("--agent", "codex", ORCA_LAUNCH_TURN_WAIT_S="0", FAKE_TURN=json.dumps([self.WAITING]),
+                            FAKE_START=json.dumps({"turnStart": "unsupported"}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.shows(), self.sends()), ([], []))
+
+    def test_withheld_enter_is_left_to_the_caller(self):
+        # Orca が Enter を控えた（画面に確認が出た）ときに Enter を送ると、確認の選択肢を選んでしまう
+        failed = {"ok": False, "result": {"dispatchId": "ctx_1", "state": "outcome_unknown", "stage": "submit_withheld",
+                                          "turnStart": "unobserved", "lastError": "Orca typed the brief but did not press Enter"}}
+        r = self.run_launch(FAKE_START_FAIL=json.dumps(failed))
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual((self.sends(), self.closes(), self.shows()), ([], [], []))
+        self.assertEqual(json.loads(r.stdout)["state"], "outcome_unknown")
+
+    def test_refused_start_closes_the_terminal_it_made(self):
+        refused = {"ok": False, "error": {"code": "invalid_argument", "message": "A worker starts helpers in a new agent on this host",
+                                          "data": {"effectsApplied": False}}}
+        r = self.run_launch(FAKE_START_FAIL=json.dumps(refused))
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.closes(), [["terminal", "close", "--terminal", "term_x", "--json"]])
 
     SHOWN = {"dispatch": {"runId": "run_9"}, "terminal": {"handle": "term_w"},
              "terminalResource": {"ownershipState": "external", "terminalHandle": "term_w"}}
