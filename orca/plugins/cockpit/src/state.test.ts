@@ -313,6 +313,45 @@ test('タスクの今の Dispatch は Run の続きをたどった先（current�
   assert.equal(report(c, w.log, [], { workers: [], dispatches: {} }, 'ok', NOW).tasks.find((t) => t.id === 't1')!.from, 'missing')
 })
 
+test('結んだカードが全部閉じたのに済でないタスクを stale_tasks に理由つきで出す。開いたカード・待つ理由・動いている worker があれば出さない（t208）', () => {
+  const STALE = 't2（結んだカードが全部閉じた）'
+  const w = ws(0)
+  const c = w.cockpit
+  const closed = (r: ReturnType<typeof report>) => r.checks.stale_tasks.filter((x) => x.includes('結んだカード'))
+  assert.deepEqual(closed(report(c, w.log, [], undefined, 'skipped', NOW)), [], 'カードを結んでいないタスクは出さない')
+
+  // d19（済）と、帳簿から退いたカードだけを結んだ t2 は出る。
+  c.cards.find((x) => x.id === 'd19')!.tasks = ['t2']
+  const gone: Card = { id: 'v7', rev: 1, kind: 'review', title: '見てもらったページ', state: 'done', tasks: ['t2'], resolved_at: '2026-11-20T10:00:00+09:00' }
+  assert.deepEqual(closed(report(c, w.log, [gone], undefined, 'skipped', NOW)), [STALE])
+  assert.deepEqual(closed(report(c, w.log, [gone], { workers: [], dispatches: {} }, 'ok', NOW)), [STALE], 'worker の無いタスクは Orca を読んでも同じ')
+
+  // 1 枚でも開いていれば出さない。届いた（i3）のようにタスクの今を決めないカードでも、開いていれば済んでいない印として見る。
+  for (const id of ['d21', 'i3']) {
+    c.cards.find((x) => x.id === id)!.tasks = ['t2']
+    assert.deepEqual(closed(report(c, w.log, [gone], undefined, 'skipped', NOW)), [], id)
+    c.cards.find((x) => x.id === id)!.tasks = undefined
+  }
+
+  // 待つ理由（解けていない wait・済んでいない after・日付の待ち）のあるタスクは出さない。t3 は田中さんの返事待ち。
+  c.cards.find((x) => x.id === 'd19')!.tasks = ['t2', 't3']
+  c.tasks.push({ id: 't9', stream: 's2', phase: '設計', title: '後の作業', state: 'open', after: ['t2'] })
+  c.tasks.push({ id: 't10', stream: 's2', phase: '設計', title: '日が来たら確かめる', state: 'open', wait: { kind: 'date', on: '2026-11-20', what: '通知が出たか' } })
+  gone.tasks = ['t2', 't9', 't10']
+  assert.deepEqual(closed(report(c, w.log, [gone], undefined, 'skipped', NOW)), [STALE])
+
+  // worker が動いているタスクは出さない。Orca を読んでいない（--files）ときも、worker の記録があれば言い切らない。
+  gone.tasks = ['t2', 't1']
+  const facts = (state: string): OrcaFacts => ({ workers: [], dispatches: { ctx_aoba_list: { state } } })
+  assert.deepEqual(closed(report(c, w.log, [gone], facts('dispatched'), 'ok', NOW)), [STALE])
+  assert.deepEqual(closed(report(c, w.log, [gone], undefined, 'skipped', NOW)), [STALE])
+  assert.deepEqual(closed(report(c, w.log, [gone], facts('failed'), 'ok', NOW)), [STALE], '止まった worker は停止の票で拾う')
+  // 担当の受け取り（同じ仕事の開いた担当）として読む worker は、Dispatch が終わっていれば出す。
+  c.owners = [{ id: 'o1', stream: 's1', title: '一覧の担当', state: 'open', worker: { task_id: 'task_aoba_list' } }]
+  assert.deepEqual(closed(report(c, w.log, [gone], facts('dispatched'), 'ok', NOW)), [STALE], '担当が動いていれば出さない')
+  assert.deepEqual(closed(report(c, w.log, [gone], facts('stopped'), 'ok', NOW)), ['t1（結んだカードが全部閉じた）', STALE])
+})
+
 test('カードの相談がチャット（orca_session_id:…）でも、開いているあいだ話し中、閉じたら外す。片付いたカードに残るチャットを stale_consults に出す（追加 30）', async () => {
   const w = ws(0)
   const talk = (op_id: number, item_id: string, item_rev: number, terminal: string) => ({ op_id, at: '2026-11-21T09:50:00+09:00', item_id, item_rev, type: 'talk' as const, terminal })
