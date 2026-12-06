@@ -1,7 +1,7 @@
 import { constants as fsConstants, promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { parseArchive, parseCockpit, parseUserLog, RUN_ID, VERSION, type Card, type Cockpit, type UserLog } from '../src/model.ts'
-import { workspaceNameCheck } from '../src/state.ts'
+import { workspaceNameCheck } from '../src/names.ts'
 import { lockCockpit, parseUtterances, readInOrca, writeAtomic } from '../src/store.ts'
 import { checkDrafts, type LintOpts } from '../src/lint.ts'
 import { checkDefer, type DeferOpts } from '../src/defer.ts'

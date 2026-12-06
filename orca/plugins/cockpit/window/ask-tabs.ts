@@ -2,7 +2,7 @@
 // 同じ案件の質問の処理は、窓から聞く処理（server.ts の api.ask）と同じ順番（inQueue）に並べる。
 import { promises as fsp } from 'node:fs'
 import { askWords, escapeAskSections, type Op } from '../src/model.ts'
-import { settledAsks, unreflectedAsks } from '../src/state.ts'
+import { settledAsks, unreflectedAsks } from '../src/unreflected.ts'
 import { addAskSent, readAskSent, readAskTabs, writeAskTab, type Files } from '../src/store.ts'
 import type { AskTabRow, Orca } from './server.ts'
 
@@ -108,7 +108,7 @@ export function askTabs<W extends AskWs>(d: AskTabsDeps<W>) {
   }
 
   /**
-   * 答えの済んだ質問のタブを閉じる（R180）。条件は state.ts の settledAsks と、控えの最後の書き込み（質問か答え）から 1 時間たったこと。
+   * 答えの済んだ質問のタブを閉じる（R180）。条件は src/unreflected.ts の settledAsks と、控えの最後の書き込み（質問か答え）から 1 時間たったこと。
    * 閉じるのは、その案件の worktree の「質問｜…｜<質問 id>」の題のタブにある、窓が consult --ask で立てたと記録した端末だけ。控えと返しの記録は消さない。
    * 窓から聞く・続けて聞く処理と同じ案件の順番（inQueue）に並べ、閉じる直前に控え・返し・op を読み直して条件を見直す（その間に聞かれた・返されたものを閉じない）。
    * 窓のブラウザが開いていなくても、常駐のプロセスが POLL_MS ごとに見る。

@@ -7,7 +7,12 @@ import { test } from 'node:test'
 import { sample } from '../fixtures/sample.ts'
 import { legacyWait, overlay, parseCockpit, waitMet, requestCards, stageOf, taskSig, type Card, type Cockpit, type Ruling, type TaskSeen, type UserLog } from './model.ts'
 import type { AgentRow, OwnerLive, QuestionFact } from './protocol.ts'
-import { bucketOf, permitTitle, byUrgency, coworkIdle, coworkSessions, derive, judgeTasks, streamBasis, statusFallback, fmtDate, lastParagraph, lookupTerms, tokyoDay, tokyoStart, waitLabel, matchRulings, NAME_MAX, ownerName, streamName, workerName, ORCA_STATUS, REPLY_LABEL, report, routeProblem, unreflectedReturns, workspaceNameOk, WORKSPACE_NAME_FORM, type OrcaFacts, type Row } from './state.ts'
+import { bucketOf, fmtDate, tokyoDay, tokyoStart } from './dates.ts'
+import { NAME_MAX, ownerName, streamName, workerName, workspaceNameOk, WORKSPACE_NAME_FORM } from './names.ts'
+import { ORCA_STATUS, report } from './report.ts'
+import { lookupTerms, matchRulings } from './rulings-lookup.ts'
+import { permitTitle, byUrgency, coworkIdle, coworkSessions, derive, judgeTasks, streamBasis, statusFallback, lastParagraph, waitLabel, REPLY_LABEL, routeProblem, type OrcaFacts, type Row } from './state.ts'
+import { unreflectedReturns } from './unreflected.ts'
 import { emptyFiles, loadFiles, parseAskMemo, parseRulings } from './store.ts'
 import { chatHandles, liveChats, type RunWorker } from '../window/orca-state.ts'
 import { orcaFacts } from '../window/state.ts'
@@ -862,7 +867,7 @@ test('checks.status_missing（R188）: 済んでいない仕事で状況の文�
   assert.deepEqual(report(parsed, w.log, [], undefined, 'skipped', NOW).checks.status_missing, [raw.streams[1].id])
 })
 
-test('案件の名前の形（R165・R181）: 全角の｜でちょうど 2 つに分かれ、両方が空でない名前だけを通し、外れた名前と窓口に流す 1 文を checks.workspace_name に出す。形の言い方は state.ts の 1 か所', () => {
+test('案件の名前の形（R165・R181）: 全角の｜でちょうど 2 つに分かれ、両方が空でない名前だけを通し、外れた名前と窓口に流す 1 文を checks.workspace_name に出す。形の言い方は names.ts の 1 か所', () => {
   assert.deepEqual(
     ['青葉物流｜配車アプリ', ' 社内 ｜ ハーネス ', 'dev-standards', '社内|ハーネス', '社内｜', '｜ハーネス', '社内｜ ', 'A｜B｜C', ''].map(workspaceNameOk),
     [true, true, false, false, false, false, false, false, false]
@@ -879,8 +884,8 @@ test('案件の名前の形（R165・R181）: 全角の｜でちょうど 2 つ�
   const none = report(w.cockpit, w.log, [], undefined, 'skipped', NOW).checks.workspace_name!
   assert.equal(none.name, '')
   assert.ok(none.message.includes(WORKSPACE_NAME_FORM))
-  // 形の言い方の写しを置かない（R181）。state.ts で形を書くのは WORKSPACE_NAME_FORM の 1 か所だけ。
-  const src = readFileSync(new URL('./state.ts', import.meta.url), 'utf8')
+  // 形の言い方の写しを置かない（R181）。names.ts で形を書くのは WORKSPACE_NAME_FORM の 1 か所だけ。
+  const src = readFileSync(new URL('./names.ts', import.meta.url), 'utf8')
   assert.equal(src.split('<顧客>').length - 1, 1)
 })
 

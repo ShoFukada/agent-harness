@@ -4,7 +4,7 @@ compaction-keep.py の hook と道具（consult-context・consult-return・ask-c
   相談・質問の発言の記録と、前のターンのあとに増えた判断の流し込み（on_thread_prompt）
   相談・質問の文脈の束（consult_context・ask_context）
   返しの記録 .orca/consult/<カード id>.returns.jsonl・ask-<質問 id>.returns.jsonl への保存（save_return）と窓口への知らせ（notify_main）
-  切り替え前の相談のメモの返しの取り込み（card_returns）。返しの未反映の判定は state.ts に置き、ここではその出力を読む（returns_report）
+  切り替え前の相談のメモの返しの取り込み（card_returns）。返しの未反映の判定は cockpit の src/unreflected.ts に置き、ここでは window/state.ts の出力を読む（returns_report）
 """
 
 import hashlib
@@ -400,7 +400,7 @@ def returns_report(root, files=False):
 
 
 def unreflected_returns(report):
-    """state.ts の checks.unreflected_returns（設計 10.7 の 1・11 章）。判定は state.ts の unreflectedReturns の 1 か所に置き、ここでは写さない。
+    """state.ts の checks.unreflected_returns（設計 10.7 の 1・11 章）。判定は src/unreflected.ts の unreflectedReturns の 1 か所に置き、ここでは写さない。
     形は { id, card, missing[], memo, returns, conflict_of? } と、質問の分の { id, ask, missing[], memo, returns, tasks? }・{ id: null, ask, op, missing: ['返し'], memo }。
     state.ts を読めなければ None。"""
     got = ((report or {}).get("checks") or {}).get("unreflected_returns")

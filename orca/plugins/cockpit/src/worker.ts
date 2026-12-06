@@ -10,7 +10,9 @@ import { clipDraft, isDraftFormat } from './clip.ts'
 import { draftLinter } from './lint.ts'
 import { COUNTED, overlay } from './model.ts'
 import type { AgentRow, CockpitView, TalkResult } from './protocol.ts'
-import { countsText, derive, isHot, ownerName, ownerOf } from './state.ts'
+import { isHot } from './dates.ts'
+import { ownerName } from './names.ts'
+import { countsText, derive, ownerOf } from './state.ts'
 import { appendOp, emptyFiles, loadFiles, readNotified, splitLine, writeAtomic, type Files } from './store.ts'
 
 /** 窓の常駐のプロセスと共有する場所。テストでは COCKPIT_DIR で差し替える。 */

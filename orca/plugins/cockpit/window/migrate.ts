@@ -5,7 +5,7 @@ import { constants as fsConstants, promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { KIND_LABEL, parseUserLog, VERSION, type Cockpit } from '../src/model.ts'
 import { migrate, migrateArchive, oldWorkers, type V1 } from '../src/migrate.ts'
-import { workspaceNameCheck } from '../src/state.ts'
+import { workspaceNameCheck } from '../src/names.ts'
 import { lockLog, writeAtomic } from '../src/store.ts'
 
 export type MigrateResult = { cockpit?: Cockpit; archive?: { cards: Cockpit['cards'] }; summary: string[]; unapplied: number[] }

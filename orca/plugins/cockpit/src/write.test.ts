@@ -10,7 +10,7 @@ import { orcaCli } from '../window/server.ts'
 import { init, migrate, migrateToFacts, write, type CloseOrca } from '../window/write.ts'
 import type { DeferCheck } from './defer.ts'
 import { parseCockpit, STATUS_MAX, type Card, type Cockpit, type Request, type Task } from './model.ts'
-import { workspaceNameCheck } from './state.ts'
+import { workspaceNameCheck } from './names.ts'
 import { applyChange, closeTargets, deferToCheck, draftsToLint, migrateFacts, migrateV3 } from './write.ts'
 
 const NOW = Date.parse('2026-11-21T10:00:00+09:00')
@@ -545,7 +545,7 @@ test('状況の文（status、R188・R204）: 仕事にだけ書け、文字列�
   assert.match(applyChange(c, { streams: [{ ...s1, status: '直しておきました' }] }).errors.join('\n'), /仕事 s1: 柔らかい言い回し status「ておきました」/)
 })
 
-test('案件の名前（追加 43・R165）: cockpit-write で workspace.name だけを書け、形の合う名前は通し、外れた名前は state.ts の 1 文で断る。古い外れた名前は止めずに名指しする', () => {
+test('案件の名前（追加 43・R165）: cockpit-write で workspace.name だけを書け、形の合う名前は通し、外れた名前は names.ts の 1 文で断る。古い外れた名前は止めずに名指しする', () => {
   const c = { ...aoba(), main: { run_id: 'run_m' } }
   const r = applyChange(c, { workspace: { name: '青葉物流｜配車アプリ' } })
   assert.deepEqual(r.errors, [])

@@ -12,7 +12,7 @@ worktree-flow skill の SKILL.md から分けた細部。worker と担当を立�
 | タスク | `tasks[].title`・`phase` | 名詞句、20 字まで。工程は cockpit skill の references/schema.md の `tasks[].phase` から選ぶ | worker の worktree。表示名は「作業｜<タスクの題>」。親は仕事の担当の worktree（いなければ窓口の worktree） | 作業｜協議をチャットで開く（作成） |
 | worker | `tasks[].worker`（`run_id` と最初の Task の `task_id`） | 端末の題「作業｜<タスクの題>」 | worktree の comment を「<仕事の題> › <タスク id>｜<現在地>」にする | 操縦席の窓 › t69｜worker が作業中 |
 
-- Orca のタブと worktree の名前は、頭に仕事の形（一緒に・任せる・見張る・作業）を付け、成果物の名前を続ける（R146。深田は一緒に作る仕事をよく開くので、名前で「あ、これか」と分かるようにする）。窓口は「ハーネス 窓口」のまま。20 字の上限は頭の語も含める。worker の名前が上限を超えると orca-launch が受け付けない（この上限値は、コードでは cockpit の state.ts の `NAME_MAX` だけが持つ）
+- Orca のタブと worktree の名前は、頭に仕事の形（一緒に・任せる・見張る・作業）を付け、成果物の名前を続ける（R146。深田は一緒に作る仕事をよく開くので、名前で「あ、これか」と分かるようにする）。窓口は「ハーネス 窓口」のまま。20 字の上限は頭の語も含める。worker の名前が上限を超えると orca-launch が受け付けない（この上限値は、コードでは cockpit の names.ts の `NAME_MAX` だけが持つ）
 - 題は、何の話かが先頭で分かる日本語の名詞句にする。管理表の番号や日付は題に入れず、仕事の `summary` に書く
 - 20 字を超える仕事・担当・タスクの題、仕事に入っていないタスク、5 つの工程に無い工程名は、操縦席の hook が `checks.long_names`・`loose_tasks`・`unknown_phase` で窓口に名指しする
 - 確認依頼（カード）は必ずどれかの仕事に入れる

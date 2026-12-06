@@ -6,7 +6,8 @@ import {
 } from './model.ts'
 import type { DispatchFact } from './protocol.ts'
 import type { DeferCheck, DeferItem } from './defer.ts'
-import { basisChanges, judgeTasks, openOutsideWaits, sortedForWaits, streamBasis, workspaceNameCheck } from './state.ts'
+import { workspaceNameCheck } from './names.ts'
+import { basisChanges, judgeTasks, openOutsideWaits, sortedForWaits, streamBasis } from './state.ts'
 
 /**
  * 書く変更。どの欄も id 単位の追加と置き換えで、全体を置き換える入口は作らない（ほかの行を書き間違いで消さないため）。
