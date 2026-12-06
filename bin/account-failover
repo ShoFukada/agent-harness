@@ -15,6 +15,7 @@ keep（端末に何もしない）にしておく前提で、claude のプロセ
 
 import argparse
 import ctypes
+import dataclasses
 import fcntl
 import glob
 import importlib.util
@@ -1119,8 +1120,7 @@ def log(record):
 
 def switch(a, state, accounts, now):
     """今の席が上限なら切り替える。(帯に出す知らせ, 今の席の id（dry_run では切り替えたなら移る先）, 古い席の claude を移さない理由か None)。
-    使用量の分からない席へ切り替えたら、Orca がその席を読むまで claude を移さない。2026-11-28 15:31 に使用量不明の s.fukada@ へ切り替えて
-    担当・窓口・端末 17 本を移したが、その席は週の上限で、移したものはすぐ止まり、15:48 に全部を移し直した。読んで上限なら次の席へ切り替える。"""
+    決めるのは decide、行うのは apply。dry_run は決めたことを出すだけで、帯の知らせは返さない（run が使わない）。"""
     claude, limits = accounts.get("claude"), accounts.get("rateLimits")
     by_email = {(x.get("email") or "").lower(): x["id"] for x in claude.get("accounts") or []}
     missing = [e for e in a.seat if e.lower() not in by_email]
@@ -1129,95 +1129,134 @@ def switch(a, state, accounts, now):
     order = [by_email[e.lower()] for e in a.seat]
     active = claude.get("activeAccountId")
     seats = seat_states(claude, limits, now)
-    email = lambda sid: (seats.get(sid) or {}).get("email") or str(sid)
+    blocked = unusable(order, active, seats)
+    previous = [x for x in sw.load(STATUS, {}).get("alerts", []) if not str(x.get("id")).startswith(CONVERGE_ID)]
+    d = decide(order, active, seats, blocked, state, previous, now, assume_full=a.assume_full, throttle=not a.dry_run)
+    if not a.dry_run:
+        return apply(d, state, now), d.seat, d.hold
+    if blocked:
+        print("行き先にできない席: " + blocked_text(blocked, seats))
+    print(d.say)
+    return [], d.seat, d.hold
+
+
+@dataclasses.dataclass
+class Decision:
+    """decide の判断。kind は stay（上限ではない）・unlisted（今の席が --seat に無い）・wait（前の切り替えの直後）・
+    no-seat（行き先が無い）・flapping（往復）・switch。"""
+    kind: str
+    seat: str  # 判断のあとの今の席の id（switch では移る先）
+    hold: object  # 古い席の claude を移さない理由か None
+    say: str  # 判断を表す 1 行
+    alerts: list  # 帯に出す知らせ
+    notice: dict = None  # 通知と記録 {"text", "title", "log"}
+    once: str = None  # 同じ notice を繰り返さないための id（state の all_full に持つ）。None なら毎回知らせる
+    leave: dict = None  # switch で離れる席 {"id", "email", "back"}
+
+
+def seat_email(seats, sid):
+    return (seats.get(sid) or {}).get("email") or str(sid)
+
+
+def blocked_text(blocked, seats):
+    return "、".join("%s は%s" % (seat_email(seats, sid), why) for sid, why in blocked.items())
+
+
+def decide(order, active, seats, blocked, state, previous, now, assume_full=False, throttle=True):
+    """今の席が上限なら、どの席へ切り替えるかを決める。外のものは何も読まず、何も変えない。throttle が偽なら（dry_run）、前の切り替えの
+    直後の待ちと往復の制限を飛ばし、行き先を見せる。
+    使用量の分からない席へ切り替えたら、Orca がその席を読むまで claude を移さない。2026-11-28 15:31 に使用量不明の s.fukada@ へ切り替えて
+    担当・窓口・端末 17 本を移したが、その席は週の上限で、移したものはすぐ止まり、15:48 に全部を移し直した。読んで上限なら次の席へ切り替える。"""
+    email = lambda sid: seat_email(seats, sid)
+    # 席の一覧の表示は、assume_full で上限と見なす前の読みで出す
     summary = ", ".join("%s=%s%s" % (seats[s]["email"], SHOWN[seats[s]["state"]],
                                      "（%s に戻る）" % clock(seats[s]["back"], now) if seats[s]["back"] else "") for s in order)
-    previous = [x for x in sw.load(STATUS, {}).get("alerts", []) if not str(x.get("id")).startswith(CONVERGE_ID)]
-    if a.assume_full and active in seats:
+    if assume_full and active in seats:
+        seats = dict(seats)
         seats[active] = dict(seats[active], state="full", back=seats[active]["back"] or now + UNKNOWN_BACK_MS)
-    blocked = unusable(order, active, seats)
-    blocked_text = "、".join("%s は%s" % (email(sid), why) for sid, why in blocked.items())
-    if a.dry_run and blocked:
-        print("行き先にできない席: " + blocked_text)
-    if (seats.get(active) or {}).get("state") != "full":
+    cur = seats.get(active) or {}
+    if cur.get("state") != "full":
         blind = hold = None
         # 往復の数え（switches）は 6 時間で消えるので、最後に移った先は別に持つ。
         moved = state.get("moved_to") or {}
-        if (seats.get(active) or {}).get("state") == "unknown" and moved.get("id") == active:
+        if cur.get("state") == "unknown" and moved.get("id") == active:
             if now - moved["at"] >= BLIND_MS:
                 blind = {"id": "failover:blind:%s" % active,
                          "text": "今の Claude の席 %s の使用量を Orca が読めていない。上限に当たっても自動では切り替えられない"
                                  "（古い席の claude は今の席へ移す）" % email(active)}
             else:
                 hold = unread_text(email(active), now - moved["at"])
-        if a.dry_run:
-            print("今の席 %s は上限ではない%s。切り替えない。[%s]" % (
-                email(active), "（使用量が読めない）" if seats.get(active, {}).get("state") == "unknown" else "", summary))
-            return [], active, hold
-        state.pop("all_full", None)
-        sw.save(STATE, state)
         keep = [x for x in previous if x.get("until") and now < x["until"]]
         ahead = [{"id": "failover:seat:%s" % sid, "text": "上限に当たっても Claude の席 %s へは切り替えない: %s" % (email(sid), why)}
                  for sid, why in blocked.items()]
-        return keep + ([blind] if blind else []) + ahead, active, hold
+        say = "今の席 %s は上限ではない%s。切り替えない。[%s]" % (
+            email(active), "（使用量が読めない）" if cur.get("state") == "unknown" else "", summary)
+        return Decision("stay", active, hold, say, keep + ([blind] if blind else []) + ahead)
     # 上限の席へ移しても止まるだけなので、空きの席へ切り替えるまで移さない
     full_hold = "今の Claude の席 %s が利用枠の上限なので、古い席の claude を移さない（空きの席へ切り替えたら移す）" % email(active)
     if active not in order:
-        print("今の席 %s は --seat に無いので切り替えない。[%s]" % (email(active), summary))
-        return previous, active, full_hold
+        return Decision("unlisted", active, full_hold, "今の席 %s は --seat に無いので切り替えない。[%s]" % (email(active), summary), previous)
     last = max((s["at"] for s in state["switches"]), default=0)
     # Orca が切り替えたあとの今の席を読んで上限と言っていれば、待たずに次の席へ切り替える
-    if now - last < GAP_MS and seats[active]["updatedAt"] <= last and not a.dry_run:
-        print("前の切り替えから %d 分なので待つ。[%s]" % ((now - last) // MIN, summary))
-        return previous, active, full_hold
+    if throttle and now - last < GAP_MS and seats[active]["updatedAt"] <= last:
+        return Decision("wait", active, full_hold, "前の切り替えから %d 分なので待つ。[%s]" % ((now - last) // MIN, summary), previous)
     target = choose(order, active, seats, state["left"], now, blocked)
     if target is None:
         back = earliest_back(order, active, seats, state["left"], now)
         when = "（最初に戻るのは %s の %s）" % (back[1], clock(back[0], now)) if back else "（戻る時刻は不明）"
         # 外した席を除かなければ行き先があった（上限ではないが使えない席がある）。
         spare = choose(order, active, seats, state["left"], now) is not None
-        text = ("Claude の席 %s が利用枠の上限で、切り替えられる席が無い。%s。切り替えずに待つ%s" % (email(active), blocked_text, when)
+        text = ("Claude の席 %s が利用枠の上限で、切り替えられる席が無い。%s。切り替えずに待つ%s" % (email(active), blocked_text(blocked, seats), when)
                 if spare else "Claude の全部の席が利用枠の上限。切り替えずに待つ" + when)
-        if a.dry_run:
-            print(text + " [%s]" % summary)
-            return [], active, full_hold
         aid = "failover:%s:%s" % ("no-seat" if spare else "all-full", back[0] if back else "")
-        if state.get("all_full") != aid:
-            sw.notify([text], title="Claude の席")
-            log({"event": "all-full", "seats": summary, "text": text})
-            state["all_full"] = aid
-        sw.save(STATE, state)
-        return [{"id": aid, "text": text}], active, full_hold
-    if len(state["switches"]) >= FLAP_MAX and not a.dry_run:
+        return Decision("no-seat", active, full_hold, text + " [%s]" % summary, [{"id": aid, "text": text}],
+                        notice={"text": text, "title": "Claude の席", "log": {"event": "all-full", "seats": summary, "text": text}}, once=aid)
+    if throttle and len(state["switches"]) >= FLAP_MAX:
         text = "Claude の席の切り替えが %d 時間で %d 回を超えたので、自動の切り替えを止めた（往復していないか確かめる）" % (
             FLAP_WINDOW_MS // (60 * MIN), FLAP_MAX)
         aid = "failover:flapping"
-        if state.get("all_full") != aid:
-            sw.notify([text], title="Claude の席")
-            log({"event": "flapping", "seats": summary})
-            state["all_full"] = aid
-        sw.save(STATE, state)
-        return [{"id": aid, "text": text}], active, full_hold
+        return Decision("flapping", active, full_hold, text, [{"id": aid, "text": text}],
+                        notice={"text": text, "title": "Claude の席", "log": {"event": "flapping", "seats": summary}}, once=aid)
     # 席を使わずに Orca が読んだ値は古いことがあるので、今の席の値と同じく新しいときだけ空きと信じて移す
     fresh_free = seats[target]["state"] == "free" and now - seats[target]["updatedAt"] <= FRESH_MS
     hold = None if fresh_free else unread_text(email(target), 0)
-    if a.dry_run:
-        print("切り替える: %s → %s [%s]" % (email(active), email(target), summary))
-        return [], target, hold
-    orca_ok("account", "select", "--agent", "claude", "--account", target)
-    after = sw.orca("account", "list")[0]
-    if after is not None and (after.get("claude") or {}).get("activeAccountId") != target:
-        raise RuntimeError("orca account select のあとも席が %s のまま" % email(active))
-    state["left"][active] = {"at": now, "back": seats[active]["back"] or now + UNKNOWN_BACK_MS}
-    state["switches"].append({"at": now, "from": active, "to": target})
-    state["moved_to"] = {"id": target, "at": now}
-    state.pop("all_full", None)
-    sw.save(STATE, state)
     text = "Claude の席を %s から %s に切り替えた。%s古い席で動いている claude を、手が空いたものから今の席へ移す（移せないものは帯に出す）" % (
         email(active), email(target), "Orca がこの席の使用量を読んで空きと分かったら、" if hold else "")
-    sw.notify([text], title="Claude の席を切り替えた")
-    log({"event": "switched", "from": email(active), "to": email(target), "seats": summary})
-    return [{"id": "failover:switched:%d" % now, "text": text, "until": now + BAND_MS}], target, hold
+    return Decision("switch", target, hold, "切り替える: %s → %s [%s]" % (email(active), email(target), summary),
+                    [{"id": "failover:switched:%d" % now, "text": text, "until": now + BAND_MS}],
+                    notice={"text": text, "title": "Claude の席を切り替えた",
+                            "log": {"event": "switched", "from": email(active), "to": email(target), "seats": summary}},
+                    leave={"id": active, "email": email(active), "back": seats[active]["back"] or now + UNKNOWN_BACK_MS})
+
+
+def apply(d, state, now):
+    """decide の判断を行い、帯に出す知らせを返す。待つときと今の席が --seat に無いときは、判断を出すだけで state を保存しない。"""
+    if d.kind in ("unlisted", "wait"):
+        print(d.say)
+        return d.alerts
+    if d.leave:
+        orca_ok("account", "select", "--agent", "claude", "--account", d.seat)
+        after = sw.orca("account", "list")[0]
+        if after is not None and (after.get("claude") or {}).get("activeAccountId") != d.seat:
+            raise RuntimeError("orca account select のあとも席が %s のまま" % d.leave["email"])
+        state["left"][d.leave["id"]] = {"at": now, "back": d.leave["back"]}
+        state["switches"].append({"at": now, "from": d.leave["id"], "to": d.seat})
+        state["moved_to"] = {"id": d.seat, "at": now}
+
+    def tell():
+        sw.notify([d.notice["text"]], title=d.notice["title"])
+        log(d.notice["log"])
+    # 繰り返さない知らせは、記録まで書けてから all_full に残す（書けなければ次の回に知らせ直す）。
+    # 切り替えの知らせは、切り替えを保存してから出す（記録に書けなくても、切り替えを数え落とさない）
+    if d.once is None:
+        state.pop("all_full", None)
+    elif state.get("all_full") != d.once:
+        tell()
+        state["all_full"] = d.once
+    sw.save(STATE, state)
+    if d.notice and d.once is None:
+        tell()
+    return d.alerts
 
 
 def unread_text(seat, waited):
