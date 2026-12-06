@@ -1,5 +1,5 @@
 import { TEXT_MAX, askChoices, askItem, askWords, answerParts, unanswered, withoutChoices, type AskEntry, type AskReturn, type AskThread, type Op } from './model.ts'
-import { fmtDate, nearDate } from './state.ts'
+import { fmtDate, nearDate } from './dates.ts'
 import { esc, keyOf, mono, note, type AskWait, type Board, type Ui } from './view.ts'
 import { markdown } from './markdown.ts'
 import { tag } from './window-parts.ts'

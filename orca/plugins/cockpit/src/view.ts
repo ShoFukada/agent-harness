@@ -2,10 +2,8 @@
 import { actionVerb, CONTEXT_FIELDS, COUNTED, COWORK_ID, dismissable, DRAFT_FORMATS, draftFormat, FORMAT_LABEL, KIND_LABEL, OTHER, permitEffect, permitTarget, TEXT_MAX, UNDO_GRACE_MS, type Card, type CardKind, type Repo } from './model.ts'
 import type { CockpitView, FocusResult, OwnerLive, RulingHit, TalkResult } from './protocol.ts'
 import type { Since } from './since.ts'
-import {
-  BUCKET_LABEL, bucketOf, byUrgency, countedRow, derive, dueAt, fmtDate, hhmm, isHot, isOver, localDay, nearDate, routeProblem, upcomingMilestones,
-  type Bucket, type Derived, type Gap, type JobView, type OrcaFacts, type OwnerRef, type Row
-} from './state.ts'
+import { BUCKET_LABEL, bucketOf, dueAt, fmtDate, hhmm, isHot, isOver, localDay, nearDate, upcomingMilestones, type Bucket } from './dates.ts'
+import { byUrgency, countedRow, derive, routeProblem, type Derived, type Gap, type JobView, type OrcaFacts, type OwnerRef, type Row } from './state.ts'
 
 export type Board = { root: string; v: CockpitView; d: Derived }
 export type Model = {

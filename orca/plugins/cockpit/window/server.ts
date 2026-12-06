@@ -12,7 +12,10 @@ import { ASK_ID, askItem, COWORK_ID, escapeAskSections, isAnswerItem, requestCar
 import { clipDraft, isDraftFormat } from '../src/clip.ts'
 import { draftLinter } from '../src/lint.ts'
 import type { AnswerResult, Ask, AskDecideResult, AskResult, AutomationFact, AutomationRun, ClipResult, CockpitView, DispatchFact, FocusResult, OpenResult, OpInput, OwnerLive, QuestionFact, RulingHit, TalkResult, WindowView } from '../src/protocol.ts'
-import { agentCardId, coworkIdle, coworkSessions, matchRulings, ownerName, ownerOf, returnedUtterances } from '../src/state.ts'
+import { ownerName } from '../src/names.ts'
+import { matchRulings } from '../src/rulings-lookup.ts'
+import { agentCardId, coworkIdle, coworkSessions, ownerOf } from '../src/state.ts'
+import { returnedUtterances } from '../src/unreflected.ts'
 import {
   carryLast, coordinating, currentDispatches, descendants, failuresOf, readRuns, openQuestions, orcaAgents, orcaDispatches, PLUGIN_KEY, pluginProblem, questionFacts, screenAsk, SHORT,
   type Failure, type InboxMessage, type OpenQuestion, type PluginRow, type PsRow, type RunPage, type RunTask, type RunWorker, type TaskLink, type WorkerShow, CHAT_HANDLE, chatHandles, liveChats } from './orca-state.ts'
@@ -26,7 +29,7 @@ import { readStuckBand, RUN_INBOX_LIMIT, type RunMail } from './undelivered.ts'
 import { appendOp, appendOpOnce, emptyFiles, lastAskDecide, loadFiles, readAsks, reserveAskId, readAskSent, readNotified, recordFirstSeen, recordTaskSeen, splitLine, writeAskTab, type Files } from '../src/store.ts'
 
 const PLUGIN = fileURLToPath(new URL('..', import.meta.url))
-const SERVED = new Set(['window/page.ts', 'src/controller.ts', 'src/model.ts', 'src/morph.ts', 'src/sanitize.ts', 'src/state.ts', 'src/style.ts', 'src/view.ts', 'src/window-view.ts', 'src/window-asks.ts', 'src/window-answer.ts', 'src/window-tidy.ts', 'src/window-parts.ts', 'src/markdown.ts', 'src/since.ts'])
+const SERVED = new Set(['window/page.ts', 'src/controller.ts', 'src/dates.ts', 'src/model.ts', 'src/morph.ts', 'src/sanitize.ts', 'src/state.ts', 'src/style.ts', 'src/unreflected.ts', 'src/view.ts', 'src/window-view.ts', 'src/window-asks.ts', 'src/window-answer.ts', 'src/window-tidy.ts', 'src/window-parts.ts', 'src/markdown.ts', 'src/since.ts'])
 /** カードの詳細に出す、相談で決まったことの件数（window-view.ts の consultHtml と同じ）。 */
 const SHOWN_DECISIONS = 3
 /** 窓に送る、質問 1 つの控えの節の数と 1 節の字数（長い答えを毎回の配信に載せない）。 */

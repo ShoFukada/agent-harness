@@ -4,7 +4,7 @@
  * 窓口が反映した指示（applied_ops に入った指示。cockpit-write が結果の報告のカードと一緒でなければ入れない）は一覧から消え、結果は報告の列に残る（t163）。
  */
 import { openTidyOps, sameTidy, TEXT_MAX, TIDY_KINDS, TIDY_LABEL, type Op, type TidyKind } from './model.ts'
-import { fmtDate } from './state.ts'
+import { fmtDate } from './dates.ts'
 import { ago, esc, type Board, type Ui } from './view.ts'
 
 /** 既定の指示の文。選ぶと欄に入り、深田さんが書き足す・書き換える。窓口の手順は種類（option_id）で分かれ、文は範囲と注文として読む。 */

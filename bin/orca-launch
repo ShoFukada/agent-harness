@@ -20,7 +20,7 @@ worker-stop が processAction closed_agent_terminal を返したら Orca が閉�
 closed: false と理由を出して 0 で終える。stop_unknown のうち The recorded worker process is exited などは、Orca が端末を生きていないと
 見た返事で、止めたと言えないので 1 で終える。
 
---lead は仕事（streams[]）の担当を立てる（t159）。表示名とチャットの題を「<形の頭>｜<仕事の題>」にし（頭は state.ts の NAME_HEAD を仕事の form で引く）、
+--lead は仕事（streams[]）の担当を立てる（t159）。表示名とチャットの題を「<形の頭>｜<仕事の題>」にし（頭は names.ts の NAME_HEAD を仕事の form で引く）、
 窓口の子の worktree（new-child）に立て、帳簿の owners[] にそのまま書ける担当の行（session か terminal と、受け取り worker）を出す。
 担当は既定で Claude（Orca のチャット）。--agent antigravity は Gemini（agy）で立てる。チャットか端末かは Orca が決めるので、
 行にはチャットなら session、端末なら端末の handle（terminal）を書く（endpoint_of）。agy では Gemini のモデルだけを使う（R108。判定は claude/bin/agy_launch.py の pin_gemini）。
@@ -46,7 +46,7 @@ claude は CLAUDE_CONFIG_DIR（Orca で今選ばれている席。読めなけ�
 Orca のサイドバーにいつも同じ形で出るよう、端末の題と worker の作業場所の表示名を「作業｜<短い題>」に、状態を in-progress にする
 （頭に仕事の形を付ける決まり。担当の「一緒に｜」「任せる｜」は --lead が仕事の形から付ける。呼んだ側と同じ作業場所に立てるときは、その作業場所の表示は変えない）。
 頭の語も含めて上限の字数を超える名前は、何も起こさずに断る（勝手に切ると何の仕事か読めなくなり、起こしてから気づくより打ち直すほうが安い）。
-頭の語と上限の値は操縦席の state.ts の WORKER_HEAD・NAME_MAX から読み、ここに写しを持たない（文書の置き場所は worktree-flow skill の references/sidebar.md）。
+頭の語と上限の値は操縦席の names.ts の WORKER_HEAD・NAME_MAX から読み、ここに写しを持たない（文書の置き場所は worktree-flow skill の references/sidebar.md）。
 worker の作業場所に親が無ければ、立てる人の作業場所（ORCA_WORKTREE_ID）を親にする。親があればそのまま使う。
 brief の先頭には、どの worker にも渡す決まり（WORKER_RULES のファイル）を足す。brief に既に入っていれば足さない。
 
@@ -80,30 +80,30 @@ _loader.exec_module(sw)
 WAIT_MS = 90000
 LEAD_MODEL = "claude-opus-5-5"
 ROOT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
-STATE_TS = os.path.join(ROOT, "orca", "plugins", "cockpit", "src", "state.ts")
+NAMES_TS = os.path.join(ROOT, "orca", "plugins", "cockpit", "src", "names.ts")
 # どの worker にも渡す決まりの文言の置き場所。文言はここだけが持ち、brief に人が手で書かない。
 WORKER_RULES = os.path.join(ROOT, "claude", "skills", "worktree-flow", "references", "worker-rules.md")
 
 
 def name_rule():
-    """worker の名前の頭と上限の字数を、操縦席の state.ts から読む。"""
-    with open(STATE_TS, encoding="utf-8") as fh:
+    """worker の名前の頭と上限の字数を、操縦席の names.ts から読む。"""
+    with open(NAMES_TS, encoding="utf-8") as fh:
         src = fh.read()
     head = re.search(r"^export const WORKER_HEAD = '([^']+)'$", src, re.M)
     limit = re.search(r"^export const NAME_MAX = (\d+)$", src, re.M)
     if not head or not limit:
-        sys.exit("orca-launch: %s から WORKER_HEAD・NAME_MAX を読めない" % STATE_TS)
+        sys.exit("orca-launch: %s から WORKER_HEAD・NAME_MAX を読めない" % NAMES_TS)
     return head.group(1), int(limit.group(1))
 
 
 def form_heads():
-    """仕事の形 → 担当の名前の頭（state.ts の NAME_HEAD）。"""
-    with open(STATE_TS, encoding="utf-8") as fh:
+    """仕事の形 → 担当の名前の頭（names.ts の NAME_HEAD）。"""
+    with open(NAMES_TS, encoding="utf-8") as fh:
         src = fh.read()
     m = re.search(r"^export const NAME_HEAD: Record<StreamForm, string> = \{([^}]*)\}$", src, re.M)
     heads = dict(re.findall(r"(\w+): '([^']+)'", m.group(1))) if m else {}
     if not heads:
-        sys.exit("orca-launch: %s から NAME_HEAD を読めない" % STATE_TS)
+        sys.exit("orca-launch: %s から NAME_HEAD を読めない" % NAMES_TS)
     return heads
 
 
@@ -466,7 +466,7 @@ def main():
     ap.add_argument("--name", help="--lead の担当の worktree の名前（slug）")
     ap.add_argument("--form", choices=("delegate", "cowork"), help="--lead で、仕事の形を変えながら担当を立てる（出た stream の行を担当の行と同じ書き込みで書く）")
     ap.add_argument("--replace", help="--lead で、今の担当（owners の id）を立て直す（出た replaced の行と新しい担当の行を同じ書き込みで書く）")
-    ap.add_argument("--title", help="仕事の短い日本語名。端末と作業場所は「作業｜<題>」になり、頭も含めて上限（state.ts の NAME_MAX）を超えると断るので、何の仕事かを先頭に短く。--cockpit-task のときはタスクの題")
+    ap.add_argument("--title", help="仕事の短い日本語名。端末と作業場所は「作業｜<題>」になり、頭も含めて上限（names.ts の NAME_MAX）を超えると断るので、何の仕事かを先頭に短く。--cockpit-task のときはタスクの題")
     ap.add_argument("--cockpit-task", help="操縦席のタスクの id。題・comment・親の worktree・済の条件・深田さんの発言の原文をそこから引く")
     ap.add_argument("--cockpit-root", help="操縦席のあるワークスペースの root（省くと探す）")
     ap.add_argument("--spec-file", help="brief のファイル（--stop のほかは要る）")
