@@ -3,12 +3,13 @@
 worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認画面や時間切れで止まったとき、担当を立てるとき、brief を書くとき、Orca のプラグインを触る worker を立てるときに読む。
 
 ## orca-launch がすること
-- `orca-launch`（`~/.config/agent-harness/bin/orca-launch`、`~/.local/bin` に symlink）は次の処理を 1 回で行う。最後に `runId`・`taskId`・`dispatchId`・`terminal` を JSON で出力する
+- `orca-launch`（`~/.config/agent-harness/bin/orca-launch`、`~/.local/bin` に symlink）は次の処理を 1 回で行う。最後に `runId`・`taskId`・`dispatchId`・`terminal`・`state`・`turnStart`（Orca が見たターンの始まり）・`turnStarted`（orca-launch が確かめた結果）を JSON で出力する
 - 端末を「作業｜<短い題>」の題で作り、`env CLAUDE_CONFIG_DIR=<Orcaで今選ばれている席のhome> claude --model opus --settings $ORCA_WORKER_SETTINGS` で起動する。`$ORCA_WORKER_SETTINGS` は home.nix が settings.worker.json を指す。`--settings <ファイル>` を渡すとそれで起動する（下の「worker の設定」）
 - 表示名「作業｜<短い題>」が上限を超えたら、何も起こさずに exit 非 0 で断る。頭の語と上限は操縦席の state.ts の `WORKER_HEAD`・`NAME_MAX` から読む（値の文書の置き場所は references/sidebar.md）
 - worktree の表示名を「作業｜<短い題>」、状態を in-progress にする（呼んだエージェントと同じ worktree に立てるときは変えない）。親は、`--cockpit-task` を指定したときは仕事の担当（いなければ窓口）、それ以外は作成時の記録とし、記録が無ければ立てる人の worktree（`$ORCA_WORKTREE_ID`）にする
 - brief の先頭に references/worker-rules.md を足す（brief に既に入っていれば足さない。ファイルが読めなければ立てずに断る）
 - 入力待ちになるまで待機し、`orca orchestration worker-start --spec-file <brief> --terminal <handle>` で brief を Task として渡す
+- 渡したあと、worker のターンが始まったことを確かめてから受け取りを出す。worker-start の `ready` は送信を確かめていないことがある（受け取りの `turnStart` が `unsupported`。2026-12-06 に 2 本が brief を入力欄に入れたまま 2 時間止まった）。`worker-show` の `liveness` が `live` になるのを 30 秒待ち、ならなければ Enter を 1 回だけ送り直して、もう 30 秒待つ。それでもならなければ、受け取りに `turnStarted: false` を付けて exit 非 0 で止まる。`orca terminal read --terminal <handle> --screen` で入力欄を見て、送るか `orca-launch --stop <Dispatch>` で片付ける。Orca が Enter を控えたとき（画面に確認が出た）は worker-start が `outcome_unknown` で失敗するので、Enter は送らない。codex の worker は確かめない（codex の hook が状態を送るかを確かめていない）
 - 席は`orca account list --agent claude`で読む。システムの既定のログインが選ばれていれば`CLAUDE_CONFIG_DIR`を付けず、Orcaが読めなければ呼んだエージェントの値を使う。入力待ちになった時点で席を読み直し、起動の途中で席が切り替わっていたら、Taskを渡さずに端末を閉じて止まる（その端末はOrca による再起動の対象に入らず、古い席のまま残るため）。その場合は同じ`orca-launch`を打ち直す
 - `--cockpit-task <タスクの id>` を指定したときは、ワークスペースの cockpit.json から、そのタスクを `tasks[]` に持つ依頼の完了条件（依頼の id・番号・本文）を brief の末尾に足して渡す。brief に手で書いた完了条件と食い違ったら、cockpit.json 側を正とする
 

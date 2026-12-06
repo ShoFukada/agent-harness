@@ -49,6 +49,13 @@ Orca のサイドバーにいつも同じ形で出るよう、端末の題と wo
 頭の語と上限の値は操縦席の state.ts の WORKER_HEAD・NAME_MAX から読み、ここに写しを持たない（文書の置き場所は worktree-flow skill の references/sidebar.md）。
 worker の作業場所に親が無ければ、立てる人の作業場所（ORCA_WORKTREE_ID）を親にする。親があればそのまま使う。
 brief の先頭には、どの worker にも渡す決まり（WORKER_RULES のファイル）を足す。brief に既に入っていれば足さない。
+
+worker-start が ready を返しても、ターンが始まったとは限らない。orca-launch が作った端末の claude を Orca は見分けられないことがあり、
+そのとき受け取りの turnStart は unsupported で、送信を確かめていない（2026-12-06 に 2 本が brief を入力欄に入れたまま 2 時間止まった）。
+turnStart が observed などでなければ、worker-show の liveness が live になる（claude の hook が状態を送る）のを TURN_WAIT 秒待ち、
+来なければ Enter を 1 回だけ送り直してもう一度待つ。それでも来なければ、受け取りに turnStarted: false を付けて 1 で終える。
+Orca が Enter を控えた（画面に確認が出た・端末に人が打った）ときは worker-start が outcome_unknown で失敗するので、Enter は送らない。
+worker-start が何もせずに断ったとき（effectsApplied: false）は、起こした端末を閉じる。
 """
 
 import argparse
@@ -396,6 +403,23 @@ def start_lead(a):
 
 
 SETTLED = ("succeeded", "failed", "stopped", "abandoned")
+# worker-start の turnStart のうち、ターンが始まったと Orca が見たもの（permission はターンの中で出る確認、queued は Orca が預かって後で渡す）
+TURN_SEEN = ("observed", "permission", "queued")
+TURN_WAIT = int(os.environ.get("ORCA_LAUNCH_TURN_WAIT_S", "30"))
+
+
+def turn_started(dispatch):
+    """worker のターンが始まったか。claude の hook が Orca に状態を送ると、worker-show の liveness が live になる。
+    起動しただけで指示を受けていない claude は状態を送らないので、unverifiable（missing_status）のまま
+    （2026-12-06 の止まった 2 本は、Enter を送るまで 2 時間そうだった）。"""
+    end = time.time() + TURN_WAIT
+    while True:
+        r = orca("orchestration", "worker-show", "--dispatch", dispatch).get("result") or {}
+        if r.get("liveness") == "live" or r.get("state") in SETTLED:
+            return True
+        if time.time() >= end:
+            return False
+        time.sleep(2)
 
 
 def stop_worker(dispatch):
@@ -525,9 +549,27 @@ def main():
 
     started = orca(*args)
     r = started.get("result") or {}
-    print(json.dumps({k: r.get(k) for k in ("runId", "taskId", "dispatchId", "terminal", "state", "failedStage", "lastError")
-                      if r.get(k)}, ensure_ascii=False))
-    sys.exit(0 if started.get("ok") else 1)
+    out = {k: r.get(k) for k in ("runId", "taskId", "dispatchId", "terminal", "state", "failedStage", "lastError", "turnStart") if r.get(k)}
+    if not started.get("ok"):
+        if ((started.get("error") or {}).get("data") or {}).get("effectsApplied") is False:
+            # Task も Dispatch もできていないので、起こした claude は誰の仕事も持たずに残る
+            orca("terminal", "close", "--terminal", handle)
+        print(json.dumps(out, ensure_ascii=False))
+        sys.exit(1)
+    # state starting は、Orca が brief を預かって agent が起きてから渡す（渡せなければ Orca が coordinator に知らせる）ので確かめない
+    if a.agent == "claude" and r.get("state") == "ready" and r.get("dispatchId") and r.get("turnStart") not in TURN_SEEN:
+        out["turnStarted"] = turn_started(r["dispatchId"])
+        if not out["turnStarted"]:
+            # 2026-12-06 の 2 本は brief が入力欄に入ったまま送信されず、Enter だけを送ると始まった。送り直すのは 1 回だけ
+            orca("terminal", "send", "--terminal", handle, "--enter")
+            out["enterResent"] = True
+            out["turnStarted"] = turn_started(r["dispatchId"])
+    print(json.dumps(out, ensure_ascii=False))
+    if out.get("turnStarted") is False:
+        sys.exit("orca-launch: Orca は brief を受け取ったが（turnStart: %s）、worker %s のターンが %d 秒で始まらず、Enter を 1 回送り直しても始まらなかった。"
+                 "orca terminal read --terminal %s --screen で入力欄を確かめ、片付けるなら orca-launch --stop %s"
+                 % (r.get("turnStart") or "なし", r["dispatchId"], TURN_WAIT, handle, r["dispatchId"]))
+    sys.exit(0)
 
 
 if __name__ == "__main__":
