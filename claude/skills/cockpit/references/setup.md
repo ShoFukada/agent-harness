@@ -40,7 +40,7 @@ hook が「cockpit.json が版 1 のままで、状態を読めない。移し�
    - 深田の操作が無いまま閉じた確認に `closed_without_review: true` を付ける（対応済みのタブで「確認なしで閉じた」と出る）
 4. 窓口が版 3 の前に別に控えた依頼の台帳（`ledger-*.json`）があれば、そこから起こした依頼を `cockpit-write` で `legacy` の無い行として足し、元の台帳の件数・id と、足した `requests[]` を突き合わせて取りこぼしが無いかを確かめる
 5. `state.ts <root>` が通り、件数と `checks` が窓と合うことを確かめる。`incomplete_cards` に出た開いたカードは、必須の欄を埋める
-6. 帳簿の直書きを止める hook と、仕分けていない発言の Stop を入れる: `~/.config/nix-darwin/claude/settings.json` の `env` の `COCKPIT_LEDGER_GUARD` を `"1"` にする（次に開いたセッションから効く）。設定は全案件に共通だが、hook は版 3 の帳簿（`intake` の欄がある）だけで動くので、まだ移していない案件には効かない（R195。`cockpit-write init` で作った帳簿には移し替えの控えが無いので、控えでは見分けない）。戻すときは `"0"` に戻す
+6. 帳簿の直書きを止める hook と、仕分けていない発言の Stop を入れる: `~/.config/nix-darwin/claude/settings.json` の `env` の `COCKPIT_LEDGER_GUARD` を `"1"` にする（次に開いたセッションから動く）。設定は全案件に共通だが、hook は `intake` の欄がある帳簿だけで動くので、まだ移していない案件では動かない（R195。`cockpit-write init` で作った帳簿には移し替えの控えが無いので、控えでは見分けない）。戻すときは `"0"` に戻す
 
 ## 窓が Orca の前面に合わせて切り替わらないとき
 - Orca の操縦席のプラグインが承認待ち・止まっていると、窓が Orca の前面に合わせて切り替わらない。窓の上の帯に理由が出て、hook も名指しする。承認を深田に頼む許可のカードを出す（開発用の読み込みが残っているだけなら `orca plugin dev unload <dir>` で外す）
