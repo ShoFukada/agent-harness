@@ -53,7 +53,6 @@ worktree の中身を書くのは、その worktree のターミナルで動く�
 
 ## worker を立てる（窓口か担当）
 ```bash
-orca worktree create --repo id:<repoId> --name <slug> --parent-worktree <立てる人の worktree> --json
 orca-launch --worktree id:<worktree id> --cockpit-task <操縦席のタスクの id> --spec-file <brief>   # 操縦席のあるワークスペースの窓口
 orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --run <担当の Run>   # 担当
 orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief>           # 操縦席の無いところ
@@ -61,7 +60,7 @@ orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief
 orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --agent codex -- <codex の引数>
 ```
 - 担当が立てるときは、`orca-launch` に `--run <担当の Run>`（担当が仕事を始めたときに作った Run。roles/lead.md）を付ける。表示名は `--title "<タスクの題>"` で付ける。worker の worktree の親は、作ったときの記録を使い、無ければ `orca-launch` が立てる人の worktree（`$ORCA_WORKTREE_ID`）にする（`orca worktree create` は、Orca の環境変数か cwd から立てる人の worktree を親に推定する。別のリポジトリでも付く）
-- 操縦席のあるワークスペースの窓口は `--cockpit-task` で立てる。表示名・comment・親の worktree を操縦席のタスクと仕事からそろえる（references/sidebar.md）。`orca-launch` がまだ `--cockpit-task` を受け付けない間は `--title "<タスクの題>"` で立て、comment を手でそろえる
+- 操縦席のあるワークスペースの窓口は `--cockpit-task` で立てる。表示名・comment・親の worktree を操縦席のタスクと仕事からそろえる（references/sidebar.md）
 - `orca-launch` は、worker 用の設定で claude（または codex）を起動した端末を作り、表示名・状態・親をそろえ、入力待ちになってから brief を Task として渡す。表示名が上限（references/sidebar.md）を超えるときは何も起動せずに断るので、題を短くして打ち直す（中でしていることと出力は references/launch.md の「orca-launch がすること」）
 - どの worker にも渡す決まり（操縦席を書かない・sandbox で止まったら・途中経過を送らない・従量課金の LLM の許可）については、`orca-launch` が references/worker-rules.md を brief の先頭に足す。brief に手で書かない（文言を直すときは worker-rules.md だけを直す）
 - 確認の画面（初めてのリポジトリの信頼確認など）や時間切れで止まったら、Task を渡さずに exit 非 0 で終了する。片付け方は references/launch.md の「確認の画面で止まったとき」
