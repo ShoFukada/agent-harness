@@ -1639,28 +1639,28 @@ INSTALLED_SETTINGS = os.path.expanduser("~/.claude/settings.json")
 
 
 class Timeouts(unittest.TestCase):
-    def hook_timeouts(self):
+    def hook_entries(self, *events):
         if not os.path.exists(INSTALLED_SETTINGS):
             self.skipTest("入れた先の settings（%s）が無い" % INSTALLED_SETTINGS)
         with io.open(INSTALLED_SETTINGS, encoding="utf-8") as fh:
             settings = json.load(fh)
         found = []
-        for event in ("PreToolUse", "Stop"):
-            for group in settings["hooks"][event]:
+        for event in events:
+            for group in settings["hooks"].get(event, []):
                 for hook in group.get("hooks", []):
                     if "ja-review.sh" in hook.get("command", ""):
-                        found.append(hook.get("timeout"))
+                        found.append(hook)
         return found
 
-    def test_rewriter_gives_up_before_the_hook_does(self):
-        timeouts = self.hook_timeouts()
-        self.assertEqual(len(timeouts), 2)
-        for timeout in timeouts:
-            self.assertLess(review.REWRITE_TIMEOUT, timeout)
+    def test_post_hook_is_installed(self):
+        posts = self.hook_entries("PostToolUse")
+        self.assertEqual(len(posts), 1)
+        self.assertIn("post", posts[0]["command"])
 
-    def test_the_whole_hook_finishes_before_its_timeout(self):
-        for timeout in self.hook_timeouts():
-            self.assertLess(review.DEADLINE, timeout)
+    def test_rewriter_gives_up_before_any_installed_rewrite_hook(self):
+        for hook in self.hook_entries("PreToolUse", "Stop"):
+            self.assertLess(review.REWRITE_TIMEOUT, hook.get("timeout"))
+            self.assertLess(review.DEADLINE, hook.get("timeout"))
 
     def test_a_file_needs_a_usable_slice_of_the_deadline(self):
         self.assertLess(review.MIN_SLICE, review.DEADLINE)

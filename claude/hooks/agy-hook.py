@@ -49,7 +49,7 @@ permission_mode は default を渡す。llm-call-guard は許可の画面が出�
 agy では止まる。transcript_path には agy の会話記録を渡す（Claude の形を前提に読む hook は何も拾わない）。
 会話ごとの控えは $AGY_HOOK_STATE（無ければ $TMPDIR/agy-hook）の <会話 id>.json。agy は hook を 1 つずつ順に呼ぶので
 ロックは持たない。動かせなかった hook（timeout・exit 0 と 2 以外）は $TMPDIR/agy-hook.log に 1 行ずつ書く。
-hooks.json の timeout は、そのイベントで最も長い Claude の hook に合わせる（PreToolUse は ja-review pre の 290 秒、
+hooks.json の timeout は、そのイベントで最も長い Claude の hook に合わせる（PreToolUse は 300 秒、
 Stop は codex プラグインの 900 秒）。agy に打ち切られると、そのイベントの返事がすべて落ちるため。
 """
 
