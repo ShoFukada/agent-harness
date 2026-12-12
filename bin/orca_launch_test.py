@@ -5,6 +5,7 @@ import importlib.util
 from importlib.machinery import SourceFileLoader
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -146,8 +147,8 @@ class LaunchTest(unittest.TestCase):
     WAITING = {"state": "ready", "stage": "input_accepted", "liveness": "unverifiable"}
     LIVE = {"state": "ready", "stage": "input_accepted", "liveness": "live", "activity": "working"}
 
-    def turn(self, *turns, start=None, **env):
-        return self.run_launch(**{"ORCA_LAUNCH_TURN_WAIT_S": "0", "FAKE_TURN": json.dumps(list(turns)),
+    def turn(self, *turns, start=None, agent="claude", **env):
+        return self.run_launch("--agent", agent, **{"ORCA_LAUNCH_TURN_WAIT_S": "0", "FAKE_TURN": json.dumps(list(turns)),
                                   "FAKE_START": json.dumps(start or {"turnStart": "unsupported"}), **env})
 
     def sends(self):
@@ -217,12 +218,18 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.shows(), self.sends()), ([], []))
 
-    def test_codex_turn_is_not_checked(self):
-        # codex の hook が Orca に状態を送るかは確かめていないので、liveness で見ない
-        r = self.run_launch("--agent", "codex", ORCA_LAUNCH_TURN_WAIT_S="0", FAKE_TURN=json.dumps([self.WAITING]),
-                            FAKE_START=json.dumps({"turnStart": "unsupported"}))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual((self.shows(), self.sends()), ([], []))
+    def test_codex_and_agy_turns_are_checked_like_claude(self):
+        # codex と agy の Orca の hook も、起動の直後は done、ターンの中で working を送る（2026-12-12 に端末で確かめた）
+        idle = {"state": "ready", "liveness": "live", "activity": "done"}
+        for agent in ("codex", "antigravity"):
+            open(self.log, "w").close()
+            r = self.turn(idle, self.LIVE, agent=agent)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((json.loads(r.stdout)["turnStarted"], len(self.sends())), (True, 1), agent)
+            open(self.log, "w").close()
+            r = self.turn(idle, agent=agent)
+            self.assertEqual(r.returncode, 1, agent)
+            self.assertEqual(json.loads(r.stdout)["turnStarted"], False, agent)
 
     def test_withheld_enter_is_left_to_the_caller(self):
         # Orca が Enter を控えた（画面に確認が出た）ときに Enter を送ると、確認の選択肢を選んでしまう
@@ -446,6 +453,12 @@ class LaunchTest(unittest.TestCase):
         self.assertIn("席 seat-c@example.com の端末 term_x が「フォルダを信頼するかの確認", r.stderr)
         self.assertIn("  | ❯ 1. Yes, I trust this folder", r.stderr)
         self.assertFalse(any(x[:2] == ["orchestration", "worker-start"] for x in self.calls()))
+
+    def test_blocked_codex_names_the_agent_not_a_claude_seat(self):
+        r = self.run_launch("--agent", "codex", FAKE_BLOCKED="agent-trust-workspace", FAKE_SCREEN=json.dumps(["Trust this folder?"]))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("codex の端末 term_x が", r.stderr)
+        self.assertNotIn("席 システムの既定のログイン", r.stderr)
 
     def test_screen_orca_does_not_know_is_named_on_timeout(self):
         # auto mode の確認の画面は Orca の blockedReason に出ず、入力待ちにならないまま時間切れになる。
@@ -732,10 +745,12 @@ class LaunchTest(unittest.TestCase):
             self.assertFalse(os.path.exists(self.log), "orca を 1 回も呼ばない")
         r = self.run_lead(root, "--agent", "codex")
         self.assertIn("claude か antigravity", r.stderr)
-        r = self.run_launch("--agent", "antigravity", "--run", "run_lead")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("--lead で担当を立てるときだけ", r.stderr)
-        self.assertFalse(os.path.exists(self.log))
+        # worker も Gemini 以外は、orca に何も頼まずに断る（-- のあとの --model も見る）
+        for extra in (("--model", "gpt-6.3-astra"), ("--", "--model", "claude-opus-5-5")):
+            r = self.run_launch("--agent", "antigravity", "--run", "run_lead", *extra)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("R108", r.stderr)
+            self.assertFalse(os.path.exists(self.log))
 
     def test_endpoint_takes_a_chat_session_or_a_real_terminal(self):
         from unittest import mock
@@ -846,11 +861,63 @@ class LaunchTest(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("タスク t99 が無い", r.stderr)
 
-    def test_codex_takes_extra_args(self):
-        r = self.run_launch("--agent", "codex", "--", "-m", "gpt-x")
+    def git_worktree(self):
+        """本物の git の worktree を作り、(本線, worktree, worktree の gitdir, 共有の .git) を返す。"""
+        main, wt = os.path.join(self.tmp, "main"), os.path.join(self.tmp, "gitwt")
+        git = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True)
+        git("init", "-q", main)
+        git("-C", main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+        git("-C", main, "worktree", "add", "-q", "-b", "w", wt)
+        real = os.path.realpath
+        return real(main), real(wt), os.path.join(real(main), ".git", "worktrees", "gitwt"), os.path.join(real(main), ".git")
+
+    def launched(self, *extra, **env):
+        r = self.run_launch(*extra, **env)
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
-        self.assertEqual(create[create.index("--command") + 1], "codex -m gpt-x")
+        return shlex.split(create[create.index("--command") + 1])
+
+    def test_codex_worker_runs_astra_in_a_sandbox_that_writes_the_worktree(self):
+        main, wt, own, common = self.git_worktree()
+        argv = self.launched("--agent", "codex", "--", "--search", FAKE_WT=wt)
+        self.assertEqual(argv[:8], ["codex", "--model", "gpt-6.3-astra", "--sandbox", "workspace-write", "--ask-for-approval", "never", "-c"])
+        # worker は orca の CLI で Orca の unix socket に話す
+        self.assertEqual(argv[8], "sandbox_workspace_write.network_access=true")
+        # ~/.codex/config.toml の書ける場所（~/.claude など）を引き継がない
+        self.assertEqual(argv[9:11], ["-c", "sandbox_workspace_write.writable_roots=[]"])
+        # 信頼はリポジトリのルートに付く。nix の config.toml に書かせない
+        self.assertEqual(argv[11:13], ["-c", 'projects={"%s"={trust_level="trusted"}}' % main])
+        added = [argv[i + 1] for i, x in enumerate(argv) if x == "--add-dir"]
+        self.assertEqual(added, [own] + [os.path.join(common, d) for d in ("objects", "refs", "logs")])
+        self.assertEqual(argv[-1], "--search")
+        self.assertNotIn("CLAUDE_CONFIG_DIR", " ".join(argv))
+        self.assertEqual([c for c in self.calls() if c[:2] == ["account", "list"]], [], "codex は Claude の席を読まない")
+
+    def test_codex_model_given_after_the_dashes_is_not_doubled(self):
+        # 前の呼び方。codex は --model を 2 回受けると「cannot be used multiple times」で起動しない
+        argv = self.launched("--agent", "codex", "--", "-m", "gpt-x")
+        self.assertNotIn("--model", argv)
+        self.assertEqual(argv[-2:], ["-m", "gpt-x"])
+
+    def test_codex_worker_is_refused_on_the_main_worktree(self):
+        main, _, _, _ = self.git_worktree()
+        r = self.run_launch("--agent", "codex", FAKE_WT=main)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("本線", r.stderr)
+        self.assertFalse(any(c[:2] in (["terminal", "create"], ["worktree", "set"]) for c in self.calls()))
+
+    def test_codex_worker_outside_git_gets_no_trust_or_git_dirs(self):
+        argv = self.launched("--agent", "codex", "--model", "gpt-x")
+        self.assertEqual(argv[:3], ["codex", "--model", "gpt-x"])
+        self.assertNotIn("--add-dir", argv)
+        self.assertFalse(any(x.startswith("projects=") for x in argv))
+
+    def test_agy_worker_runs_gemini_and_trusts_only_this_worktree(self):
+        argv = self.launched("--agent", "antigravity")
+        self.assertEqual(argv[:4], ["agy", "--model", ol.agy_launch.DEFAULT_MODEL, "--dangerously-skip-permissions"])
+        # agy は worktree ごとに信頼を聞く。--settings はその起動だけで、settings.json に貯めない
+        self.assertEqual(argv[4:], ["--settings", json.dumps({"trustedWorkspaces": [self.wt]})])
+        self.assertEqual([c for c in self.calls() if c[:2] == ["account", "list"]], [], "agy は Claude の席を読まない")
 
 
 if __name__ == "__main__":

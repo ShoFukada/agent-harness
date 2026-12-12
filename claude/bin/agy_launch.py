@@ -160,8 +160,9 @@ def text_only_args():
 def pin_gemini(args):
     """agy は Claude・GPT も選べるが、深田の決まり（R108）で Gemini だけに使う。--model が無ければ Gemini を足し、Gemini 以外は断る。"""
     args = list(args)
+    # agy は Go の flag なので -model と -model= も --model と同じに受ける
     models = [(i, a.split("=", 1)[1] if "=" in a else (args[i + 1] if i + 1 < len(args) else ""))
-              for i, a in enumerate(args) if a == "--model" or a.startswith("--model=")]
+              for i, a in enumerate(args) if a in ("--model", "-model") or a.startswith(("--model=", "-model="))]
     for _, m in models:
         if not m.lower().startswith("gemini-"):
             raise ValueError("agy では Gemini 以外のモデルを使わない（R108）: %s" % m)
