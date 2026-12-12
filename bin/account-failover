@@ -280,11 +280,11 @@ def settings_file(argv):
     return v if v and v[0] in "/~" else None
 
 
-# claude の引数の形。claude 2.1.321 の `claude --help` の書式（<x> は値を 1 つ、<x...> は続く値を全部、[x] は値を取ってもよい）に、
+# claude の引数の形。claude 2.1.345 の `claude --help` の書式（<x> は値を 1 つ、<x...> は続く値を全部、[x] は値を取ってもよい）に、
 # help に出ないが実物の引数に出るもの（--append-system-prompt-file・--permission-prompt-tool・--thinking-display など）を足した。
 # claude は commander で引数を読むので、続く値を全部取るものと値を取ってもよいものは、`-` で始まらない次の語を値にする。
 CLAUDE_FLAGS = {
-    "--allow-dangerously-skip-permissions", "--ax-screen-reader", "--bg", "--background", "--bare", "--brief", "--chrome", "-c",
+    "--allow-account-switch", "--allow-dangerously-skip-permissions", "--ax-screen-reader", "--bg", "--background", "--bare", "--brief", "--chrome", "-c",
     "--continue", "--dangerously-skip-permissions", "--desktop", "--disable-slash-commands", "--exclude-dynamic-system-prompt-sections",
     "--fork-session", "--forward-subagent-text", "-h", "--help", "--ide", "--include-hook-events", "--include-partial-messages",
     "--no-chrome", "--no-session-persistence", "-p", "--print", "--replay-user-messages", "--restricted", "--safe-mode",
