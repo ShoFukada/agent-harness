@@ -98,8 +98,7 @@ test('選択肢を選んで「決める」と、op を送り、次の票へ進�
   assert.equal(s.ui.sel, `${R}#d21`)
   s.click(`[data-pick="draw"][data-key="${R}#d21"]`)
   assert.equal(s.ui.picked[`${R}#d21`], 'draw')
-  // 確定のボタンへ移すのはパネルの票（data-strip）だけで、窓の詳細では移さない。
-  assert.equal((s.doc.activeElement as unknown as HTMLElement).dataset.act, undefined)
+  assert.equal((s.doc.activeElement as unknown as HTMLElement).dataset.act, 'decide', '選んだら確定のボタンに移す')
   s.click(`[data-act="decide"][data-key="${R}#d21"]`)
   await s.flush()
   assert.deepEqual(ops(s), [{ root: R, item_id: 'd21', item_rev: 1, type: 'decide', option_id: 'draw' }])
@@ -107,6 +106,22 @@ test('選択肢を選んで「決める」と、op を送り、次の票へ進�
   assert.equal(s.ui.picked[`${R}#d21`], undefined)
   assert.deepEqual(s.ui.undos.map((u) => [u.opId, u.itemId, u.label, u.to, u.until - NOW]), [[101, 'd21', '決めました「図に社内向けの入口を描き足す」', '担当', 10_000]])
   assert.ok(s.$('[data-act="undo"][data-op="101"]'))
+})
+
+test('窓でもパネルでも、選択肢を押すと確定のボタンに移り、続く Enter で決まる（窓では移らなかった。2026-12-12）', async () => {
+  for (const opts of [{ window: true }, { panel: true }]) {
+    const s = setup([view()], opts)
+    s.click(`[data-sel="${R}#d21"]`)
+    s.click(`[data-pick="keep"][data-key="${R}#d21"]`)
+    const active = s.doc.activeElement as unknown as HTMLButtonElement
+    assert.deepEqual([active.dataset.act, active.dataset.key, active.disabled], ['decide', `${R}#d21`, false], JSON.stringify(opts))
+    // ボタンの上の Enter はブラウザがボタンを押す。happy-dom は押さないので、押したことにする。
+    active.click()
+    await s.flush()
+    assert.deepEqual(ops(s), [{ root: R, item_id: 'd21', item_rev: 1, type: 'decide', option_id: 'keep' }], JSON.stringify(opts))
+    close?.()
+    close = undefined
+  }
 })
 
 test('「元に戻す」はその操作を undo で送り、戻した票を選ぶ。u キーは最後の操作を戻す', async () => {
