@@ -41,6 +41,11 @@ closed: false と理由を出して 0 で終える。stop_unknown のうち The 
 cockpit.json は読むだけで書かない（受け取りの runId・taskId は窓口が cockpit-write で書く）。root を省くと、今のディレクトリから上に
 .orca/cockpit.json を探し、無ければ git の本線（リポジトリのルート）を使う。
 
+worker の --agent を省くと、--cockpit-task のタスクの仕事の形で決める（R288）。任せる仕事（delegate）は codex（Astra）、一緒に作る仕事（cowork）は
+antigravity（Gemini Carbon）、--cockpit-task が無い（--title で立てる）ときは claude。--agent を渡せばそれに従い、--lead の既定は claude のまま。
+既定のモデルは agent が決まってから引く。--settings は claude だけが読むので、codex と agy に渡すと断る（検証用の設定を黙って落とさない）。
+受け取りの JSON の agent に、立てた agent を出す。
+
 claude は CLAUDE_CONFIG_DIR（Orca で今選ばれている席。読めなければ呼んだ側の値）・--model opus・--settings $ORCA_WORKER_SETTINGS で起動し
 （選んだ設定の絶対パスを、claude/bin の入口が読む子プロセスの $ORCA_WORKER_SETTINGS にも渡す）。
 呼んだ側の値をそのまま渡さないのは、席を切り替えた直後でまだ古い席で動いている担当から立てたとき、worker が上限の席で起動するのを避けるため。
@@ -99,6 +104,8 @@ WAIT_MS = 90000
 LEAD_MODEL = "claude-opus-5-5"
 # worker の既定のモデル。codex は GPT-6.3 Astra、agy は担当と同じ Gemini（R288）
 WORKER_MODEL = {"claude": "opus", "codex": "gpt-6.3-astra", "antigravity": "gemini-4-carbon-high"}
+# --agent を省いた worker の既定。--cockpit-task のタスクの仕事の形で決める（R288: 任せる仕事は Astra、一緒に作る仕事は Gemini Carbon）
+FORM_AGENT = {"delegate": "codex", "cowork": "antigravity"}
 ROOT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
 NAMES_TS = os.path.join(ROOT, "orca", "plugins", "cockpit", "src", "names.ts")
 # どの worker にも渡す決まりの文言の置き場所。文言はここだけが持ち、brief に人が手で書かない。
@@ -353,6 +360,7 @@ def cockpit_plan(a):
     if said:
         tail += "\n\n" + said
     return {
+        "form": form,
         "title": t["title"],
         "comment": "%s › %s｜worker が作業中" % ((s or {}).get("title") or t.get("stream") or "仕事", t["id"]),
         # 担当の worktree は Orca に問い合わせるので、名前の検査を通ってから引く
@@ -641,11 +649,12 @@ def main():
     ap.add_argument("--cockpit-root", help="操縦席のあるワークスペースの root（省くと探す）")
     ap.add_argument("--spec-file", help="brief のファイル（--stop のほかは要る）")
     ap.add_argument("--task-title")
-    ap.add_argument("--agent", choices=("claude", "codex", "antigravity"), default="claude",
-                    help="worker は claude・codex（Astra）・antigravity（Gemini の agy）。--lead は claude か antigravity")
-    ap.add_argument("--model", help="既定は worker が opus（codex は %s）、担当が %s。antigravity は %s で、Gemini 以外は断る"
-                    % (WORKER_MODEL["codex"], LEAD_MODEL, agy_launch.DEFAULT_MODEL))
-    ap.add_argument("--settings", help="既定は $ORCA_WORKER_SETTINGS")
+    ap.add_argument("--agent", choices=("claude", "codex", "antigravity"),
+                    help="worker は claude・codex（Astra）・antigravity（Gemini の agy）。省くと、--cockpit-task のタスクの仕事が任せる仕事なら codex、"
+                         "一緒に作る仕事なら antigravity、--cockpit-task が無ければ claude。--lead は claude（既定）か antigravity")
+    ap.add_argument("--model", help="既定は worker が opus（codex は %s、antigravity は %s）、担当が %s（antigravity は %s）。agy は Gemini 以外を断る"
+                    % (WORKER_MODEL["codex"], WORKER_MODEL["antigravity"], LEAD_MODEL, agy_launch.DEFAULT_MODEL))
+    ap.add_argument("--settings", help="claude の worker の設定。既定は $ORCA_WORKER_SETTINGS")
     ap.add_argument("--keep-open", action="store_true")
     ap.add_argument("--run")
     ap.add_argument("extra", nargs=argparse.REMAINDER, help="-- のあとは起動コマンドに足す")
@@ -658,20 +667,28 @@ def main():
     if not os.path.isfile(a.spec_file):
         sys.exit("orca-launch: brief が無い: %s" % a.spec_file)
     if a.lead:
+        a.agent = a.agent or "claude"
         start_lead(a)
     if not a.worktree:
         sys.exit("orca-launch: --worktree が要る（担当を立てるなら --lead）")
-    a.model = a.model or WORKER_MODEL[a.agent]
-    if a.agent == "antigravity":
-        # Gemini 以外のモデルは、orca に何も頼む前に断る
-        try:
-            agy_launch.pin_gemini(["agy", "--model", a.model, *a.extra])
-        except ValueError as e:
-            sys.exit("orca-launch: %s" % e)
     if not a.cockpit_task and not a.run and own_cockpit():
         sys.exit("orca-launch: 操縦席のある窓口からは --cockpit-task <タスクの id> で立てる（帳簿のタスクに結ばない worker は、帳簿と Orca が食い違う元になる）。"
                  "タスクが無ければ、先に仕事の形を決めてタスクを cockpit-write で書く")
     plan = cockpit_plan(a) if a.cockpit_task else None
+    # 省いた --agent は仕事の形で決まるので、モデルの既定と検査は形を読んだあとにする
+    by_form = bool(plan) and not a.agent
+    a.agent = a.agent or (FORM_AGENT[plan["form"]] if plan else "claude")
+    a.model = a.model or WORKER_MODEL[a.agent]
+    if a.settings and a.agent != "claude":
+        # --settings は claude の設定のファイル。codex と agy は読まないので、検証用の設定などを黙って落とさない
+        sys.exit("orca-launch: --settings は claude の worker だけが読む。%s の worker には渡せない%s"
+                 % (a.agent, "（仕事の形から %s を既定にした。claude で立てるなら --agent claude を付ける）" % a.agent if by_form else ""))
+    if a.agent == "antigravity":
+        # Gemini 以外のモデルは、端末を起こす前に断る
+        try:
+            agy_launch.pin_gemini(["agy", "--model", a.model, *a.extra])
+        except ValueError as e:
+            sys.exit("orca-launch: %s" % e)
     if plan:
         a.title = a.title or plan["title"]
     if not a.title:
@@ -689,7 +706,8 @@ def main():
     place = git_place(wt["path"]) if a.agent == "codex" else None
     if place and place[0] == place[1]:
         # 本線では gitdir が共有の .git そのもので、commit を許すと hooks・config ごと書けてしまう
-        sys.exit("orca-launch: codex の worker は本線（%s）には立てない。orca worktree create で子の worktree を作って立てる" % wt["path"])
+        sys.exit("orca-launch: codex の worker は本線（%s）には立てない。orca worktree create で子の worktree を作って立てる%s"
+                 % (wt["path"], "（--agent を省いたので、任せる仕事の既定の codex にした。claude で立てるなら --agent claude を付ける）" if by_form else ""))
     caller = os.environ.get("ORCA_WORKTREE_ID")
     if wt.get("id") and wt["id"] != caller:
         # 親は、操縦席のタスクなら仕事の担当（いなければ窓口）。ほかは作ったときの記録を使い、無ければ立てる人の作業場所
@@ -727,7 +745,7 @@ def main():
 
     started = orca(*args)
     r = started.get("result") or {}
-    out = {k: r.get(k) for k in ("runId", "taskId", "dispatchId", "terminal", "state", "failedStage", "lastError", "turnStart") if r.get(k)}
+    out = {"agent": a.agent, **{k: r.get(k) for k in ("runId", "taskId", "dispatchId", "terminal", "state", "failedStage", "lastError", "turnStart") if r.get(k)}}
     if not started.get("ok"):
         if ((started.get("error") or {}).get("data") or {}).get("effectsApplied") is False:
             # Task も Dispatch もできていないので、起こした claude は誰の仕事も持たずに残る

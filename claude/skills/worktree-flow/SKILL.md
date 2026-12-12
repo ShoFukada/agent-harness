@@ -53,16 +53,17 @@ worktree の中身を書くのは、その worktree のターミナルで動く�
 
 ## worker を立てる（窓口か担当）
 ```bash
-orca-launch --worktree id:<worktree id> --cockpit-task <操縦席のタスクの id> --spec-file <brief>   # 操縦席のあるワークスペースの窓口
-orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --run <担当の Run>   # 担当
-orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief>           # 操縦席の無いところ
-orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --settings ~/.config/nix-darwin/claude/settings.worker.verify.json   # 検証用（DB・dev サーバー・ブラウザ・録画）
-orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --agent codex         # GPT-6.3 Astra の worker（R288）
-orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --agent antigravity   # Gemini（agy）の worker
+orca-launch --worktree id:<worktree id> --cockpit-task <操縦席のタスクの id> --spec-file <brief>   # 操縦席のあるワークスペースの窓口（agent は仕事の形で決まる）
+orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --run <担当の Run> --agent codex         # 任せる仕事の担当
+orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --run <担当の Run> --agent antigravity   # 一緒に作る仕事の担当
+orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief>           # 操縦席の無いところ（claude）
+orca-launch --worktree id:<worktree id> --cockpit-task <タスクの id> --spec-file <brief> --agent claude --settings ~/.config/nix-darwin/claude/settings.worker.verify.json   # 検証用（DB・dev サーバー・ブラウザ・録画）
 ```
 - 担当が立てるときは、`orca-launch` に `--run <担当の Run>`（担当が仕事を始めたときに作った Run。roles/lead.md）を付ける。表示名は `--title "<タスクの題>"` で付ける。worker の worktree の親は、作ったときの記録を使い、無ければ `orca-launch` が立てる人の worktree（`$ORCA_WORKTREE_ID`）にする（`orca worktree create` は、Orca の環境変数か cwd から立てる人の worktree を親に推定する。別のリポジトリでも付く）
 - 操縦席のあるワークスペースの窓口は `--cockpit-task` で立てる。表示名・comment・親の worktree を操縦席のタスクと仕事からそろえる（references/sidebar.md）
-- `--agent` の既定は `claude`。`codex`（Astra）と `antigravity`（Gemini）の起動の形・sandbox・信頼の渡し方は references/launch.md の「codex と agy の worker」。ほかの組み合わせ（`--cockpit-task`・`--run`・`--keep-open`）は claude と同じに使える
+- `--agent` を省くと、`--cockpit-task` のタスクの仕事の形で決まる（深田の決定 R288）。任せる仕事（`delegate`）は `codex`（GPT-6.3 Astra）、一緒に作る仕事（`cowork`）は `antigravity`（Gemini 4 Carbon）。`--cockpit-task` が無い（`--title` で立てる）ときは `claude` なので、担当は自分の仕事の形に合わせて `--agent` を付ける。`--agent` を渡せばそれに従う。受け取りの JSON の `agent` に、立てた agent が出る
+- codex は本線（リポジトリのルートの worktree）には立てられないので、任せる仕事の worker は子の worktree に立てる。`--settings`（検証用の設定など）は claude だけが読むので、codex と agy に渡すと道具が断る。DB・dev サーバー・ブラウザで確かめる worker は `--agent claude` で立てる
+- 起動の形・sandbox・信頼の渡し方は references/launch.md の「codex と agy の worker」。ほかの組み合わせ（`--cockpit-task`・`--run`・`--keep-open`）は agent によらず同じに使える
 - `orca-launch` は、worker 用の設定で claude（または codex・agy）を起動した端末を作り、表示名・状態・親をそろえ、入力待ちになってから brief を Task として渡す。表示名が上限（references/sidebar.md）を超えるときは何も起動せずに断るので、題を短くして打ち直す（中でしていることと出力は references/launch.md の「orca-launch がすること」）
 - どの worker にも渡す決まり（操縦席を書かない・sandbox で止まったら・途中経過を送らない・従量課金の LLM の許可）については、`orca-launch` が references/worker-rules.md を brief の先頭に足す。brief に手で書かない（文言を直すときは worker-rules.md だけを直す）
 - 確認の画面（初めてのリポジトリの信頼確認など）や時間切れで止まったら、Task を渡さずに exit 非 0 で終了する。片付け方は references/launch.md の「確認の画面で止まったとき」

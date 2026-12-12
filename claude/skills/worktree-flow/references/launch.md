@@ -4,7 +4,7 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 
 ## orca-launch がすること
 - `orca-launch`（`~/.config/agent-harness/bin/orca-launch`、`~/.local/bin` に symlink）は次の処理を 1 回で行う。最後に `runId`・`taskId`・`dispatchId`・`terminal`・`state`・`turnStart`（Orca が見たターンの始まり）・`turnStarted`（orca-launch が確かめた結果）を JSON で出力する
-- 端末を「作業｜<短い題>」の題で作り、`env CLAUDE_CONFIG_DIR=<Orcaで今選ばれている席のhome> claude --model opus --settings $ORCA_WORKER_SETTINGS` で起動する。`$ORCA_WORKER_SETTINGS` は home.nix が settings.worker.json を指す。`--settings <ファイル>` を渡すとそれで起動する（下の「worker の設定」）
+- 端末を「作業｜<短い題>」の題で作り、claude の worker は `env CLAUDE_CONFIG_DIR=<Orcaで今選ばれている席のhome> claude --model opus --settings $ORCA_WORKER_SETTINGS` で起動する。`$ORCA_WORKER_SETTINGS` は home.nix が settings.worker.json を指す。`--settings <ファイル>` を渡すとそれで起動する（下の「worker の設定」）。codex と agy の起動の形は下の「codex と agy の worker」
 - 表示名「作業｜<短い題>」が上限を超えたら、何も起こさずに exit 非 0 で断る。頭の語と上限は操縦席の names.ts の `WORKER_HEAD`・`NAME_MAX` から読む（値の文書の置き場所は references/sidebar.md）
 - worktree の表示名を「作業｜<短い題>」、状態を in-progress にする（呼んだエージェントと同じ worktree に立てるときは変えない）。親は、`--cockpit-task` を指定したときは仕事の担当（いなければ窓口）、それ以外は作成時の記録とし、記録が無ければ立てる人の worktree（`$ORCA_WORKTREE_ID`）にする
 - brief の先頭に references/worker-rules.md を足す（brief に既に入っていれば足さない。ファイルが読めなければ立てずに断る）
@@ -14,11 +14,14 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 - `--cockpit-task <タスクの id>` を指定したときは、ワークスペースの cockpit.json から、そのタスクを `tasks[]` に持つ依頼の完了条件（依頼の id・番号・本文）を brief の末尾に足して渡す。brief に手で書いた完了条件と食い違ったら、cockpit.json 側を正とする
 
 ## codex と agy の worker
-- 深田の決定（R288）で、コードを書く worker と任せる仕事の作業は GPT-6.3 Astra（`--agent codex`）、一緒に作る仕事の worker は Gemini（`--agent antigravity`）で立てられる。既定は `claude` のままで、切り替えは窓口が決める
+- 深田の決定（R288）で、コードを書く worker と任せる仕事の作業は GPT-6.3 Astra（`codex`）、一緒に作る仕事の worker は Gemini 4 Carbon（`antigravity`）で立てる
+- `--agent` を省くと、`--cockpit-task` のタスクの仕事の形（`streams[].form`）で決まる: `delegate` は `codex`、`cowork` は `antigravity`。`--cockpit-task` が無い（`--title` で立てる）ときは `claude`。`--agent` を渡せばそれに従い、既定のモデルは決まった agent のもの（claude は `opus`）を引く。担当（`--lead`）の既定は `claude` のまま
+- 担当は帳簿を持たず `--title` で立てるので、既定は `claude` になる。R288 に合わせて、任せる仕事の担当は `--agent codex`、一緒に作る仕事の担当は `--agent antigravity` を付ける
+- 受け取りの JSON の `agent` に立てた agent が出る。`--settings` は claude だけが読むので、codex と agy に渡すと何も起こさずに断る（検証用の設定を黙って落とさない）。検証用の設定で立てるときは `--agent claude` を付ける
 - codex は `codex --model gpt-6.3-astra --sandbox workspace-write --ask-for-approval never` で起動する
   - 書けるのは worktree の中と一時フォルダ、commit に要る git の置き場所（worktree の gitdir と共有の `objects`・`refs`・`logs`）だけ。`.git/hooks` と `.git/config` とホーム（`~/.codex/config.toml` が書ける場所にしている `~/.claude` も `writable_roots=[]` で外す）には書けない（2026-12-12 に `Operation not permitted` で断るのを確かめた）
   - 共有の `.git` の直下のファイル（`packed-refs` など）には書けない。2026-12-12 の試しでは、`git commit` が `Unable to create '.../.git/packed-refs.lock': Operation not permitted` と出しながら exit 0 で commit を作り、ブランチの ref も正しく進んだ（loose の ref に書くため）。packed-refs を書き換える操作（packed のブランチを消す・`git pack-refs`）は通らない。worker は commit までなので困らない
-  - 本線（リポジトリのルートの worktree）には立てない。本線では gitdir が共有の `.git` そのもので、commit を許すと hooks・config ごと書けるため。子の worktree を作って立てる
+  - 本線（リポジトリのルートの worktree）には立てない。本線では gitdir が共有の `.git` そのもので、commit を許すと hooks・config ごと書けるため。子の worktree を作って立てる。`--agent` を省いて仕事の形から codex になったときは、断りの文に「任せる仕事の既定の codex にした」と出る
   - `--ask-for-approval never` は、sandbox で止まった操作を人に聞かずにモデルへ返す（端末で許可を待って止まらない。worker-rules.md の「sandbox を迂回しない」と同じ形）
   - ネットワークは開けている（`sandbox_workspace_write.network_access=true`）。worker は `orca` の CLI で Orca の unix socket に話し、codex の sandbox はネットワークを切ると unix socket も断るため。Claude の worker の許可リスト（github・npm・pypi など）より広い
   - リポジトリのルートの信頼を、起動のたびに `-c projects={...}` で渡す。`--sandbox` を渡しても codex は信頼の画面を出し、答えを `~/.codex/config.toml` に書く。そのファイルは nix の symlink なので、画面で答えると symlink を普通のファイルに置き換えてしまう
@@ -73,7 +76,7 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 
 ## worker の設定
 - worker は settings.worker.json（窓口だけで使う MCP を止め、Claude Code の sandbox を有効にした設定）で動く。sandbox で止まったときの決まりは orca-launch が brief に足す（references/worker-rules.md）
-- DB（PostgreSQL）・dev サーバー・ブラウザ・録画で確かめる作業は、検証用の設定（`--settings ~/.config/nix-darwin/claude/settings.worker.verify.json`。既定の設定に PostgreSQL の起動を足したもの）で立てる。Codex・顧客の SharePoint・Neon を worker に使わせるときの呼び方、Playwright と dev サーバーの決まりは references/worker-env.md にある
+- DB（PostgreSQL）・dev サーバー・ブラウザ・録画で確かめる作業は、検証用の設定（`--agent claude --settings ~/.config/nix-darwin/claude/settings.worker.verify.json`。既定の設定に PostgreSQL の起動を足したもの）で立てる。設定は claude だけが読むので、任せる仕事のタスクでも `--agent claude` を付ける。Codex・顧客の SharePoint・Neon を worker に使わせるときの呼び方、Playwright と dev サーバーの決まりは references/worker-env.md にある
 
 ## Orca のプラグインを触る worker
 - `orca plugin dev load` / `dev watch` で読み込むと、同じ名前の本物のプラグイン（操縦席なら `local.cockpit`）を置き換える。読み込み元の worktree を消すとプラグインの worker が止まり、元に戻った本物は承認待ちになる（操縦席の窓が Orca の前面に合わせて切り替わらなくなる）
