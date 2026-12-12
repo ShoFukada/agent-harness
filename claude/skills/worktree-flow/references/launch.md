@@ -23,8 +23,8 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
   - ネットワークは開けている（`sandbox_workspace_write.network_access=true`）。worker は `orca` の CLI で Orca の unix socket に話し、codex の sandbox はネットワークを切ると unix socket も断るため。Claude の worker の許可リスト（github・npm・pypi など）より広い
   - リポジトリのルートの信頼を、起動のたびに `-c projects={...}` で渡す。`--sandbox` を渡しても codex は信頼の画面を出し、答えを `~/.codex/config.toml` に書く。そのファイルは nix の symlink なので、画面で答えると symlink を普通のファイルに置き換えてしまう
   - モデルは `--model` で替えられる（`-- -m <モデル>` の前の呼び方も通る）。`--` のあとは codex の引数に足す。`--add-dir`・`-c` などを足すと sandbox は広がるので、足すのは呼ぶ人の判断
-- agy は `agy --model gemini-4-neon-high --dangerously-skip-permissions --settings '{"trustedWorkspaces": ["<worktree>"]}'` で起動する
-  - 担当と同じモデル（`agy_launch.DEFAULT_MODEL`）と、Orca が担当を起こすときと同じ許可の扱い（確認を出さず、危険な操作は agy の hook が止める）。sandbox は付かない
+- agy は `agy --model gemini-4-carbon-high --dangerously-skip-permissions --settings '{"trustedWorkspaces": ["<worktree>"]}'` で起動する
+  - モデルは一緒に作る仕事の worker の既定の Gemini 4 Carbon（R288）。許可の扱いは Orca が担当を起こすときと同じ（確認を出さず、危険な操作は agy の hook が止める）。sandbox は付かない
   - agy は worktree ごとに信頼を聞き、答えを `~/.gemini/antigravity-cli/settings.json` に貯める。`--settings` はその起動だけで保存しないので、worktree を消しても記録が残らない
   - `--model`・`-model`（`--` のあとも含む）に Gemini 以外を渡すと、何も起こさずに断る（R108）
   - `agy_launch.py` の `neon_home` は通さない。通すと `~/.gemini/config/hooks.json` が隠れ、Orca に状態を送る hook と安全の hook が動かない
