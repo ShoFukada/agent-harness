@@ -17,6 +17,7 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 - 深田の決定（R288）で、コードを書く worker と任せる仕事の作業は GPT-6.3 Astra（`--agent codex`）、一緒に作る仕事の worker は Gemini（`--agent antigravity`）で立てられる。既定は `claude` のままで、切り替えは窓口が決める
 - codex は `codex --model gpt-6.3-astra --sandbox workspace-write --ask-for-approval never` で起動する
   - 書けるのは worktree の中と一時フォルダ、commit に要る git の置き場所（worktree の gitdir と共有の `objects`・`refs`・`logs`）だけ。`.git/hooks` と `.git/config` とホーム（`~/.codex/config.toml` が書ける場所にしている `~/.claude` も `writable_roots=[]` で外す）には書けない（2026-12-12 に `Operation not permitted` で断るのを確かめた）
+  - 共有の `.git` の直下のファイル（`packed-refs` など）には書けない。2026-12-12 の試しでは、`git commit` が `Unable to create '.../.git/packed-refs.lock': Operation not permitted` と出しながら exit 0 で commit を作り、ブランチの ref も正しく進んだ（loose の ref に書くため）。packed-refs を書き換える操作（packed のブランチを消す・`git pack-refs`）は通らない。worker は commit までなので困らない
   - 本線（リポジトリのルートの worktree）には立てない。本線では gitdir が共有の `.git` そのもので、commit を許すと hooks・config ごと書けるため。子の worktree を作って立てる
   - `--ask-for-approval never` は、sandbox で止まった操作を人に聞かずにモデルへ返す（端末で許可を待って止まらない。worker-rules.md の「sandbox を迂回しない」と同じ形）
   - ネットワークは開けている（`sandbox_workspace_write.network_access=true`）。worker は `orca` の CLI で Orca の unix socket に話し、codex の sandbox はネットワークを切ると unix socket も断るため。Claude の worker の許可リスト（github・npm・pypi など）より広い
@@ -27,7 +28,7 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
   - agy は worktree ごとに信頼を聞き、答えを `~/.gemini/antigravity-cli/settings.json` に貯める。`--settings` はその起動だけで保存しないので、worktree を消しても記録が残らない
   - `--model`・`-model`（`--` のあとも含む）に Gemini 以外を渡すと、何も起こさずに断る（R108）
   - `agy_launch.py` の `neon_home` は通さない。通すと `~/.gemini/config/hooks.json` が隠れ、Orca に状態を送る hook と安全の hook が動かない
-- worker_done の受け取りと `orca-launch --stop` は claude と同じ（端末は orca-launch が作るので、Orca は外の端末と見る）
+- worker_done の受け取りと `orca-launch --stop` は claude と同じ（端末は orca-launch が作るので、Orca は外の端末と見る）。2026-12-12 に窓口から codex と agy を 1 本ずつ立て、どちらも `turnStarted: true`・worker_done が届き・`--stop` で端末を閉じたのを確かめた
 
 ## 確認の画面で止まったとき
 - 確認の画面で止まったら、Task を渡さずに exit 非 0 で止め、端末の handle・理由・渡すためのコマンド（呼んだときの `--run` などを含む）を出す。Task も Dispatch もまだ無いので、Orca の escalation は来ない。呼んだエージェントがその場で片付ける（Orca も確認の画面の端末には Task を送らない。送ると指示の文字が「No, exit」を選び、worker が閉じることがある）
