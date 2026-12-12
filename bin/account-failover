@@ -574,86 +574,121 @@ class Mover:
 
     # ----- 端末 -----
     def terminal(self, key, row, rec):
+        """端末の claude を exit（/exit を打って終わるのを待つ）→ launch（起こし直すコマンドを打つ）→ launched（起きたのを確かめ、
+        Dispatch を付け直して続きを頼む）の段階で移す。段階は記録（moves）の stage に残し、途中で止まれば次の回が同じ段階から続ける。
+        記録が無ければ下見して /exit を打ち（_start）、記録の段階から順に進める。exit と launch の段階は、次の段階へ進めば True、
+        この回はここで止めれば（帯・記録の更新は段階の中で済ませて）False を返す。launched は最後の段階で、何も返さない。"""
         t = self.terms.get(key) or {}
         label = rec["label"] if rec else "%s（端末 %s）" % (t.get("title") or key, os.path.basename(str(t.get("worktreePath") or "")))
         sent = False
         if rec is None:
-            if not t:
-                return self.issue(key, label, "gone", "Orca の端末の一覧に無い端末で claude が動いている（pid %d）。手で終える" % row["pid"])
-            why = self.worker_without_settings(row)
-            if why:
-                return self.issue(key, label, "settings", why)
-            if not row["session"]:
-                return self.issue(key, label, "session", "会話 id が分からないので起こし直せない（sessions/%d.json も --resume も無い）。手で起こし直す" % row["pid"])
-            try:
-                relaunch_args(row["argv"])
-            except ValueError as e:
-                return self.issue(key, label, "args", "%s。手で起こし直す" % e)
-            lines = screen(key)
-            if lines is None:
-                return self.issue(key, label, "busy", "端末の画面を読めない。次の回に見る")
-            lim, dialog, working, problem = self.exit_ready(key, row, lines)
-            if problem:
-                return self.issue(key, label, *problem)
-            try:
-                disp = self.live_dispatch(key)
-            except RuntimeError as e:
-                return self.issue(key, label, "moving", "worker の Dispatch を確かめられない（%s）ので、まだ移していない。次の回に見る" % e)
-            rec = {"kind": "terminal", "pid": row["pid"], "session": row["session"], "argv": row["argv"], "ws": row["ws"],
-                   "limited": lim, "working": working, "label": label, "from": row["seat"], "stage": "exit", "at": self.now, "tries": 0,
-                   **(disp or {})}
-            if self.dry_run:
-                self.lines.append("  移す: %s: %s/exit → %s%s%s" % (
-                    label, "上限の選択画面を Esc で閉じ、" if dialog else "", relaunch_line(rec, self.home), "（続きを頼む）" if lim else "",
-                    "（Dispatch %s が閉じたら%s）" % (disp["dispatch"], "続きを送る" if disp["coordinator"] else "coordinator に続きを頼む")
-                    if disp else ""))
+            rec = self._start(key, row, label)
+            if rec is None:
                 return
-            if dialog and not self.close_dialog(key):
-                return self.issue(key, label, "moving", "上限の選択画面を Esc で閉じられない（まだ移していない）。次の回に見る")
-            # 「立て直さない」が coordinator に届く前に Orca の「Worker exited」が届かないよう、送れなければまだ終わらせない
-            if disp and not send_tell({"from": key, "to": "run:" + disp["run"], "subject": "席の切り替えで worker の claude を起こし直す",
-                                       "body": WORKER_NOTICE % (label, disp["dispatch"], WORKER_NOTICE_TAIL if disp["coordinator"]
-                                                                else WORKER_NOTICE_ASK % disp["dispatch"])}):
-                return self.issue(key, label, "moving", "先の知らせを run:%s に送れなかったので、まだ移していない。次の回に見る" % disp["run"])
-            self.moves[key] = rec
-            self.send_exit(key, rec)
             sent = True
         if self.dry_run:
             return self.lines.append("  移しかけ: %s（%s の段階から続ける）" % (label, rec["stage"]))
-        if rec["stage"] == "exit":
-            # 前の回の /exit で終わらなかった claude には、入力待ちに戻ったのを確かめてから打ち直す
-            if not sent and row and row["pid"] == rec["pid"] and alive(rec["pid"], key) and not self.exit_again(key, rec, row):
-                return
-            if not self.wait(lambda: not alive(rec["pid"], key), EXIT_WAIT_S):
-                return self.retry(key, rec, "/exit のあと claude が終わらない（入力待ちに戻ったら次の回に打ち直す）")
-            others = [r for r in inventory() if r["handle"] == key]
-            if others and not (len(others) == 1 and others[0]["seat"] == self.target and others[0]["session"] == rec["session"]):
-                # 人が同じ端末で claude を起こし直した。今の席なら済み、古い席なら次の回に新しいプロセスとして見る
-                self.moves.pop(key)
-                self.save()
-                return self.done.append(label) if others[0]["seat"] == self.target else None
-            # 人が今の席で同じ会話を起こし直していれば、下で起きたものとして扱う（Dispatch の付け直しは要る）
-            rec.update(stage="launched" if others else "launch", launched_at=self.now, tries=0)
+        if rec["stage"] == "exit" and not self._exit_stage(key, row, rec, label, sent):
+            return
+        if rec["stage"] == "launch" and not self._launch_stage(key, rec, label):
+            return
+        self._launched_stage(key, rec, label)
+
+    def _start(self, key, row, label):
+        """記録の無い端末を下見し、移せれば先の知らせと /exit を送って exit の段階の記録を返す。移さなければ帯に出して None
+        （dry_run では計画の行を足して None）。"""
+        if not self.terms.get(key):
+            return self.issue(key, label, "gone", "Orca の端末の一覧に無い端末で claude が動いている（pid %d）。手で終える" % row["pid"])
+        why = self.worker_without_settings(row)
+        if why:
+            return self.issue(key, label, "settings", why)
+        if not row["session"]:
+            return self.issue(key, label, "session", "会話 id が分からないので起こし直せない（sessions/%d.json も --resume も無い）。手で起こし直す" % row["pid"])
+        try:
+            relaunch_args(row["argv"])
+        except ValueError as e:
+            return self.issue(key, label, "args", "%s。手で起こし直す" % e)
+        lines = screen(key)
+        if lines is None:
+            return self.issue(key, label, "busy", "端末の画面を読めない。次の回に見る")
+        lim, dialog, working, problem = self.exit_ready(key, row, lines)
+        if problem:
+            return self.issue(key, label, *problem)
+        try:
+            disp = self.live_dispatch(key)
+        except RuntimeError as e:
+            return self.issue(key, label, "moving", "worker の Dispatch を確かめられない（%s）ので、まだ移していない。次の回に見る" % e)
+        rec = {"kind": "terminal", "pid": row["pid"], "session": row["session"], "argv": row["argv"], "ws": row["ws"],
+               "limited": lim, "working": working, "label": label, "from": row["seat"], "stage": "exit", "at": self.now, "tries": 0,
+               **(disp or {})}
+        if self.dry_run:
+            self.lines.append("  移す: %s: %s/exit → %s%s%s" % (
+                label, "上限の選択画面を Esc で閉じ、" if dialog else "", relaunch_line(rec, self.home), "（続きを頼む）" if lim else "",
+                "（Dispatch %s が閉じたら%s）" % (disp["dispatch"], "続きを送る" if disp["coordinator"] else "coordinator に続きを頼む")
+                if disp else ""))
+            return None
+        if dialog and not self.close_dialog(key):
+            return self.issue(key, label, "moving", "上限の選択画面を Esc で閉じられない（まだ移していない）。次の回に見る")
+        # 「立て直さない」が coordinator に届く前に Orca の「Worker exited」が届かないよう、送れなければまだ終わらせない
+        if disp and not send_tell({"from": key, "to": "run:" + disp["run"], "subject": "席の切り替えで worker の claude を起こし直す",
+                                   "body": WORKER_NOTICE % (label, disp["dispatch"], WORKER_NOTICE_TAIL if disp["coordinator"]
+                                                            else WORKER_NOTICE_ASK % disp["dispatch"])}):
+            return self.issue(key, label, "moving", "先の知らせを run:%s に送れなかったので、まだ移していない。次の回に見る" % disp["run"])
+        self.moves[key] = rec
+        self.send_exit(key, rec)
+        return rec
+
+    def _exit_stage(self, key, row, rec, label, sent):
+        """/exit で claude が終わるのを待ち、launch（人が今の席で同じ会話を起こし直していれば launched）へ進める。
+        sent はこの回に _start が /exit を送ったか（送っていなければ、前の回の /exit が効かなかった claude に打ち直す）。"""
+        # 前の回の /exit で終わらなかった claude には、入力待ちに戻ったのを確かめてから打ち直す
+        if not sent and row and row["pid"] == rec["pid"] and alive(rec["pid"], key) and not self.exit_again(key, rec, row):
+            return False
+        if not self.wait(lambda: not alive(rec["pid"], key), EXIT_WAIT_S):
+            self.retry(key, rec, "/exit のあと claude が終わらない（入力待ちに戻ったら次の回に打ち直す）")
+            return False
+        others = [r for r in inventory() if r["handle"] == key]
+        if others and not (len(others) == 1 and others[0]["seat"] == self.target and others[0]["session"] == rec["session"]):
+            # 人が同じ端末で claude を起こし直した。今の席なら済み、古い席なら次の回に新しいプロセスとして見る
+            self.moves.pop(key)
             self.save()
-        if rec["stage"] == "launch" and [r for r in inventory() if r["handle"] == key]:
+            if others[0]["seat"] == self.target:
+                self.done.append(label)
+            return False
+        # 人が今の席で同じ会話を起こし直していれば、起きたものとして扱う（Dispatch の付け直しは要る）
+        rec.update(stage="launched" if others else "launch", launched_at=self.now, tries=0)
+        self.save()
+        return True
+
+    def _launch_stage(self, key, rec, label):
+        """端末に起こし直すコマンドを打ち、launched へ進める。前の回が打って記録する前に落ち、もう claude が起きていれば、打たずに launched へ進める。"""
+        if [r for r in inventory() if r["handle"] == key]:
             rec.update(stage="launched", launched_at=self.now)  # 前の回がコマンドを送ってから記録する前に落ちた。起きた claude に打ち直さない
             self.save()
-        if rec["stage"] == "launch":
-            if key not in self.terms:
-                return self.gone(key, rec)
-            try:
-                cmd = relaunch_command(rec, self.home, key)
-            except ValueError as e:  # 引数を確かめずに /exit した前の版の記録
-                rec.update(stage="failed", failed_at="launch", why="%s。会話 %s を手で起こし直す" % (e, rec["session"]))
-                self.save()
-                return self.issue(key, label, "failed", rec["why"])
-            if sw.orca("terminal", "send", "--terminal", key, "--text", cmd, "--enter")[0] is None:
-                # この回の初めに読んだ一覧のあとに端末が閉じた（worktree を消したなど）なら、送れないのは当たり前なので片付ける
-                if not self.still_open(key):
-                    return self.gone(key, rec)
-                return self.retry(key, rec, "起こし直すコマンドを送れなかった（端末はシェルのまま）")
-            rec.update(stage="launched", launched_at=self.now)
+            return True
+        if key not in self.terms:
+            self.gone(key, rec)
+            return False
+        try:
+            cmd = relaunch_command(rec, self.home, key)
+        except ValueError as e:  # 引数を確かめずに /exit した前の版の記録
+            rec.update(stage="failed", failed_at="launch", why="%s。会話 %s を手で起こし直す" % (e, rec["session"]))
             self.save()
+            self.issue(key, label, "failed", rec["why"])
+            return False
+        if sw.orca("terminal", "send", "--terminal", key, "--text", cmd, "--enter")[0] is None:
+            # この回の初めに読んだ一覧のあとに端末が閉じた（worktree を消したなど）なら、送れないのは当たり前なので片付ける
+            if not self.still_open(key):
+                self.gone(key, rec)
+            else:
+                self.retry(key, rec, "起こし直すコマンドを送れなかった（端末はシェルのまま）")
+            return False
+        rec.update(stage="launched", launched_at=self.now)
+        self.save()
+        return True
+
+    def _launched_stage(self, key, rec, label):
+        """起きた claude が今の席の同じ会話で入力待ちになったのを確かめ、Dispatch を付け直し、続きを頼んで記録を消す。最後の段階。"""
         # 起きた claude が入力待ち（sessions/<pid>.json の status が idle）になるか、確認の画面で止まるのを待つ
         seen = {}
         def check():
@@ -679,22 +714,8 @@ class Mover:
             return self.issue(key, label, "failed", rec["why"])
         if new[0]["status"] != "idle" or not seen["read"]:
             return self.retry(key, rec, "今の席で起こし直したが、入力待ちにならない" if seen["read"] else "今の席で起こし直したが、端末の画面を読めない")
-        if rec.get("dispatch") and not rec.get("follow_up") and not rec.get("asked"):
-            # 閉じたか・もう続きがあるかを確かめられないうちは何も送らない（記録は残し、次の回に見る。消すと閉じたまま残る）
-            try:
-                closed, rec["follow_up"] = self.dispatch_state(key, rec["dispatch"])
-                if closed and not rec["follow_up"] and self.follow_up(rec) is not None:
-                    # 応答だけが失われても Orca は続きを作っていることがあるので、作られたかは一覧で確かめる
-                    rec["follow_up"] = self.dispatch_state(key, rec["dispatch"])[1]
-            except RuntimeError as e:
-                self.save()
-                return self.issue(key, label, "moving", "今の席で起こし直したが、Dispatch %s を確かめられない（%s）。次の回に見る" % (rec["dispatch"], e))
-            if closed and not rec["follow_up"]:
-                # coordinator がチャット（窓口）だと Orca は名乗らせない。coordinator に頼み、worker には続きを打って先に進める
-                tell(key, "席の切り替えで worker の Dispatch が閉じた", ASK_FOLLOW_UP % (label, rec["dispatch"], rec["dispatch"]),
-                     to="run:" + rec["run"])
-                rec["asked"] = True
-            self.save()
+        if rec.get("dispatch") and not rec.get("follow_up") and not rec.get("asked") and not self._reattach_dispatch(key, rec, label):
+            return
         # follow-up の Dispatch は、Orca がその文を端末の claude に打つので、それが続きの頼みになる
         nudge = (rec["limited"] or rec["working"]) and not rec.get("follow_up")
         if nudge:
@@ -706,6 +727,27 @@ class Mover:
              "to": self.email, "nudged": bool(nudge), "dispatch": rec.get("dispatch"), "follow_up": rec.get("follow_up"),
              "asked": bool(rec.get("asked"))})
         self.done.append(label)
+
+    def _reattach_dispatch(self, key, rec, label):
+        """Orca が claude の終わりで閉じた Dispatch に続きを付ける（coordinator の名で follow-up を送るか、チャットの coordinator に頼む）。
+        確かめられなければ帯に出して False（この回は止める）。"""
+        # 閉じたか・もう続きがあるかを確かめられないうちは何も送らない（記録は残し、次の回に見る。消すと閉じたまま残る）
+        try:
+            closed, rec["follow_up"] = self.dispatch_state(key, rec["dispatch"])
+            if closed and not rec["follow_up"] and self.follow_up(rec) is not None:
+                # 応答だけが失われても Orca は続きを作っていることがあるので、作られたかは一覧で確かめる
+                rec["follow_up"] = self.dispatch_state(key, rec["dispatch"])[1]
+        except RuntimeError as e:
+            self.save()
+            self.issue(key, label, "moving", "今の席で起こし直したが、Dispatch %s を確かめられない（%s）。次の回に見る" % (rec["dispatch"], e))
+            return False
+        if closed and not rec["follow_up"]:
+            # coordinator がチャット（窓口）だと Orca は名乗らせない。coordinator に頼み、worker には続きを打って先に進める
+            tell(key, "席の切り替えで worker の Dispatch が閉じた", ASK_FOLLOW_UP % (label, rec["dispatch"], rec["dispatch"]),
+                 to="run:" + rec["run"])
+            rec["asked"] = True
+        self.save()
+        return True
 
     def exit_ready(self, key, row, lines):
         """端末の claude に /exit を打ってよいか。(上限で止まっているか, 上限の選択画面が出ているか, 作業中か, 打てなければ (帯の種類, 理由))。
