@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { sample } from '../fixtures/sample.ts'
-import { STATUS_MAX, type Card, type Cockpit, type Request, type UserLog, type Utterance } from './model.ts'
+import { CARD_SHAPE, REQUEST_SHAPE, STATUS_MAX, TASK_SHAPE, type Card, type Cockpit, type Request, type UserLog, type Utterance } from './model.ts'
 import { applyChange } from './write.ts'
 
 const NOW = Date.parse('2026-11-21T10:00:00+09:00')
@@ -68,9 +68,9 @@ const CASES: Case[] = [
   { name: '担当: state の値と居場所の欠け', change: () => ({ owners: [{ id: 'o9', title: '担当', stream: 's1', state: 'x' }] }), errors: ['担当 o9: stream・agent・session・terminal は文字列、state は open か done', '担当 o9: session（チャットの担当）か terminal（端末の担当）が無い。orca-launch --lead が出した担当の行をそのまま書く'] },
   // タスク
   {
-    name: 'タスク: 題と工程・仕事・欄の形・受け取りの形',
-    change: () => ({ tasks: [{ id: 't9', stream: 's9', state: 'open', title: '', after: 'x', worker: { task_id: 'k' } }] }),
-    errors: ['タスク t9: title・phase が無い', 'タスク t9: 仕事 s9 が無い', 'タスク t9.after: タスク x が無い', 'タスク t9: after の形が違う（done は文字列か { text, at } の配列、reviewed_for・sources・after は文字列の配列、wait は { kind: person（who・what）・event（what）・date（on: YYYY-MM-DD・what）・slot（why）, since?, where?, probe?, need?, met?: [{ by, at, note? }] }、ほかは文字列）', 'タスク t9: worker は { run_id, task_id }']
+    name: 'タスク: 題と工程・仕事・前提・欄の形・受け取りの形',
+    change: () => ({ tasks: [{ id: 't9', stream: 's9', state: 'open', title: '', after: ['x'], done: 1, worker: { task_id: 'k' } }] }),
+    errors: ['タスク t9: title・phase が無い', 'タスク t9: 仕事 s9 が無い', 'タスク t9.after: タスク x が無い', 'タスク t9: done の形が違う（done は文字列か { text, at } の配列、reviewed_for・sources・after は文字列の配列、wait は { kind: person（who・what）・event（what）・date（on: YYYY-MM-DD・what）・slot（why）, since?, where?, probe?, need?, met?: [{ by, at, note? }] }、ほかは文字列）', 'タスク t9: worker は { run_id, task_id }']
   },
   { name: 'タスク: 語調と dispatch_id', change: (c) => ({ tasks: [{ ...row(c, 'tasks', 't2'), title: '直しておきました', worker: { task_id: 'task_new', dispatch_id: 'ctx_x' } }] }), errors: ['タスク t2: 柔らかい言い回し title「ておきました」。業務文書の語調（体言止め・短い動詞）に直す（R84）', 'タスク t2: worker は { run_id, task_id } で書く（dispatch_id は書かない。今の Dispatch は窓が引く）'] },
   // 依頼
@@ -144,7 +144,23 @@ const CASES: Case[] = [
   // 組み立て
   { name: '窓口の Run が無い', c: () => ({ ...aoba(), main: undefined }), change: (c) => ({ streams: [row(c, 'streams', 's1')] }), errors: ['main.run_id が無い。窓口の Run を { "main": { "run_id": "run_…" } } で一緒に書く（窓の合図は窓口の Run にだけ送る）'] },
   { name: '形の外れた名前: 移し替えに当たる書き込みは断る', change: () => ({ intake: { through: 'u1', none: ['u1'], no_wait: ['u1'] } }), input: { utterances: utter }, errors: ['案件の名前「青葉物流 配車アプリ」が「<顧客>｜<案件>」（社内は「社内｜<案件>」）の形になっていない。cockpit-write に { "workspace": { "name": "…" } } を渡して直す（R165）'] },
-  { name: '形の外れた名前: ほかの書き込みは名指しして書く', change: (c) => ({ streams: [row(c, 'streams', 's1')] }), errors: [], warnings: ['案件の名前「青葉物流 配車アプリ」が「<顧客>｜<案件>」（社内は「社内｜<案件>」）の形になっていない。cockpit-write に { "workspace": { "name": "…" } } を渡して直す（R165）'], written: true }
+  { name: '形の外れた名前: ほかの書き込みは名指しして書く', change: (c) => ({ streams: [row(c, 'streams', 's1')] }), errors: [], warnings: ['案件の名前「青葉物流 配車アプリ」が「<顧客>｜<案件>」（社内は「社内｜<案件>」）の形になっていない。cockpit-write に { "workspace": { "name": "…" } } を渡して直す（R165）'], written: true },
+  // 種類ごとの検査が中を読む欄の型が違えば、例外にせず、欄と期待する型を名指しして断る（ほかの検査は飛ばす）
+  { name: '型: タスクの前提が文字列', change: () => ({ tasks: [{ id: 't9', stream: 's9', state: 'open', title: '', after: 'x', worker: { task_id: 'k' } }] }), errors: ['タスク t9: after は文字列の配列にする'] },
+  { name: '型: 済のタスクの next が数', change: (c) => ({ tasks: [{ ...row(c, 'tasks', 't4'), next: 1 }] }), errors: ['タスク t4: next は文字列にする'] },
+  { name: '型: タスクの前提が数', change: (c) => ({ tasks: [{ ...row(c, 'tasks', 't1'), after: 0 }] }), errors: ['タスク t1: after は文字列の配列にする'] },
+  {
+    name: '型: 待ちの相手・文・理由と解いた事実',
+    change: (c) => ({ tasks: [{ ...row(c, 'tasks', 't3'), wait: { kind: 'person', who: 1, what: [], why: {}, met: [null] } }] }),
+    errors: ['タスク t3: wait.who は文字列にする', 'タスク t3: wait.what は文字列にする', 'タスク t3: wait.why は文字列にする', 'タスク t3: wait.met は { by, at, note? } の配列にする']
+  },
+  { name: '型: 待ちの解いた事実がオブジェクト', change: (c) => ({ tasks: [{ ...row(c, 'tasks', 't3'), wait: { ...c.tasks.find((t) => t.id === 't3')!.wait!, met: {} } }] }), errors: ['タスク t3: wait.met は { by, at, note? } の配列にする'] },
+  { name: '型: カードのタスク・案・要素・行き先', change: (c) => ({ cards: [{ ...row(c, 'cards', 'd21'), rev: 2, tasks: 0, options: 'x', elements: {}, element_map: 5 }] }), errors: ['カード d21: tasks は文字列の配列にする', 'カード d21: options は { id, label } の配列にする', 'カード d21: elements は { n, text } の配列にする', 'カード d21: element_map は { n, task・request・skip のどれか（文字列） } の配列にする'] },
+  { name: '型: カードの案と要素の行に null', change: (c) => ({ cards: [{ ...row(c, 'cards', 'd21'), rev: 2, options: [null], elements: [null], element_map: [null] }] }), errors: ['カード d21: options は { id, label } の配列にする', 'カード d21: elements は { n, text } の配列にする', 'カード d21: element_map は { n, task・request・skip のどれか（文字列） } の配列にする'] },
+  { name: '型: 要素の行き先の依頼が数', c: withElements, change: (c) => ({ cards: [{ ...row(c, 'cards', 'v9'), rev: 2, element_map: [{ n: 1, request: 1 }] }] }), errors: ['カード v9: element_map は { n, task・request・skip のどれか（文字列） } の配列にする'] },
+  { name: '型: 依頼のタスク・発言・証拠', change: () => ({ requests: [{ ...q1, tasks: 0, utterances: [null], evidence: [null] }] }), input: { utterances: utter }, errors: ['依頼 q1: tasks は文字列の配列にする', '依頼 q1: utterances は { id, quote } の配列にする', '依頼 q1: evidence は { when, kind, ref } の配列にする'] },
+  { name: '型: 型の違う行があれば、ほかの行の検査も飛ばす', change: (c) => ({ tasks: [{ ...row(c, 'tasks', 't4'), next: 1 }], streams: [{ id: 's9', title: '' }] }), errors: ['タスク t4: next は文字列にする'] },
+  { name: '型: intake の no_wait が配列でない', change: () => ({ intake: { through: 'u1', none: ['u1'], no_wait: 0 } }), input: { utterances: utter }, errors: ['intake は { through, none, checked_through, notices_through, no_wait } の形で渡す（none・no_wait は id の配列）'] }
 ]
 
 for (const k of CASES)
@@ -155,3 +171,46 @@ for (const k of CASES)
     assert.deepEqual(r.warnings, k.warnings ?? [])
     assert.equal(!!r.next, k.written ?? false)
   })
+
+/** 変な値。欄の型の誤りは、どの欄でも例外にせずに理由を返す（前は欄の中を読む検査が TypeError で落ち、窓口には例外の文しか出なかった）。 */
+const ODD: unknown[] = [null, 0, -1, 1, '', 'x', true, [], [null], [1], ['x'], {}, { x: 1 }, [{}]]
+const ODD_FIELDS: Record<'cards' | 'tasks' | 'requests', { rows: (c: Cockpit) => Record<string, unknown>[]; paths: string[] }> = {
+  cards: {
+    rows: (c) => [row(c, 'cards', 'd21'), row(c, 'cards', 'c4'), { ...row(c, 'cards', 'r5'), id: 'v9', elements: [{ n: 1, text: '一覧' }], element_map: [{ n: 1, request: 'q1#1' }] }],
+    paths: [...Object.keys(CARD_SHAPE), 'title', 'rev', 'kind', 'state', ...['n', 'task', 'request', 'skip'].map((k) => `element_map.0.${k}`), 'elements.0.n', 'elements.0.text', 'options.0.recommended', 'draft.text', 'draft.format']
+  },
+  tasks: {
+    rows: (c) => [row(c, 'tasks', 't1'), row(c, 'tasks', 't3'), row(c, 'tasks', 't4')],
+    paths: [...Object.keys(TASK_SHAPE), 'title', 'phase', 'state', 'worker', ...['kind', 'who', 'what', 'why', 'on', 'need', 'met'].map((k) => `wait.${k}`), 'wait.met.0.by']
+  },
+  requests: { rows: () => [structuredClone(q1)], paths: [...Object.keys(REQUEST_SHAPE), 'utterances.0.id', 'evidence.0.when'] }
+}
+/** 行の欄（入れ子は a.b、配列の要素は a.0.b）に値を置いた写し。途中の欄が無ければ作る。 */
+const put = (r: Record<string, unknown>, path: string, v: unknown) => {
+  const out = structuredClone(r)
+  const keys = path.split('.')
+  let at: Record<string, unknown> = out
+  for (const k of keys.slice(0, -1)) {
+    const next = at[k]
+    at[k] = typeof next === 'object' && next !== null ? next : /^\d+$/.test(keys[keys.indexOf(k) + 1] ?? '') ? [{}] : {}
+    at = at[k] as Record<string, unknown>
+  }
+  at[keys.at(-1)!] = v
+  return out
+}
+
+test('欄の型の誤りは、どの欄・どの値でも例外にせずに理由を返す', () => {
+  const thrown: string[] = []
+  for (const [k, { rows, paths }] of Object.entries(ODD_FIELDS))
+    for (const r of rows(withElements()))
+      for (const path of paths)
+        for (const v of ODD) {
+          const c = withElements()
+          try {
+            run(c, { [k]: [put(r, path, v)] }, { utterances: utter, log: tidyLog })
+          } catch (e) {
+            thrown.push(`${k} ${String(r.id)} ${path}=${JSON.stringify(v)}: ${(e as Error).message}`)
+          }
+        }
+  assert.deepEqual(thrown, [])
+})

@@ -576,13 +576,46 @@ function shapeErrors(c: Cockpit, change: Record<string, unknown>): string[] {
       if (bad) errors.push(bad.message)
     }
   }
-  if (change.intake !== undefined && !INTAKE_SHAPE(change.intake)) errors.push('intake は { through, none, checked_through, notices_through, no_wait } の形で渡す（none・no_wait は id の配列）')
+  if (change.intake !== undefined && !(INTAKE_SHAPE(change.intake) && ((change.intake as Intake).no_wait == null || isStrs((change.intake as Intake).no_wait))))
+    errors.push('intake は { through, none, checked_through, notices_through, no_wait } の形で渡す（none・no_wait は id の配列）')
   if (change.unaffected !== undefined && !(Array.isArray(change.unaffected) && change.unaffected.every((x) => typeof x === 'string'))) errors.push('unaffected はタスクの id の配列で渡す')
   // 帳簿から写した行の控えはそのまま受ける（書いたあとに道具が押し直す）。控えを手で変えて古さの検査を抜けるのは断る。
   for (const s of Array.isArray(change.streams) ? change.streams : [])
     if (isObj(s) && s.status_basis !== undefined && JSON.stringify(s.status_basis) !== JSON.stringify(c.streams.find((x) => x.id === s.id)?.status_basis))
       errors.push(`仕事 ${String(s.id)}: status_basis は書く道具が書く。帳簿の値から変えない`)
   return errors
+}
+
+const isStr = (v: unknown) => typeof v === 'string'
+const isStrs = (v: unknown) => Array.isArray(v) && v.every(isStr)
+const isObjs = (v: unknown): v is Record<string, unknown>[] => Array.isArray(v) && v.every(isObj)
+/** 欄の名前（入れ子は a.b）、期待する型の言い方、型の判定。 */
+type FieldType = [path: string, label: string, ok: (v: unknown) => boolean]
+/**
+ * 種類ごとの検査が中を読む欄（配列として回す・文字列として切る・オブジェクトとして読む欄）の型。型が違うと検査が理由を返せずに落ちるので、形の検査で先に断る。
+ * 型が合っていて中身の違うもの（種類の名前・番号の範囲など）は、今までどおり種類ごとの検査が「形が違う」で断る。値が無い（undefined・null）欄は見ない。
+ */
+const FIELD_TYPES: Record<'cards' | 'tasks' | 'requests', [string, FieldType[]]> = {
+  cards: ['カード', [
+    ['tasks', '文字列の配列', isStrs], ['options', '{ id, label } の配列', isObjs], ['elements', '{ n, text } の配列', isObjs],
+    ['element_map', '{ n, task・request・skip のどれか（文字列） } の配列', (v) => isObjs(v) && v.every((m) => ['task', 'request', 'skip'].every((k) => m[k] === undefined || isStr(m[k])))]
+  ]],
+  tasks: ['タスク', [
+    ['next', '文字列', isStr], ['after', '文字列の配列', isStrs],
+    ['wait.who', '文字列', isStr], ['wait.what', '文字列', isStr], ['wait.why', '文字列', isStr], ['wait.met', '{ by, at, note? } の配列', isObjs]
+  ]],
+  requests: ['依頼', [['tasks', '文字列の配列', isStrs], ['utterances', '{ id, quote } の配列', isObjs], ['evidence', '{ when, kind, ref } の配列', isObjs]]]
+}
+
+/** 形の検査の続き: 種類ごとの検査が中を読む欄の型（FIELD_TYPES）。違えば欄と期待する型を名指しする。 */
+function typeErrors(ch: Change): string[] {
+  return (Object.keys(FIELD_TYPES) as (keyof typeof FIELD_TYPES)[]).flatMap((k) => {
+    const [name, types] = FIELD_TYPES[k]
+    return ((ch[k] ?? []) as { id: string }[]).flatMap((row) => types.flatMap(([path, label, ok]) => {
+      const v = field(row as Record<string, unknown>, path)
+      return v === undefined || v === null || ok(v) ? [] : [`${name} ${row.id}: ${path} は${label.startsWith('{') ? ' ' : ''}${label}にする`]
+    }))
+  })
 }
 
 /** 形の検査の続き: 行と intake の知らない欄、質問の行の形。 */
@@ -852,6 +885,8 @@ export function applyChange(c: Cockpit, change: unknown, input: ApplyInput = {})
   const ch = change as Change
   const stray = strayErrors(c, ch)
   if (stray.length) return { errors: stray, warnings: [] }
+  const types = typeErrors(ch)
+  if (types.length) return { errors: types, warnings: [] }
 
   const rows: Rows = {
     streams: upsert(c.streams, ch.streams ?? []), owners: upsert(c.owners ?? [], ch.owners ?? []), tasks: upsert(c.tasks, ch.tasks ?? []),
