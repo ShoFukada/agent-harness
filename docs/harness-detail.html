@@ -492,7 +492,7 @@ a{color:var(--focus)}
 <details><summary>細部</summary>
 <ul>
 <li>窓口が自分で引き受けた仕事（「直します」と返したもの）も依頼として受け、<code>source</code> に窓口の返事の原文を書く</li>
-<li>担当を立てる仕事では、窓口が先に仕事の形を決め、<code>orca-launch --lead</code> で担当を立てて担当の行（<code>owners[]</code>。受け取りの <code>worker</code> を持つ）を書く。担当がさらに自分のworkerを立てる。一緒に作る仕事では窓口はworkerを立てない（<code>orca-launch</code> が断る。t159）。担当から窓口へは <code>worker_done</code> と「判断: &lt;題&gt;」の2つが届く</li>
+<li>担当を立てる仕事では、窓口が先に仕事の形を決め、<code>orca-launch --lead</code> で担当を立てて担当の行（<code>owners[]</code>。受け取りの <code>worker</code> を持つ）を書く。担当がさらに自分のworkerを立てる。一緒に作る仕事では窓口はworkerを立てない（<code>orca-launch</code> が断る。t159）。担当から窓口へは <code>worker_done</code> と「判断: &lt;題&gt;」の2つが届く。担当を立て直す（<code>--replace</code>）ときは、道具が新しい担当のターンが始まったのを確かめてから旧担当を片付け、居場所のworktreeを消す。引き継ぎのファイルが残っていれば消さずに止め、新しい担当が始まらなければ旧担当を残す</li>
 <li>都合での先送り（「別PRで」「落ち着いてから」）は、Stopのhookと <code>worker_done</code> の送信前のhook（<code>defer-guard.py</code>）が1回差し戻す（R193）</li>
 <li>元の文書: cockpit skillの <code>references/intake.md</code>、worktree-flow skillの SKILL.md「窓口・担当・worker」</li>
 </ul>
