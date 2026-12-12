@@ -19,7 +19,7 @@ const q1: Request = { id: 'q1', title: '一覧を直す', at: '2026-11-21T09:00:
 const withElements = (): Cockpit => {
   const c = aoba()
   c.requests = [structuredClone(q1)]
-  const v9: Card = { ...row(c, 'cards', 'r5'), id: 'v9', elements: [{ n: 1, text: '一覧' }, { n: 2, text: '詳細' }], element_map: [{ n: 1, request: 'q1#1' }, { n: 2, request: 'q1#2' }] }
+  const v9: Card = { ...structuredClone(c.cards.find((x) => x.id === 'r5')!), id: 'v9', elements: [{ n: 1, text: '一覧' }, { n: 2, text: '詳細' }], element_map: [{ n: 1, request: 'q1#1' }, { n: 2, request: 'q1#2' }] }
   c.cards.push(v9)
   return c
 }
@@ -28,7 +28,7 @@ const tidyLog: UserLog = { ops: [op(3, 'tidy', { text: '整理する' }), op(4, 
 
 type Input = { utterances?: Utterance[]; log?: UserLog; notices?: Utterance[] }
 type Case = { name: string; c?: () => Cockpit; change: (c: Cockpit) => unknown; input?: Input; errors: string[]; warnings?: string[]; written?: boolean }
-const run = (c: Cockpit, change: unknown, x: Input = {}) => applyChange(c, change, x.utterances, x.log, {}, {}, { notices: x.notices, now: NOW })
+const run = (c: Cockpit, change: unknown, x: Input = {}) => applyChange(c, change, { ...x, now: NOW })
 
 const CASES: Case[] = [
   // 形の検査

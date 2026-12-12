@@ -41,17 +41,17 @@ test('A006: 要素に「Teams の見張り」を持つ v40 へのこれでよい
   }
   c.cards.push(v40)
   log.ops.push({ op_id: 40, at: '2026-11-21T10:18:00+09:00', item_id: 'v40', item_rev: 1, type: 'accept' })
-  const r = applyChange(c, { applied_ops: [40] }, [], log)
+  const r = applyChange(c, { applied_ops: [40] }, { log })
   assert.equal(r.next, undefined)
   assert.match(r.errors.join('\n'), /カード v40: 「これでよい」の op 40 を取り込む前に、要素 3 の行き先/)
   assert.deepEqual(report(c, log, [], undefined, 'skipped', NOW).checks.unmapped_elements, [{ card: 'v40', missing: [3] }])
   // 行き先を書いて片付けるのと op の取り込みは 1 回で書ける。行き先は承認した版の中身に入らないので rev は 1 のまま。
   const mapped: Card = { ...v40, state: 'done', resolved_by: 'user', resolved_at: '2026-11-21T10:20:00+09:00', element_map: [...v40.element_map!, { n: 3, skip: '顧客の Slack から始めると決めた（d64）。Teams は別の依頼にする' }] }
-  const ok = applyChange(c, { cards: [mapped], applied_ops: [40] }, [], log)
+  const ok = applyChange(c, { cards: [mapped], applied_ops: [40] }, { log })
   assert.deepEqual(ok.errors, [])
-  assert.deepEqual(applyChange(c, { cards: [{ ...v40, element_map: mapped.element_map }] }, [], log).errors, [], '開いたまま行き先だけ書くのも rev は 1 のまま')
+  assert.deepEqual(applyChange(c, { cards: [{ ...v40, element_map: mapped.element_map }] }, { log }).errors, [], '開いたまま行き先だけ書くのも rev は 1 のまま')
   // 行き先の参照も検査する。
-  assert.match(applyChange(c, { cards: [{ ...v40, rev: 2, element_map: [{ n: 3, request: 'r99#1' }] }] }, [], log).errors.join('\n'), /依頼 r99 が無い/)
+  assert.match(applyChange(c, { cards: [{ ...v40, rev: 2, element_map: [{ n: 3, request: 'r99#1' }] }] }, { log }).errors.join('\n'), /依頼 r99 が無い/)
 })
 
 test('B025: t65 に結んだ依頼の done_when に証拠が無いままタスクが済になったら checks.unproven が名指しする', () => {
