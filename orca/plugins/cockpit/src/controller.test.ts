@@ -1,0 +1,481 @@
+import assert from 'node:assert/strict'
+import { afterEach, mock, test } from 'node:test'
+import { Window } from 'happy-dom'
+import { sample } from '../fixtures/sample.ts'
+import { parseCockpit } from './model.ts'
+import type { CockpitView } from './protocol.ts'
+import { mount, type Feed, type Transport } from './controller.ts'
+
+const NOW = Date.parse('2026-11-21T10:00:00+09:00')
+const R = '/ws/aoba'
+
+function view(i = 0, root = R): CockpitView {
+  const w = sample(NOW)[i]!
+  return { state: 'ok', root, cockpit: parseCockpit(JSON.stringify(w.cockpit)), log: structuredClone(w.log), archive: [], figures: {}, errors: [], workers: [], notifiedOp: 0 }
+}
+
+let close: (() => void) | undefined
+afterEach(() => {
+  close?.()
+  close = undefined
+})
+
+function setup(views: CockpitView[] = [view()], opts: { panel?: boolean; window?: boolean } = { window: true }) {
+  mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: NOW })
+  const w = new Window({ url: 'http://127.0.0.1:47231/', width: 1440, height: 900 })
+  const clip: string[] = []
+  const g = globalThis as Record<string, unknown>
+  const globals: Record<string, unknown> = {
+    window: w,
+    document: w.document,
+    localStorage: w.localStorage,
+    matchMedia: w.matchMedia.bind(w),
+    addEventListener: w.addEventListener.bind(w),
+    navigator: { clipboard: { writeText: async (s: string) => void clip.push(s) } }
+  }
+  const saved = Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(g, k)] as const)
+  for (const [k, v] of Object.entries(globals)) Object.defineProperty(g, k, { value: v, configurable: true, writable: true })
+  close = () => {
+    mock.timers.reset()
+    for (const [k, d] of saved) d ? Object.defineProperty(g, k, d) : delete g[k]
+    void w.happyDOM.close()
+  }
+  const calls: [string, ...unknown[]][] = []
+  let opId = 100
+  const t: Transport = {
+    async op(input) {
+      calls.push(['op', input])
+      const v = structuredClone(views.find((x) => x.root === input.root)!)
+      v.log.ops.push({ op_id: ++opId, at: new Date(Date.now()).toISOString(), item_id: input.item_id, item_rev: input.item_rev, type: input.type } as never)
+      return { view: v }
+    },
+    talk: async (...a) => (calls.push(['talk', ...a]), { opened: true, how: '担当のチャット' }),
+    notify: async (...a) => (calls.push(['notify', ...a]), { sent: true }),
+    open: async (...a) => (calls.push(['open', ...a]), { opened: true }),
+    openUrl: async (...a) => (calls.push(['openUrl', ...a]), { opened: true }),
+    focusAgent: async (...a) => (calls.push(['focusAgent', ...a]), { focused: true, how: '端末' }),
+    talkStream: async (...a) => (calls.push(['talkStream', ...a]), { opened: true, how: '担当のチャット' }),
+    clip: async (...a) => (calls.push(['clip', ...a]), { copied: true }),
+    ask: async (input) => (calls.push(['ask', input]), { opened: true, ask: 'q9' }),
+    askLookup: async (...a) => (calls.push(['askLookup', ...a]), { hits: [] }),
+    askDecide: async (...a) => (calls.push(['askDecide', ...a]), { sent: true }),
+    askTab: async (...a) => (calls.push(['askTab', ...a]), { opened: true }),
+    answer: async (input) => (calls.push(['answer', input]), { sent: true, how: '端末' })
+  }
+  const ctl = mount(t, opts)
+  const feed: Feed = { views, focused: views[0]?.root }
+  ctl.receive(feed)
+  ctl.draw()
+  const doc = w.document
+  const $ = (sel: string) => doc.querySelector(sel) as unknown as HTMLElement | null
+  const click = (sel: string) => {
+    const el = $(sel)
+    assert.ok(el, `${sel} が無い`)
+    el.click()
+  }
+  const key = (k: string) => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }) as never)
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await new Promise<void>((r) => queueMicrotask(r))
+  }
+  return { t, ctl, ui: ctl.ui, calls, clip, $, click, key, flush, doc, w }
+}
+
+test('窓を開くと要対応の先頭を選び、詳細を右に出す', () => {
+  const s = setup()
+  assert.ok(s.ui.sel?.startsWith(`${R}#`))
+  assert.ok(s.$('.wdet'))
+})
+
+const ops = (s: { calls: [string, ...unknown[]][] }) => s.calls.filter((c) => c[0] === 'op').map((c) => c[1] as Record<string, unknown>)
+
+test('選択肢を選んで「決める」と、op を送り、次の票へ進み、取り消しを 10 秒残す', async () => {
+  const s = setup()
+  s.click(`[data-sel="${R}#d21"]`)
+  assert.equal(s.ui.sel, `${R}#d21`)
+  s.click(`[data-pick="draw"][data-key="${R}#d21"]`)
+  assert.equal(s.ui.picked[`${R}#d21`], 'draw')
+  // 確定のボタンへ移すのはパネルの票（data-strip）だけで、窓の詳細では移さない。
+  assert.equal((s.doc.activeElement as unknown as HTMLElement).dataset.act, undefined)
+  s.click(`[data-act="decide"][data-key="${R}#d21"]`)
+  await s.flush()
+  assert.deepEqual(ops(s), [{ root: R, item_id: 'd21', item_rev: 1, type: 'decide', option_id: 'draw' }])
+  assert.equal(s.ui.sel, `${R}#r5`)
+  assert.equal(s.ui.picked[`${R}#d21`], undefined)
+  assert.deepEqual(s.ui.undos.map((u) => [u.opId, u.itemId, u.label, u.to, u.until - NOW]), [[101, 'd21', '決めました「図に社内向けの入口を描き足す」', '担当', 10_000]])
+  assert.ok(s.$('[data-act="undo"][data-op="101"]'))
+})
+
+test('「元に戻す」はその操作を undo で送り、戻した票を選ぶ。u キーは最後の操作を戻す', async () => {
+  const s = setup()
+  s.click(`[data-act="sent"][data-key="${R}#d22"]`)
+  await s.flush()
+  s.click(`[data-sel="${R}#r5"]`)
+  s.click(`[data-act="accept"][data-key="${R}#r5"]`)
+  await s.flush()
+  assert.deepEqual(s.ui.undos.map((u) => u.label), ['送信済みにしました', '承認しました'])
+  // 窓は最後の操作の「元に戻す」だけを出す。
+  assert.deepEqual([...s.doc.querySelectorAll('[data-act="undo"]')].map((e) => (e as unknown as HTMLElement).dataset.op), ['102'])
+  s.click('[data-act="undo"][data-op="102"]')
+  await s.flush()
+  assert.deepEqual(ops(s).at(-1), { root: R, item_id: 'r5', item_rev: 1, type: 'undo', undo_of: 102 })
+  assert.equal(s.ui.sel, `${R}#r5`)
+  assert.equal(s.ui.toast?.text, '元に戻しました')
+  s.key('u')
+  await s.flush()
+  assert.deepEqual(ops(s).at(-1), { root: R, item_id: 'd22', item_rev: 2, type: 'undo', undo_of: 101 })
+  assert.deepEqual(s.ui.undos, [])
+})
+
+test('取り消しと知らせは時間がたつと消える', async () => {
+  const s = setup()
+  s.click(`[data-act="sent"][data-key="${R}#d22"]`)
+  await s.flush()
+  mock.timers.tick(5000)
+  assert.equal(s.ui.undos.length, 1)
+  mock.timers.tick(5000)
+  assert.deepEqual(s.ui.undos, [])
+  assert.equal(s.$('[data-act="undo"]'), null)
+})
+
+test('キーボード: j・k で選び、数字で選択肢を選び、Enter で決める。Esc で選択を外す', async () => {
+  const s = setup()
+  s.key('j')
+  assert.equal(s.ui.sel, `${R}#d21`)
+  s.key('k')
+  assert.equal(s.ui.sel, `${R}#d22`)
+  s.key('j')
+  s.key('2')
+  assert.equal(s.ui.picked[`${R}#d21`], 'draw')
+  // ボタンの上の Enter はボタンの操作にする（キーの処理では決めない）。
+  ;(s.$(`[data-act="decide"][data-key="${R}#d21"]`) as HTMLElement).dispatchEvent(new s.w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }) as never)
+  await s.flush()
+  assert.deepEqual(ops(s), [])
+  s.key('Enter')
+  await s.flush()
+  assert.deepEqual(ops(s), [{ root: R, item_id: 'd21', item_rev: 1, type: 'decide', option_id: 'draw' }])
+  // 窓の要対応は選択を外しても、描き直しで表示の先頭を選び直す。
+  s.key('Escape')
+  assert.equal(s.ui.sel, `${R}#d22`)
+})
+
+test('「別の回答」を開いて書くと、停止でない票は直しを伝える（talk）として送る', async () => {
+  const s = setup()
+  s.click(`[data-act="other"][data-key="${R}#d22"]`)
+  assert.equal(s.ui.otherOpen[`${R}#d22`], true)
+  const ta = s.$(`textarea[data-other="${R}#d22"]`) as HTMLTextAreaElement
+  assert.equal(s.doc.activeElement, ta as never)
+  ta.value = '宛先に林さんを足して'
+  ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  assert.equal(s.ui.other[`${R}#d22`], '宛先に林さんを足して')
+  s.click(`[data-act="decide"][data-key="${R}#d22"]`)
+  await s.flush()
+  assert.deepEqual(ops(s), [{ root: R, item_id: 'd22', item_rev: 2, type: 'talk', text: '宛先に林さんを足して' }])
+  assert.equal(s.ui.undos[0]!.label, '直しを伝えました')
+})
+
+test('停止の票の別の回答は、答えとして決める', async () => {
+  const s = setup([view(1, '/ws/konan')])
+  const k = '/ws/konan#k9'
+  s.click(`[data-sel="${k}"]`)
+  s.click(`[data-act="other"][data-key="${k}"]`)
+  const ta = s.$(`textarea[data-other="${k}"]`) as HTMLTextAreaElement
+  ta.value = '情報部に聞いてから'
+  ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  s.click(`[data-act="decide"][data-key="${k}"]`)
+  await s.flush()
+  assert.deepEqual(ops(s), [{ root: '/ws/konan', item_id: 'k9', item_rev: 1, type: 'decide', option_id: 'other', text: '情報部に聞いてから' }])
+  assert.equal(s.ui.undos[0]!.label, '別の答えで決めました')
+})
+
+test('許可の票の「許可する」と「一任する」は許可の語で取り消しを残す', async () => {
+  const s = setup([view(1, '/ws/konan')])
+  s.click('[data-sel="/ws/konan#p7"]')
+  s.click('[data-act="accept"][data-key="/ws/konan#p7"]')
+  await s.flush()
+  assert.deepEqual(ops(s), [{ root: '/ws/konan', item_id: 'p7', item_rev: 1, type: 'accept' }])
+  assert.deepEqual(s.ui.undos.map((u) => [u.itemId, u.label, u.to]), [['p7', '許可しました', '窓口']])
+})
+
+test('「担当と話す」は前置きをコピーし、担当を開いて知らせる。t キーでも同じ', async () => {
+  const s = setup()
+  s.click(`[data-sel="${R}#c4"]`)
+  s.click(`[data-act="talk"][data-key="${R}#c4"]`)
+  await s.flush()
+  assert.deepEqual(s.calls.filter((c) => c[0] === 'talk'), [['talk', R, 'c4', 3]])
+  assert.equal(s.clip.length, 1)
+  assert.ok(s.ui.toast?.text)
+  s.key('t')
+  await s.flush()
+  assert.equal(s.calls.filter((c) => c[0] === 'talk').length, 2)
+})
+
+test('書式の確認が済んでいない文面はコピーせず、済んだら素の文字列のあと書式つきでコピーしてスレッドを開く', async () => {
+  const v = view()
+  const s = setup([v])
+  s.click(`[data-act="copy"][data-key="${R}#d22"]`)
+  await s.flush()
+  assert.equal(s.clip.length, 0)
+  assert.match(s.ui.toast!.text, /書式の確認が済んでいない/)
+  v.drafts = { d22: { format: 'slack', violations: [] } }
+  s.ctl.draw()
+  s.click(`[data-act="copy"][data-key="${R}#d22"]`)
+  await s.flush()
+  assert.equal(s.clip.length, 1)
+  assert.deepEqual(s.calls.filter((c) => c[0] === 'clip' || c[0] === 'openUrl').map((c) => c[0]), ['openUrl', 'clip'])
+  assert.match(s.ui.toast!.text, /^本文をSlackの書式でコピーし、スレッドを開きました。/)
+})
+
+test('タブ: 全体はタスクを選び、仕事の行は開け閉めし、対応済みは先頭を選ぶ。j・k は今のタブの中で動く', () => {
+  const s = setup()
+  s.click('[data-tab="whole"]')
+  assert.equal(s.ui.tab, 'whole')
+  const first = s.ui.task
+  assert.ok(first)
+  s.key('j')
+  assert.notEqual(s.ui.task, first)
+  const st = s.$('[data-stream][data-toggle]')!
+  s.click(`[data-stream="${st.dataset.stream}"][data-toggle]`)
+  assert.equal(s.ui.stream, st.dataset.stream)
+  assert.equal(s.ui.task, undefined)
+  s.click('[data-tab="done"]')
+  assert.equal(s.ui.tab, 'done')
+  assert.ok(s.ui.doneSel)
+  s.click('[data-tab="todo"]')
+  assert.equal(s.ui.sel, `${R}#d22`)
+})
+
+test('カードへ移る: 済んだカードは対応済みのタブで、開いたカードは要対応で開く', () => {
+  const v = view()
+  for (const c of v.cockpit!.cards) if (c.id === 'r5' || c.id === 'd19') c.tasks = ['t1']
+  const s = setup([v])
+  s.click('[data-tab="whole"]')
+  assert.equal(s.ui.task, 't1')
+  assert.deepEqual([...new Set([...s.doc.querySelectorAll('[data-jump]')].map((e) => (e as unknown as HTMLElement).dataset.jump))], [`${R}#r5`, `${R}#d19`])
+  s.click(`[data-jump="${R}#d19"]`)
+  assert.deepEqual([s.ui.tab, s.ui.doneSel], ['done', `${R}#d19`])
+  s.click('[data-tab="whole"]')
+  s.click(`[data-jump="${R}#r5"]`)
+  assert.deepEqual([s.ui.tab, s.ui.sel], ['todo', `${R}#r5`])
+})
+
+test('整理・棚卸し: 種類を選ぶと既定の文を欄に入れ、同じ指示が反映待ちなら送らせず、送ると tidy の op と取り消しを残す', async () => {
+  const s = setup()
+  s.click('[data-tab="whole"]')
+  s.click('[data-tidy="workers"]')
+  assert.equal(s.ui.tidy, true)
+  assert.equal(s.ui.tidyKind?.[R], 'workers')
+  const ta = s.$('textarea[data-tidydraft]') as HTMLTextAreaElement
+  assert.equal(s.doc.activeElement, ta as never)
+  assert.equal(ta.value, s.ui.tidyDraft?.[R])
+  assert.ok(ta.value)
+  ta.value = `${ta.value}\n#pj-aoba も見て`
+  ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  assert.equal(s.ui.tidyDraft?.[R], ta.value)
+  // 描き直しても打った文は消えない（2026-11-25 の不具合）。
+  s.ctl.draw()
+  assert.equal((s.$('textarea[data-tidydraft]') as HTMLTextAreaElement).value, ta.value)
+  const text = ta.value.trim()
+  s.click('[data-tidy="send"]')
+  await s.flush()
+  assert.deepEqual(ops(s), [{ root: R, item_id: '', item_rev: 0, type: 'tidy', option_id: 'workers', text }])
+  assert.equal(s.ui.tidyDraft?.[R], undefined)
+  assert.equal(s.ui.tidySending, undefined)
+  assert.deepEqual(s.ui.undos.map((u) => [u.itemId, u.label, u.title, u.to]), [['', '送りました', 'workerとworktreeの整理', '窓口']])
+})
+
+test('整理・棚卸し: 反映待ちと同じ文を打つと、送るを押せなくし添え書きを出す', () => {
+  const v = view()
+  v.log.ops.push({ op_id: 50, at: new Date(NOW - 60_000).toISOString(), item_id: '', item_rev: 0, type: 'tidy', option_id: 'cockpit', text: '操縦席を整理して' } as never)
+  const s = setup([v])
+  s.click('[data-tab="whole"]')
+  s.click('[data-tidy="cockpit"]')
+  const ta = s.$('textarea[data-tidydraft]') as HTMLTextAreaElement
+  ta.value = '操縦席を整理して'
+  ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  assert.equal((s.$('button[data-tidy="send"]') as HTMLButtonElement).disabled, true)
+  assert.equal((s.$('[data-tidysame]') as HTMLElement).hidden, false)
+  ta.value = '操縦席を整理して。古いカードも'
+  ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  assert.equal((s.$('button[data-tidy="send"]') as HTMLButtonElement).disabled, false)
+  assert.equal((s.$('[data-tidysame]') as HTMLElement).hidden, true)
+})
+
+test('窓から質問する: 判断の記録に当たれば止め、「それでも聞く」で引いた文を送り、答えが届くまで待つ表示を出す', async () => {
+  const v = view()
+  const s = setup([v])
+  const hit = { id: 'R12', text: '構成案は CloudFront 1 つで説明する', at: '2026-11-20' }
+  s.t.askLookup = async (...a) => (s.calls.push(['askLookup', ...a]), { hits: [hit] })
+  s.click('[data-tab="asks"]')
+  const key = `${R}#whole`
+  const ta = s.$(`textarea[data-askdraft="${key}"]`) as HTMLTextAreaElement
+  assert.equal((s.$(`button[data-ask="send"][data-scope="${key}"]`) as HTMLButtonElement).disabled, true)
+  ta.value = '入口は 2 つ描くべき？'
+  ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  assert.equal((s.$(`button[data-ask="send"][data-scope="${key}"]`) as HTMLButtonElement).disabled, false)
+  s.click(`[data-ask="send"][data-scope="${key}"]`)
+  await s.flush()
+  assert.deepEqual(s.calls.filter((c) => c[0] === 'askLookup'), [['askLookup', R, '入口は 2 つ描くべき？']])
+  assert.deepEqual(s.ui.askHits[key], { q: '入口は 2 つ描くべき？', hits: [hit] })
+  assert.equal(s.calls.filter((c) => c[0] === 'ask').length, 0)
+  s.click(`[data-ask="go"][data-scope="${key}"]`)
+  await s.flush()
+  assert.deepEqual(s.calls.filter((c) => c[0] === 'ask'), [['ask', { root: R, question: '入口は 2 つ描くべき？' }]])
+  assert.equal(s.ui.askHits[key], undefined)
+  assert.equal(s.ui.askDraft[key], undefined)
+  assert.deepEqual(Object.entries(s.ui.askWait).map(([k, w]) => [k, w.ask, w.answers, w.error]), [[key, 'q9', 0, undefined]])
+  // 答えが控えに届いたら待つ表示をやめる。
+  v.asks = [{ id: 'q9', path: '', returnsPath: '', at: '10:00', answers: 1, entries: [], returns: [] }]
+  s.ctl.receive({ views: [v], focused: R })
+  s.ctl.draw()
+  assert.deepEqual(s.ui.askWait, {})
+})
+
+test('窓から質問する: 立てられなかったら理由を出し、閉じると消える', async () => {
+  const s = setup()
+  s.t.ask = async (input) => (s.calls.push(['ask', input]), Promise.reject(new Error('consult が見つかりません')))
+  s.t.askLookup = undefined
+  s.click('[data-tab="asks"]')
+  const key = `${R}#whole`
+  const ta = s.$(`textarea[data-askdraft="${key}"]`) as HTMLTextAreaElement
+  ta.value = '質問'
+  ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  s.click(`[data-ask="send"][data-scope="${key}"]`)
+  await s.flush()
+  assert.equal(s.ui.askWait[key]?.error, 'consult が見つかりません')
+  s.click(`[data-ask="dismiss"][data-scope="${key}"]`)
+  assert.deepEqual(s.ui.askWait, {})
+})
+
+test('質問の答えの案を選んで返し、書いた文を返すと欄から消す', async () => {
+  const v = view()
+  v.asks = [{
+    id: 'q3', path: '', returnsPath: '', at: '09:05', answers: 1, first: '入口は？', decide: { at: '09:11', head: '答え', n: 1 },
+    entries: [{ kind: 'q', time: '09:10', text: '入口は？' }, { kind: 'a', time: '09:11', text: '答え' }], returns: [],
+    choices: [{ key: 'A', title: '1 つで描く', pick: true }, { key: 'B', title: '2 つ描く' }]
+  } as never]
+  const s = setup([v])
+  s.click('[data-tab="asks"]')
+  assert.equal(s.ui.thread, 'q3')
+  s.click('[data-ask="decide"][data-choice="B"]')
+  await s.flush()
+  assert.deepEqual(s.calls.filter((c) => c[0] === 'askDecide'), [['askDecide', R, 'q3', { at: '09:11', head: '答え', n: 1 }, { choice: 'B' }]])
+  assert.equal(s.ui.toast?.text, '窓口に返すよう写しに届けました')
+  const key = `${R}#id:q3`
+  const ta = s.$(`textarea[data-askdraft="${key}"]`) as HTMLTextAreaElement
+  ta.value = 'B で、図は 2 枚に'
+  ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  assert.equal((s.$(`button[data-ask="reply"][data-scope="${key}"]`) as HTMLButtonElement).disabled, false)
+  s.click(`[data-ask="reply"][data-scope="${key}"]`)
+  await s.flush()
+  assert.deepEqual(s.calls.filter((c) => c[0] === 'askDecide').at(-1), ['askDecide', R, 'q3', { at: '09:11', head: '答え', n: 1 }, { text: 'B で、図は 2 枚に' }])
+  assert.equal(s.ui.askDraft[key], undefined)
+  assert.equal((s.$(`textarea[data-askdraft="${key}"]`) as HTMLTextAreaElement).value, '')
+})
+
+test('止まった問いに窓から答える: 書いた答えは欄の文を送り、届けたら欄から消す', async () => {
+  const v = view()
+  v.questions = [{ id: 'q1', at: NOW - 40 * 60_000, to: 'main', text: 'A と B のどちらですか', line: 'A と B のどちらですか', options: ['A', 'B'], byOwner: false } as never]
+  const s = setup([v])
+  const k = `${R}##ask:q1`
+  s.click(`[data-sel="${k}"]`)
+  // 今の振る舞い: 選択肢のボタン（data-pick）は票の選択肢を選ぶ扱いになり、答えを送らない。
+  s.click(`[data-act="answer"][data-key="${k}"][data-pick="1"]`)
+  await s.flush()
+  assert.deepEqual(s.calls.filter((c) => c[0] === 'answer'), [])
+  assert.equal(s.ui.picked[k], '1')
+  const ta = s.$(`textarea[data-ansdraft="${k}"]`) as HTMLTextAreaElement
+  ta.value = 'どちらでもない'
+  ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  s.click(`[data-act="answer"][data-key="${k}"][data-write]`)
+  await s.flush()
+  assert.deepEqual((s.calls.filter((c) => c[0] === 'answer').at(-1)![1] as { text: string }).text, 'どちらでもない')
+  assert.equal(s.ui.toast?.text, '端末に答えを届けました')
+  assert.equal(s.ui.answerDraft?.[k], undefined)
+  assert.equal((s.$(`textarea[data-ansdraft="${k}"]`) as HTMLTextAreaElement).value, '')
+})
+
+test('明暗と案件の一覧の開閉は localStorage に覚える', () => {
+  const s = setup()
+  s.click('[data-theme="dark"]')
+  assert.equal(s.w.localStorage.getItem('cockpit.theme'), 'dark')
+  assert.equal(s.ui.dark, true)
+  s.click('[data-side="toggle"]')
+  assert.equal(s.w.localStorage.getItem('cockpit.side'), 'close')
+  assert.equal(s.ui.sideOpen, false)
+})
+
+test('Orca で開く・案件の端末を開くは、結果を知らせる', async () => {
+  const s = setup()
+  s.click('[data-orca="open"]')
+  await s.flush()
+  assert.deepEqual(s.calls.at(-1), ['focusAgent', null, R])
+  assert.equal(s.ui.toast?.text, '「青葉物流 配車アプリ」を Orca で開きました')
+})
+
+test('パネル: 票を押すと開け閉めし、案件で絞り、狭い幅の出し分けを切り替える', () => {
+  const s = setup([view(0), view(1, '/ws/konan')], { panel: true })
+  assert.equal(s.ui.sel, undefined)
+  s.click(`[data-sel="${R}#d21"]`)
+  assert.equal(s.ui.sel, `${R}#d21`)
+  s.click(`[data-sel="${R}#d21"]`)
+  assert.equal(s.ui.sel, undefined)
+  s.key('j')
+  assert.ok(s.ui.sel)
+  const f = s.$('[data-filter]')
+  if (f) {
+    s.click(`[data-filter="${f.dataset.filter}"]`)
+    assert.equal(s.ui.filter, f.dataset.filter || undefined)
+  }
+  const p = s.$('[data-pane]')
+  if (p) {
+    s.click(`[data-pane="${p.dataset.pane}"]`)
+    assert.equal(s.ui.pane, p.dataset.pane === 'side' ? 'side' : 'queue')
+  }
+})
+
+test('質問の欄を開くと書く欄に移り、済んだ質問は「すべて」で並べて開ける', () => {
+  const v = view()
+  v.asks = [{ id: 'q4', path: '', returnsPath: '', at: '09:05', answers: 1, first: '前の質問', entries: [{ kind: 'q', time: '09:10', text: '前の質問' }, { kind: 'a', time: '09:11', text: '答え' }], returns: [] } as never]
+  const s = setup([v])
+  s.click(`[data-ask="open"][data-scope="${R}#card:d22"]`)
+  assert.equal(s.ui.open[`aski:${R}#card:d22`], true)
+  assert.equal((s.doc.activeElement as unknown as HTMLElement).dataset.askdraft, `${R}#card:d22`)
+  s.click('[data-tab="asks"]')
+  assert.equal(s.$('[data-thread="q4"]'), null)
+  s.click('[data-askall="1"]')
+  assert.equal(s.ui.askAll, true)
+  s.click('[data-thread="q4"]')
+  assert.deepEqual([s.ui.tab, s.ui.thread], ['asks', 'q4'])
+  s.click('[data-ask="tab"][data-id="q4"]')
+  assert.deepEqual(s.calls.at(-1), ['askTab', R, 'q4'])
+})
+
+test('畳みの開け閉めを覚え、直しを頼んだ欄の開け閉めは描き直す', () => {
+  const s = setup()
+  const d = s.doc.createElement('details')
+  d.dataset.fold = 'todo-fixing'
+  s.doc.querySelector('.ck')!.append(d)
+  d.open = true
+  d.dispatchEvent(new s.w.Event('toggle') as never)
+  assert.equal(s.ui.open['todo-fixing'], true)
+})
+
+test('記録の再読と、メインへの合図は op と notify を送って知らせる', async () => {
+  const v = view()
+  const s = setup([v])
+  const b = s.doc.createElement('button')
+  b.dataset.act = 'repeat'
+  b.dataset.root = R
+  s.doc.querySelector('.ck')!.append(b)
+  b.click()
+  await s.flush()
+  assert.deepEqual(ops(s), [{ root: R, item_id: '', item_rev: 0, type: 'repeat' }])
+  assert.equal(s.ui.toast?.text, '記録の再読を依頼しました')
+  const n = s.doc.createElement('button')
+  n.dataset.act = 'notify'
+  s.doc.querySelector('.ck')!.append(n)
+  n.click()
+  await s.flush()
+  assert.deepEqual(s.calls.at(-1), ['notify', R])
+  assert.equal(s.ui.toast?.text, 'メインに届けました')
+})
