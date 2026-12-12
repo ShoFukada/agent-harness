@@ -23,7 +23,7 @@ import { RUN_INBOX_LIMIT, type RunMail } from './undelivered.ts'
 import { emptyFiles, loadFiles, readAskSent, readNotified, recordFirstSeen, recordTaskSeen, type Files } from '../src/store.ts'
 
 const PLUGIN = fileURLToPath(new URL('..', import.meta.url))
-const SERVED = new Set(['window/page.ts', 'src/controller.ts', 'src/dates.ts', 'src/model.ts', 'src/morph.ts', 'src/sanitize.ts', 'src/state.ts', 'src/style.ts', 'src/unreflected.ts', 'src/view.ts', 'src/window-view.ts', 'src/window-asks.ts', 'src/window-answer.ts', 'src/window-tidy.ts', 'src/window-parts.ts', 'src/markdown.ts', 'src/since.ts'])
+const SERVED = new Set(['window/page.ts', 'src/controller.ts', 'src/controller-acts.ts', 'src/controller-asks.ts', 'src/controller-copy.ts', 'src/controller-ctx.ts', 'src/controller-nav.ts', 'src/controller-tidy.ts', 'src/dates.ts', 'src/model.ts', 'src/morph.ts', 'src/sanitize.ts', 'src/state.ts', 'src/style.ts', 'src/unreflected.ts', 'src/view.ts', 'src/window-view.ts', 'src/window-asks.ts', 'src/window-answer.ts', 'src/window-tidy.ts', 'src/window-parts.ts', 'src/markdown.ts', 'src/since.ts'])
 /** カードの詳細に出す、相談で決まったことの件数（window-view.ts の consultHtml と同じ）。 */
 const SHOWN_DECISIONS = 3
 /** 窓に送る、質問 1 つの控えの節の数と 1 節の字数（長い答えを毎回の配信に載せない）。 */
