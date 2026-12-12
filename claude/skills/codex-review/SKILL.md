@@ -16,6 +16,8 @@ description: Codex（GPT-6.3 Astra）にレビュー・相談・独立した設�
 
 行き詰まったバグや、ユーザーに出す設計の選択肢で迷うときも判断して呼ぶ。
 
+Astra が worker・作業者として書いた差分は Astra に見せず、Claude が /code-review などでレビューする（同じモデルが書いて見ると同じ見落としを繰り返すため。R288）。
+
 ## 呼び方
 
 worker（sandbox内）からは素の`codex exec`が動かないため、`/tmp/claude-<uid>`内にファイルを置き、絶対パス1行（`cd`・`&&`・`|`・リダイレクト禁止、通信なしの読み取り専用）で呼ぶ。回答は`<out>`、session idとログは`<out>.log`に出る。
