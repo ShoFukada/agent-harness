@@ -1,12 +1,26 @@
-# workerのsandboxの仕組み
+# worker の sandbox の仕組み
 
-worker（settings.worker.json と settings.worker.verify.json で動くClaude Code）のsandboxが、何をなぜ許し、何をなぜ止めているかの解説。workerの立て方とbriefに書くコマンドは worktree-flow skillの references/worker-env.md にある。この文書は、設定を直すときや止まった理由を調べるときに読む。
+起動と brief に書くコマンドは worktree-flow の [worker-env.md](../claude/skills/worktree-flow/references/worker-env.md) にある。
 
-## 目的
+## Codex（既定）
+`orca-launch` は検証も GPT-6.3 Astra で立てる。シェルは `workspace-write`、承認は `never`。書き込み先は worktree・一時領域・commit に必要な gitdir と共有の objects・refs・logs に絞る。Orca のソケットに接続するためネットワークを有効にしている。Claude Code の通信先や読み取りの制限は Codex に引き継がれない。
+
+- **dev サーバー** はシェルで loopback に限って待ち受ける。2026-12-12 に `127.0.0.1` の Python HTTP サーバーへ別コマンドから curl で接続し、200 を確認した
+- **画面操作と録画** には `chrome-devtools` MCP を使う。この Mac の Playwright から Chromium を直接起こすと `bootstrap_check_in ... Permission denied (1100)` で落ち、`--single-process` でも起動中に閉じた。既存の MCP には録画の道具があるが、`new_page` で `MCP tool call requires approval, but approval policy is never` になる
+  - `orca-launch` は Codex worker の起動時だけ `-c` で MCP の設定を渡す。Chrome は headless でプロファイルを使い捨てにする。起動場所を固定し、案件の node_modules を使わない。ファイル URL への移動と任意の JavaScript の評価を切り、通信の秘密を含むヘッダーを伏せる
+  - `enabled_tools` で画面の観察・操作・撮影に使う道具に絞り、このサーバーのその道具だけを事前に許可する。アップロードや通信本文の取得は含めない。道具を増やすときは、この事前許可も広がることに注意する。シェルの sandbox と MCP の承認は別に確認する
+- **PostgreSQL** は `initdb` が `shmget` で止まり、内側から `pg-sandboxed` を起動しても `sandbox-exec: sandbox_apply: Operation not permitted` になる。nix-darwin の `home.nix` が `~/.codex/rules/pg-sandboxed.rules` を実ファイルとして配置する。固定した Python と本線のスクリプトの絶対パスに続く `init`・`start`・`status`・`stop` に限り、外でこの入口を動かす
+  - 入口は `$ORCA_WORKER_SETTINGS` から denyRead を読み、下記の PostgreSQL 用 Seatbelt で子プロセスを囲う。データは `/tmp/claude-<uid>` 配下に限る。Codex には Claude の PreToolUse hook がないので、サブコマンド、引数の数、解決後のパスとポートは入口で確かめる。docker のソケットは許可しない
+- **設定を替えた後の確認** は新しい worker で行う。localhost のページを開いてボタンを押し、画像と操作前後の動画を保存して再生する。DB は一時クラスタで init・start・status・SQL・stop を通す。失敗したコマンドとエラーは報告に残す
+
+## Claude Code を明示した場合
+以下は `settings.worker.json` と `settings.worker.verify.json` で動く Claude Code の設定と記録を扱う。
+
+### 目的
 - workerが読んだ文に仕込まれた指示に従っても、鍵を外部の宛先に送れないようにする（2026-11から試行中）
 - 止まる操作が多くて作業にならなければ、settings.worker.json の `sandbox` と、PostToolUse・PostToolUseFailureのhookを外して元に戻す
 
-## 囲う範囲
+### 囲う範囲
 - 囲われるのはBashのコマンドだけ。hook・MCP・WebFetch・ファイルを読み書きする道具は外で動く
 - 通信できるのはGitHub・npm・PyPI・Playwrightのブラウザ配布先だけ（`strictAllowlist` なのでbypassPermissionsでも止まる）。止められたコマンドをsandboxの外でやり直すこと（`dangerouslyDisableSandbox`）もできない。orca CLIはOrcaのsocketフォルダを許可しているので使える。`orca terminal` でsandboxの外にコマンドを出せるので、ここは抜け道として残っている
 - 書けるのはworktree・`$TMPDIR`・そのworktreeの元のリポジトリの `.git`（Claude Codeが自動で許可する。別のリポジトリの `.git` は書けない）・npm / uv / pnpmのキャッシュ。Claudeの設定フォルダは書けないので、workerからは別のリポジトリを信頼済みにできない（workerはworkerを立てない）。`.git/config` と `.git/hooks` はClaude Codeが守る場所で、許可を足しても書けない。`git push -u` はupstreamの設定で失敗するので、workerには `git push origin HEAD` でpushさせる
@@ -14,7 +28,7 @@ worker（settings.worker.json と settings.worker.verify.json で動くClaude Co
 - pnpm（v11以降）は `$TMPDIR` を参照せず `/tmp/pnpm-*-<uid>` にロックを置くので、その4つをallowWriteに入れている
 - dockerは既定・検証用のどちらでも使えない。ソケットを許可すると、コンテナが /Users をbind mountして外部へ送れるようになり、sandboxを丸ごと抜けられるため、許可しないと決めた。docker composeが要る検証は窓口か担当がsandboxの外で実行する
 
-## sandboxの外で動かす入口（`excludedCommands`）
+### sandboxの外で動かす入口（`excludedCommands`）
 どれも、他のコマンドとつないだり引数に `$(...)` を埋め込んだりした呼び出しは、PreToolUseの sandbox-exclude-guard.py が止める。コマンド名を含むだけの読み取りコマンド（`grep ... claude/bin/pg-sandboxed` など）も止まる。ただし名前の直後に `/` が続くもの（`neon-polish` という名前のworktreeの下のパスなど）は、入口として実行できないので止めない。
 
 - `claude/bin/pg-sandboxed`（検証用だけ）: Claude CodeのsandboxはSysVの共有メモリ（`shmget`）を許す設定を持たず、PostgreSQLは起動時にそれを必ず使うので、sandboxの中では起動できない。pg-sandboxed は nix-darwin のinitdb・pg_ctl を、自前のSeatbelt（denyReadの秘密は読めない・書けるのはデータのフォルダだけ・通信はlocalhostの指定のポートでの待ち受けとフォルダの中のsocketだけで、TCPの発信はできない）で囲って起こす。`COPY ... PROGRAM` や `archive_command` もこの中で動く。検証用は既定に pg-sandboxed を足しただけで、`claude/bin/pg-sandboxed_test.py` が差分をこれだけに保つ
@@ -24,12 +38,12 @@ worker（settings.worker.json と settings.worker.verify.json で動くClaude Co
 - `claude/bin/neon-design-review`: agyは ~/.gemini に書きGoogleに通信するので、中では起動できない。入口は、画像と product.md を `/tmp/claude-<uid>` の中に限ってリンクをたどらずにコピーし、dev-standards プラグインの `scripts/design-review-neon.py` を走らせ、コマンド・書き込み・URL・MCPを拒否するsettingsと `--sandbox` でagyを呼ばせる
 - `claude/bin/neon-polish`: 日本語の仕上げ（ja-writing skillの polish.py）もagyを使うので、中では動かない。入口は、文章を `/tmp/claude-<uid>` の中に限ってリンクをたどらずに1回だけ読み込み、読んだ本文を隣の `../skills/ja-writing/polish.py` に渡す（走らせるスクリプトは引数で受けず、通す引数は `--diff`・`--audience`・`--doc-type` だけ）。仕上げの後に yomiyasu_diff へ渡す一時ファイルは、workerが書けない利用者の一時フォルダ（/var/folders/…/T）に作る。workerの `$TMPDIR` に作ると、書く前にlinkへ差し替えられ、外の権限で任意のファイルを上書きさせられるため。agyには `--sandbox` と、コマンド・書き込み・ファイルとURLの読み取り・MCPを拒否するsettingsを渡す。`read_file(*)` が全部のファイルを断るので、workerのdenyReadは名指ししない（名指しすると `~/.claude.json` などClaudeを指すパスをagyに渡すことになる）。窓口や担当が polish.py を直に呼ぶときも、ja-review hookの書き直しも、同じく道具を拒否する（`agy_launch.text_only_args`）
 
-## sandboxの中で起きること
+### sandboxの中で起きること
 - 1回のBashでバックグラウンドで起動したプロセスは、次のBashからはkillできない。sandboxのsignalは同じsandboxの中にしか届かず、Bashの呼び出しごとにsandboxが別になる。`pkill`・`pgrep` もsandboxの中では動かない
 - PlaywrightのChromiumは `--single-process` を付けないと、自身のmachサービスを登録できずに落ちる（`bootstrap_check_in ... MachPortRendezvousServer: Permission denied`）。Claude Codeのsandboxにはこれを許可する設定がない
 - sandboxからは `/tmp` の直下に書き込めない。allowWriteに `/private/tmp/pr-assets-*` を足しても、フォルダは作れるが中には書き込めなかった（2026-11-21）
 
-## settings.worker.json のMCPと道具
+### settings.worker.json のMCPと道具
 - tldv・backlog・chrome-devtools など窓口でしか使わないMCPを止め、セッションごとに増えるプロセスを減らす。workerでそれらが要る作業は窓口か担当が受け持つ
 - SlackのMCPはworkerでも使え、briefに書かれたスレッドをworkerが自分で読み返せる。送信・予約・下書き・canvasとリストの作成と更新・リアクション・チャンネル作成・ファイルアップロードの道具は `permissions.deny` で止めてある（bypassPermissionsでも止まる）。SlackのMCPに道具が増えたら、読むだけのもの以外をこのdenyに足す。顧客のSlackのMCP（slack-<顧客>）は、その顧客のリポジトリとそのworktreeでだけ起動する（`claude/mcp.projects.json`）
 - effortは settings.json のmodelSettingsで決まるため、設定しない
@@ -41,5 +55,5 @@ worker（settings.worker.json と settings.worker.verify.json で動くClaude Co
   - 残したのはSlack（ローカルのslackのMCP）とClaude in Chrome。Notion・Gmailなどの内容が要る作業は、briefに貼って渡す
 - 既定の設定を直したら、検証用の設定にも同じ修正を入れる
 
-## 止まった操作の記録
+### 止まった操作の記録
 止まった操作は `~/Library/Logs/claude-sandbox/worker.jsonl` に1行ずつ残る（PostToolUseのhookの sandbox-blocked-log.py）。通信の拒否は `kinds` が `network`、ファイルとsocketの拒否は `denied`（sandbox以外の理由のOperation not permittedも入るのでcommandを見て仕分ける）。数えるときは `jq -r '.lines[]' ~/Library/Logs/claude-sandbox/worker.jsonl | sort | uniq -c | sort -rn`

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Orca の worker を、Orca で今選ばれている Claude の席の端末で立てて、brief を Orca の Task として渡す。
+"""Orca の worker を既定で codex で立て、brief を Orca の Task として渡す。
 
 orca orchestration worker-start --agent は起動コマンドを指定できず、worker 用の設定（sandbox）を付けられない。
 そこで low-level の形（terminal create → terminal wait → worker-start --terminal）を 1 つにまとめる。
@@ -42,7 +42,7 @@ cockpit.json は読むだけで書かない（受け取りの runId・taskId は
 .orca/cockpit.json を探し、無ければ git の本線（リポジトリのルート）を使う。
 
 worker は仕事の形や --cockpit-task の有無によらず既定で codex（GPT-6.3 Astra）。担当も worker も --agent・--model の指定が優先される（R294）。
-既定のモデルは agent が決まってから引く。--settings は claude だけが読むので、codex と agy に渡すと断る（検証用の設定を黙って落とさない）。
+既定のモデルは agent が決まってから引く。DB・dev サーバー・ブラウザ・録画の検証も指定は不要。--settings は Claude Code 専用。
 受け取りの JSON の agent に、立てた agent を出す。
 
 claude は CLAUDE_CONFIG_DIR（Orca で今選ばれている席。読めなければ呼んだ側の値）・--model opus・--settings $ORCA_WORKER_SETTINGS で起動し
@@ -103,6 +103,15 @@ WAIT_MS = 90000
 LEAD_MODEL = "claude-opus-5-5"
 CARBON_MODEL = "gemini-4-carbon-high"
 WORKER_MODEL = {"claude": "opus", "codex": "gpt-6.3-astra", "antigravity": CARBON_MODEL}
+# -a never では画面を開くところで MCP の承認が止まる。worker の Chrome だけを使い捨てにし、
+# 操作・観察・録画に使う道具に限って許可する。ファイルのアップロードや任意の JS 実行は含めない。
+CHROME_TOOLS = [
+    "list_pages", "new_page", "select_page", "navigate_page", "resize_page", "close_page",
+    "take_snapshot", "wait_for", "click", "hover", "drag", "fill", "fill_form", "press_key", "type_text",
+    "handle_dialog", "list_console_messages", "list_network_requests", "take_screenshot", "screencast_start", "screencast_stop",
+]
+CHROME_ARGS = ["--yes", "chrome-devtools-mcp@1.16.0", "--headless", "--isolated", "--redactNetworkHeaders",
+               "--no-file-navigations", "--no-javascript-evaluation", "--no-source-maps", "--no-usage-statistics"]
 ROOT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
 NAMES_TS = os.path.join(ROOT, "orca", "plugins", "cockpit", "src", "names.ts")
 # どの worker にも渡す決まりの文言の置き場所。文言はここだけが持ち、brief に人が手で書かない。
@@ -198,6 +207,9 @@ def command(a, home, path=None):
             # hooks と config は足さない（書けると、あとで sandbox の外の git が worker の書いた hook を動かす）。本線は main() が断る
             for d in [own] + [os.path.join(common, x) for x in ("objects", "refs", "logs")]:
                 argv += ["--add-dir", d]
+        # npx が worktree の .npmrc や node_modules を拾わないよう、起動場所を固定する。
+        argv += ["-c", 'mcp_servers.chrome-devtools={command="npx",cwd="/",args=%s,enabled_tools=%s,default_tools_approval_mode="approve"}'
+                 % (json.dumps(CHROME_ARGS), json.dumps(CHROME_TOOLS))]
         return shlex.join(argv + a.extra)
     if a.agent == "antigravity":
         # 担当と同じく、Orca が agy を起こすときの形で起こす（許可の確認は出ず、危険な操作は agy の hook が止める）。モデルは Gemini だけ（R108）。
@@ -652,7 +664,7 @@ def main():
     ap.add_argument("--model", help="worker の既定は codex が %s、claude が opus、antigravity が %s。担当は claude が %s、"
                     "antigravity は一緒に作る仕事が %s、任せる仕事が %s。agy は Gemini 以外を断る"
                     % (WORKER_MODEL["codex"], CARBON_MODEL, LEAD_MODEL, CARBON_MODEL, agy_launch.DEFAULT_MODEL))
-    ap.add_argument("--settings", help="claude の worker の設定。既定は $ORCA_WORKER_SETTINGS")
+    ap.add_argument("--settings", help="明示した claude の worker 専用（既定は $ORCA_WORKER_SETTINGS）。codex での検証には付けない")
     ap.add_argument("--keep-open", action="store_true")
     ap.add_argument("--run")
     ap.add_argument("extra", nargs=argparse.REMAINDER, help="-- のあとは起動コマンドに足す")
@@ -675,9 +687,8 @@ def main():
     default_agent = not a.agent
     a.agent = a.agent or "codex"
     a.model = a.model or WORKER_MODEL[a.agent]
-    if a.settings and a.agent != "claude":
-        # --settings は claude の設定のファイル。codex と agy は読まないので、検証用の設定などを黙って落とさない
-        sys.exit("orca-launch: %s の worker には --settings を渡せない。設定を使うなら --agent claude を付ける"
+    if a.settings is not None and a.agent != "claude":
+        sys.exit("orca-launch: --settings は Claude Code 専用。%s の worker には --settings を付けない。検証も既定の codex で立てる"
                  % ("既定の codex" if default_agent else a.agent))
     if a.agent == "antigravity":
         # Gemini 以外のモデルは、端末を起こす前に断る
