@@ -373,17 +373,18 @@ test('質問の答えの案を選んで返し、書いた文を返すと欄か�
   assert.equal((s.$(`textarea[data-askdraft="${key}"]`) as HTMLTextAreaElement).value, '')
 })
 
-test('止まった問いに窓から答える: 書いた答えは欄の文を送り、届けたら欄から消す', async () => {
+test('止まった問いに窓から答える: 選択肢は押した文を、書いた答えは欄の文を送り、届けたら欄から消す', async () => {
   const v = view()
   v.questions = [{ id: 'q1', at: NOW - 40 * 60_000, to: 'main', text: 'A と B のどちらですか', line: 'A と B のどちらですか', options: ['A', 'B'], byOwner: false } as never]
   const s = setup([v])
   const k = `${R}##ask:q1`
   s.click(`[data-sel="${k}"]`)
-  // 今の振る舞い: 選択肢のボタン（data-pick）は票の選択肢を選ぶ扱いになり、答えを送らない。
-  s.click(`[data-act="answer"][data-key="${k}"][data-pick="1"]`)
+  // 票の選択肢（data-pick）と取り違えて、選ぶだけで送らないことがあった（2026-12-12）。
+  s.click(`[data-act="answer"][data-key="${k}"][data-option="1"]`)
   await s.flush()
-  assert.deepEqual(s.calls.filter((c) => c[0] === 'answer'), [])
-  assert.equal(s.ui.picked[k], '1')
+  assert.deepEqual(s.calls.filter((c) => c[0] === 'answer'), [['answer', { root: R, item_id: '#ask:q1', rev: NOW - 40 * 60_000, text: 'B' }]])
+  assert.equal(s.ui.picked[k], undefined)
+  assert.equal(s.ui.toast?.text, '端末に答えを届けました')
   const ta = s.$(`textarea[data-ansdraft="${k}"]`) as HTMLTextAreaElement
   ta.value = 'どちらでもない'
   ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)

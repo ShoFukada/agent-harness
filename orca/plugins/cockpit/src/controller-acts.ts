@@ -90,7 +90,7 @@ export function acts(c: Ctx): Acts {
     const ask = r.agent?.ask
     if (!t.answer || !ask || (ui.answering?.[k] && !ui.answering[k]!.error)) return
     const d = el.dataset
-    const text = d.write ? (ui.answerDraft?.[k] ?? '').trim() : d.pick !== undefined ? ask.options?.[Number(d.pick)] : undefined
+    const text = d.write ? (ui.answerDraft?.[k] ?? '').trim() : d.option !== undefined ? ask.options?.[Number(d.option)] : undefined
     const choice = d.choice ? Number(d.choice) : undefined
     if (!text && choice === undefined) return
     ;(ui.answering ??= {})[k] = {}

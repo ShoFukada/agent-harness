@@ -24,7 +24,7 @@ export function answerActs(r: VRow, ui: Ui): string {
   if (!way || !ask) return ''
   const btn = btnOf(keyOf(r), busyOf(ui, keyOf(r)))
   return way === 'keys' ? (ask.choices ?? []).map((c, i) => btn(c.label, `data-choice="${c.n}"`, ask.kind === 'permit' && i === 0 ? 'pri' : '')).join('')
-    : way === 'reply' ? (ask.options ?? []).map((o, i) => btn(o, `data-pick="${i}"`)).join('') : ''
+    : way === 'reply' ? (ask.options ?? []).map((o, i) => btn(o, `data-option="${i}"`)).join('') : ''
 }
 
 /** 下の固定の行: 選択肢のボタンを先に置き、開く・対応済みにするは枠のボタンにする（塗りの主ボタンは 1 画面に 1 つ）。 */
