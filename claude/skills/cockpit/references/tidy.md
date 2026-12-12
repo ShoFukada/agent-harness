@@ -35,7 +35,7 @@ cockpit skill の SKILL.md から分けた手順。窓の全体タブにある�
 1. 今の状態を読む: `node ~/.config/agent-harness/orca/plugins/cockpit/window/state.ts <root>` の `tasks`（今の Dispatch と worker の様子）と `checks.stale_tasks`、`orca orchestration worker-list`、`orca worktree ps --json`（この案件の root 配下にある worktree）、`~/.config/agent-harness/bin/worktree-sweep`（`--apply` なし。一覧を出すだけ）
 2. 片付けるもの:
    - worker_done を返したのに取り込んでいない worker: 取り込み手順（worktree-flow skill の「窓口・担当・worker」）に沿って取り込むか、取り込めない理由を報告に書く
-   - 止まったまま・Orca に見つからない worker: 結んだタスクの `worker` を消すか、立て直す。どちらにしたかを報告に書く。担当（`owners[]` の開いた行。チャットがターンを終えると Dispatch は exited・failed になる）は worker として片付けない（`worker-release` しない）。担当を片付けるのは、仕事が済んだか形を変えたときだけ
+   - 止まったまま・Orca に見つからない worker: 結んだタスクの `worker` を消すか、立て直す。どちらにしたかを報告に書く。担当（`owners[]` の開いた行。チャットがターンを終えると Dispatch は exited・failed になる）は worker として片付けない（`worker-release` しない）。担当を片付けるのは、仕事が済んだか形を変えたときだけ（立て直した旧担当は `orca-launch --replace` が片付ける。残っていれば references/workers.md の立て直しの手順）
    - 担当の受け取りがタスクの `worker` に残る古い行: 担当の行の `worker` に移し、タスクの `worker` を消す（references/workers.md の最後の行）
    - 取り込み済みで使い終わった worktree: worktree-flow skill の references/cleanup.md の順に 1 つずつ消す。`worktree-sweep --apply` は使わない（`~/orca/workspaces` 配下の全案件の worktree を消すため）。一覧は、`sweep.json` のうち `main` がこの窓口の root になっている行だけを使う（cleanup.md と同じ絞り方）。「判断が要る」と出たもの、未 commit や main に無い commit があるものは許可のカードにする
    - 帳簿のタスクに結ばれていない worktree・worker: 取り込むか捨てるかが分からなければ許可のカードにする

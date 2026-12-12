@@ -199,38 +199,51 @@ def cache(path, rel):
     return False
 
 
-def inspect(row, root):
-    """残っている理由を (未 commit・固有のデータ・検査の失敗など, default と比べて入っていなかった commit) に分けて返す。
-    後者はブランチの PR が default にマージ済みと分かれば取り消せる（squash でマージした commit は default の祖先にならない）。
-    ルートから写された CLAUDE.local.md なども未追跡のファイルとして数える（確かめたあとに人が保存しうるので、無人では消さない）。"""
-    path, reasons = row["path"], []
+def leftovers(path, root):
+    """worktree と一緒に消えて戻せないもの。{"head": status の ## の行の今のブランチ, "files": 未 commit・未追跡のファイル,
+    "dirs": 作り直せると決めていない無視されたディレクトリ, "own": ルートと違うかルートに無い無視されたファイル}。git が通らなければ {"error": 1 行}。
+    ルートから写された CLAUDE.local.md なども数える（確かめたあとに人が保存しうるので、無人では消さない）。orca-launch の担当の立て直しも使う。"""
     st = git(path, "status", "--porcelain", "-z", "--branch", "--untracked-files=all")
     if st.returncode != 0:
-        return [failed(st, "status")], []
-    dirty = 0
+        return {"error": failed(st, "status")}
+    head, files = None, []
     for line in entries(st.stdout):
-        rel = line[3:]
         if line.startswith("## "):
             head = line[3:].split("...", 1)[0]
-            if head.startswith("HEAD (no branch)"):
-                reasons.append("detached HEAD（その commit を指すブランチが無い）")
-            elif head != short_branch(row.get("branch")):
-                reasons.append("Orca の記録のブランチ %s と実際のブランチ %s が違う" % (short_branch(row.get("branch")), head))
         else:
-            dirty += 1
-    if dirty:
-        reasons.append("未 commit のファイル %d 件" % dirty)
+            files.append(line[3:])
     # git の外の .env などは worktree と一緒に消えて戻せない（2026-11-21 に local-dev の worktree の .env がルートと違っていた）。
     # 無視の規則に当たったディレクトリは、REGEN の名前（node_modules・.venv など）だけを作り直せるものとして見ない。
     # それ以外（postgres_data・minio_data など）はローカルの DB などの固有のデータでありうるので、中身を見ずに残す理由にする。
     # matching にするのは、未追跡のディレクトリの中の無視されたファイル（config/.env）が config/ に畳まれないようにするため。
     ig = git(path, "status", "--porcelain", "-z", "--ignored=matching", "--untracked-files=all")
     if ig.returncode != 0:
-        return reasons + [failed(ig, "status --ignored")], []
+        return {"head": head, "files": files, "error": failed(ig, "status --ignored")}
     ignored = [l[3:] for l in entries(ig.stdout) if l.startswith("!! ")]
     dirs = [d for d in ignored if d.endswith("/") and os.path.basename(d.rstrip("/")) not in REGEN and not cache(path, d.rstrip("/"))]
     own = [f for f in ignored if not f.endswith("/") and os.path.basename(f) != ".DS_Store" and not cache(path, f)
            and (f in LOCAL_NOTES or not (root and same_file(os.path.join(path, f), os.path.join(root, f))))]
+    return {"head": head, "files": files, "dirs": dirs, "own": own}
+
+
+def inspect(row, root):
+    """残っている理由を (未 commit・固有のデータ・検査の失敗など, default と比べて入っていなかった commit) に分けて返す。
+    後者はブランチの PR が default にマージ済みと分かれば取り消せる（squash でマージした commit は default の祖先にならない）。"""
+    path, reasons = row["path"], []
+    left = leftovers(path, root)
+    if "head" not in left:
+        return [left["error"]], []
+    head = left["head"]
+    if head is not None:
+        if head.startswith("HEAD (no branch)"):
+            reasons.append("detached HEAD（その commit を指すブランチが無い）")
+        elif head != short_branch(row.get("branch")):
+            reasons.append("Orca の記録のブランチ %s と実際のブランチ %s が違う" % (short_branch(row.get("branch")), head))
+    if left["files"]:
+        reasons.append("未 commit のファイル %d 件" % len(left["files"]))
+    if "error" in left:
+        return reasons + [left["error"]], []
+    dirs, own = left["dirs"], left["own"]
     if dirs:
         reasons.append("作り直せると決めていない gitignore されたディレクトリがある（%s%s）" % ("、".join(dirs[:3]), "、ほか" if len(dirs) > 3 else ""))
     if own:

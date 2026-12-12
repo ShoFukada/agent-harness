@@ -52,9 +52,12 @@ elif args[:2] == ["orchestration", "worker-start"]:
         sys.exit(1)
     out({"runId": "run_1", "taskId": "task_1", "dispatchId": "ctx_1", "terminal": "term_x", "state": "ready",
          **json.loads(os.environ.get("FAKE_START") or "{}")})
+elif args[:2] == ["orchestration", "worker-show"] and "--full" not in args and args[args.index("--dispatch") + 1] != "ctx_1":
+    # 立て直した旧担当の Dispatch
+    out({"state": os.environ.get("FAKE_OLD_STATE") or "failed", "liveness": "exited"})
 elif args[:2] == ["orchestration", "worker-show"] and "--full" not in args:
     # 要約の worker-show は呼ばれた順に FAKE_TURN の値を返し、尽きたら最後の値を返す
-    seen = [l for l in open(os.environ["FAKE_LOG"]) if l.startswith('["orchestration", "worker-show"') and "--full" not in l]
+    seen = [l for l in open(os.environ["FAKE_LOG"]) if l.startswith('["orchestration", "worker-show", "--dispatch", "ctx_1"') and "--full" not in l]
     turns = json.loads(os.environ.get("FAKE_TURN") or '[{"state": "ready", "liveness": "live", "activity": "working"}]')
     out(turns[min(len(seen), len(turns)) - 1])
 elif args[:2] == ["terminal", "send"]:
@@ -62,12 +65,25 @@ elif args[:2] == ["terminal", "send"]:
 elif args[:2] == ["orchestration", "worker-show"]:
     out(json.loads(os.environ.get("FAKE_SHOW") or '{"terminalResource": {"endpointIncarnation": "structured:sess_new"}, "terminal": {"handle": "term_w"}}'))
 elif args[:2] == ["orchestration", "worker-stop"]:
-    print(os.environ["FAKE_STOP"])
-    sys.exit(0 if '"ok": true' in os.environ["FAKE_STOP"] and "stop_unknown" not in os.environ["FAKE_STOP"] else 1)
+    said = os.environ.get("FAKE_STOP") or '{"ok": true, "result": {"state": "stopped", "processAction": "closed_agent_terminal"}}'
+    print(said)
+    sys.exit(0 if '"ok": true' in said and "stop_unknown" not in said else 1)
+elif args[:2] == ["orchestration", "worker-release"]:
+    print(os.environ.get("FAKE_RELEASE") or '{"ok": true, "result": {"state": "released"}}')
+elif args[:2] == ["orchestration", "task-list"]:
+    out({"tasks": [{"id": t} for t in json.loads(os.environ.get("FAKE_LINKS") or '{"task_old": {"id": "ctx_old"}}')]})
+elif args[:2] == ["orchestration", "dispatch-show"]:
+    link = json.loads(os.environ.get("FAKE_LINKS") or '{"task_old": {"id": "ctx_old"}}').get(args[args.index("--task") + 1])
+    if link == "fail":
+        print('{"ok": false, "error": {"code": "runtime_unavailable"}}')
+        sys.exit(1)
+    out({"dispatch": link})
+elif args[:2] == ["worktree", "rm"]:
+    print(os.environ.get("FAKE_RM") or '{"ok": true, "result": {"branchDeleteOutcome": "deleted"}}')
 elif args[:2] == ["orchestration", "worker-list"]:
     out({"workers": json.loads(os.environ.get("FAKE_WORKERS") or "[]")})
 elif args[:2] == ["agent", "list"]:
-    out({"agents": [{"orcaSessionId": "sess_lead", "worktreeId": "repo::/lead"}]})
+    out({"agents": [{"orcaSessionId": "sess_lead", "worktreeId": "repo::/lead"}, {"orcaSessionId": "sess_agy", "worktreeId": "repo::/agy"}]})
 elif args[:2] == ["terminal", "list"]:
     out({"terminals": []})
 '''
@@ -88,7 +104,7 @@ class LaunchTest(unittest.TestCase):
             fh.write("brief")
         # 決まりの文言はリポジトリの中から読むので、入口と読む相手を一時のリポジトリの形に写して差し替える
         repo = os.path.join(self.tmp, "repo")
-        for rel in ("bin/orca-launch", "bin/stallwatch", "orca/plugins/cockpit/src/names.ts", "claude/bin/agy_launch.py",
+        for rel in ("bin/orca-launch", "bin/stallwatch", "bin/worktree-sweep", "orca/plugins/cockpit/src/names.ts", "claude/bin/agy_launch.py",
                     "claude/bin/sandbox_tmp.py"):
             os.makedirs(os.path.dirname(os.path.join(repo, rel)), exist_ok=True)
             shutil.copy(os.path.join(HERE, "..", rel), os.path.join(repo, rel))
@@ -99,7 +115,7 @@ class LaunchTest(unittest.TestCase):
             fh.write(RULES + "\n")
         self.env = {**{k: v for k, v in os.environ.items() if k != "ORCA_WORKTREE_ID"}, "ORCA_CLI_COMMAND": fake, "FAKE_LOG": self.log, "FAKE_WT": self.wt,
                     "CLAUDE_CONFIG_DIR": self.cfg, "ORCA_WORKER_SETTINGS": "/s/worker.json",
-                    "STALLWATCH_HOME": os.path.join(self.tmp, "stallwatch"), "HOME": self.tmp}
+                    "STALLWATCH_HOME": os.path.join(self.tmp, "stallwatch"), "HOME": self.tmp, "ORCA_LAUNCH_LEAD_TURN_WAIT_S": "0"}
 
     def run_launch(self, *extra, title="t", **env):
         return subprocess.run([sys.executable, self.launch, "--worktree", "path:" + self.wt, "--title", title,
@@ -494,11 +510,12 @@ class LaunchTest(unittest.TestCase):
 
     def test_lead_can_replace_the_open_lead_or_change_the_form(self):
         # 担当の交代: --replace で今の担当を立て直し、片付ける行と新しい行を同じ書き込みで書けるように出す（Astra 重大 1）。
-        root = self.cockpit([{"id": "o1", "title": "窓", "stream": "s1", "session": "sess_lead", "state": "open"}], form="cowork")
+        self.old_lead_worktree()
+        root = self.cockpit([{"id": "o1", "title": "窓", "stream": "s1", "session": "sess_lead", "state": "open", **self.OLD}], form="cowork")
         r = self.run_lead(root, "--replace", "o1")
         self.assertEqual(r.returncode, 0, r.stderr)
         out = json.loads(r.stdout)
-        self.assertEqual(out["replaced"], {"id": "o1", "title": "窓", "stream": "s1", "session": "sess_lead", "state": "done"})
+        self.assertEqual(out["replaced"], {"id": "o1", "title": "窓", "stream": "s1", "session": "sess_lead", "state": "done", **self.OLD})
         self.assertEqual(out["owner"]["id"], "o2")
         self.assertNotIn("stream", out)
         # 形の変更: --form で新しい形の頭で立て、仕事の form を一緒に出す（Astra 重大 2）。
@@ -514,10 +531,153 @@ class LaunchTest(unittest.TestCase):
         # orca agent launch のチャットの handle を terminal に書いた前の担当は、session に読み替えて片付ける行を出す（書く道具が terminal の形を断るため。t183）。
         shutil.rmtree(os.path.join(self.tmp, "root"))
         os.remove(self.log)
-        root = self.cockpit([{"id": "o4", "title": "窓", "stream": "s1", "terminal": "orca_session_id:sess_agy", "state": "open"}], form="cowork")
+        self.old_lead_worktree()
+        root = self.cockpit([{"id": "o4", "title": "窓", "stream": "s1", "terminal": "orca_session_id:sess_agy", "state": "open", **self.OLD}], form="cowork")
         r = self.run_lead(root, "--replace", "o4")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(json.loads(r.stdout)["replaced"], {"id": "o4", "title": "窓", "stream": "s1", "session": "sess_agy", "state": "done"})
+        self.assertEqual(json.loads(r.stdout)["replaced"], {"id": "o4", "title": "窓", "stream": "s1", "session": "sess_agy", "state": "done", **self.OLD})
+        self.assertIn(["worktree", "show", "--worktree", "id:repo::/agy", "--json"], self.calls())
+
+    OLD = {"worker": {"run_id": "run_old", "task_id": "task_old"}}
+
+    def git(self, *args, cwd=None):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=cwd, check=True, capture_output=True)
+
+    def old_lead_worktree(self):
+        """旧担当の居場所（本線の子の worktree）を self.wt に作る。偽の orca の worktree show はこのパスを返す。"""
+        main = os.path.join(self.tmp, "main")
+        if os.path.isdir(main):
+            shutil.rmtree(main)
+            shutil.rmtree(self.wt, ignore_errors=True)
+        os.makedirs(main)
+        self.git("init", "-q", "-b", "main", cwd=main)
+        for name, body in ((".gitignore", "scratchpad/\n"), ("README.md", "x\n")):
+            with open(os.path.join(main, name), "w") as fh:
+                fh.write(body)
+        self.git("add", ".", cwd=main)
+        self.git("commit", "-q", "-m", "init", cwd=main)
+        self.git("worktree", "add", "-q", "-b", "old-lead", self.wt, cwd=main)
+
+    def replace(self, **env):
+        root = os.path.join(self.tmp, "root")
+        if not os.path.isdir(root):
+            self.cockpit([{"id": "o1", "title": "窓", "stream": "s1", "session": "sess_lead", "state": "open", **self.OLD}], form="cowork")
+        return subprocess.run([sys.executable, self.launch, "--lead", "s1", "--name", "win-lead", "--cockpit-root", root, "--spec-file", self.spec,
+                               "--replace", "o1"], capture_output=True, text=True, env={**self.env, **env}, cwd=self.tmp)
+
+    def cleanup_calls(self):
+        verbs = (["orchestration", "worker-release"], ["orchestration", "worker-stop"], ["worktree", "rm"])
+        return [c for c in self.calls() if c[:2] in verbs]
+
+    def test_replace_retires_the_old_lead_and_removes_its_worktree(self):
+        # 2026-12-09 fitf-ai-platform: 担当を立て直した 17 分後に深田さんが「古いほうのworker消して欲しい」。新しい担当のターンが始まったら、
+        # 旧担当の今の Dispatch（続きをたどった先）を報告を済ませていれば release、動いていれば stop し、居場所を消す。
+        self.old_lead_worktree()
+        links = {"task_old": {"id": "ctx_old"}, "task_old2": {"id": "ctx_old2", "follow_up_of_dispatch_id": "ctx_old"}}
+        r = self.replace(FAKE_LINKS=json.dumps(links), FAKE_TURN=json.dumps([self.WAITING, self.LIVE]), ORCA_LAUNCH_LEAD_TURN_WAIT_S="5",
+                         FAKE_START=json.dumps({"turnStart": "unsupported"}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.cleanup_calls(), [["orchestration", "worker-release", "--dispatch", "ctx_old2", "--json"],
+                                                ["worktree", "rm", "--worktree", "path:" + self.wt, "--delete-branch", "--json"]])
+        out = json.loads(r.stdout)
+        self.assertEqual(out["retired"], {"owner": "o1", "dispatch": "ctx_old2", "worktree": self.wt, "action": "worker-release",
+                                          "removed": True, "branch": "deleted"})
+        self.assertEqual(out["replaced"]["state"], "done")
+        # 旧担当がまだ動いている（報告を済ませていない）なら worker-stop で止める。
+        open(self.log, "w").close()
+        r = self.replace(FAKE_OLD_STATE="ready", FAKE_START=json.dumps({"turnStart": "observed"}))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([c[:2] for c in self.cleanup_calls()], [["orchestration", "worker-stop"], ["worktree", "rm"]])
+        # 止められなかったら居場所を消さない。
+        open(self.log, "w").close()
+        r = self.replace(FAKE_OLD_STATE="ready", FAKE_START=json.dumps({"turnStart": "observed"}),
+                         FAKE_STOP=json.dumps({"ok": False, "error": {"code": "stop_unknown", "message": "The recorded worker process is exited"}}))
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual([c[:2] for c in self.cleanup_calls()], [["orchestration", "worker-stop"]])
+        self.assertEqual(json.loads(r.stdout)["retired"]["kept"], "not_stopped")
+        self.assertIn("worker-stop で片付けられなかった", r.stderr)
+
+    def test_replace_does_not_remove_what_it_could_not_prove_stopped(self):
+        self.old_lead_worktree()
+        seen = {"FAKE_START": json.dumps({"turnStart": "observed"})}
+        # release が retained・release_pending を返したら（0 で終わる）、端末を閉じたと言えないので居場所を消さない。
+        for outcome in ("retained", "release_pending"):
+            open(self.log, "w").close()
+            r = self.replace(FAKE_RELEASE=json.dumps({"ok": True, "result": {"dispatchId": "ctx_old", "outcome": outcome}}), **seen)
+            self.assertEqual(r.returncode, 1)
+            self.assertEqual([c[:2] for c in self.cleanup_calls()], [["orchestration", "worker-release"]])
+            self.assertEqual(json.loads(r.stdout)["retired"]["kept"], "not_stopped")
+        # 続きの Dispatch を引く問い合わせが失敗したら、前の Dispatch と取り違えず、何もしない。
+        open(self.log, "w").close()
+        r = self.replace(FAKE_LINKS=json.dumps({"task_old": {"id": "ctx_old"}, "task_old2": "fail"}), **seen)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual((self.cleanup_calls(), json.loads(r.stdout)["retired"]["kept"]), ([], "dispatch_not_found"))
+        # 受け取りの記録が無い前の形の担当も、何もせず、担当の 2 行は出す。
+        shutil.rmtree(os.path.join(self.tmp, "root"))
+        self.cockpit([{"id": "o1", "title": "窓", "stream": "s1", "session": "sess_lead", "state": "open"}], form="cowork")
+        open(self.log, "w").close()
+        r = self.replace(**seen)
+        self.assertEqual(r.returncode, 1)
+        out = json.loads(r.stdout)
+        self.assertEqual((self.cleanup_calls(), out["retired"]["kept"], out["replaced"]["state"], out["owner"]["id"]), ([], "dispatch_not_found", "done", "o2"))
+        # 旧担当がもう止まっている（stopped）なら、release も stop もせずに居場所を消す。
+        shutil.rmtree(os.path.join(self.tmp, "root"))
+        open(self.log, "w").close()
+        r = self.replace(FAKE_OLD_STATE="stopped", **seen)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([c[:2] for c in self.cleanup_calls()], [["worktree", "rm"]])
+        # 居場所を git で確かめられなければ、消さず、消すコマンドも出さない。
+        plain = os.path.join(self.tmp, "plain")
+        os.makedirs(plain)
+        open(self.log, "w").close()
+        r = self.replace(FAKE_WT=plain, **seen)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(json.loads(r.stdout)["retired"]["kept"], "inspection_failed")
+        self.assertNotIn("worktree rm", r.stderr)
+        self.assertEqual([c[:2] for c in self.cleanup_calls()], [["orchestration", "worker-release"]])
+
+    def test_replace_keeps_a_worktree_with_handoff_files(self):
+        # 2026-12-11 intloop-aidx: 窓口は旧担当の居場所の HANDOFF 2 本を ~/drafts へ移してから消した。
+        # 追跡されていない・変更されたファイルと、gitignore された置き場のファイルが残っていれば消さずに止め、何が残ったかを出す。
+        self.old_lead_worktree()
+        os.makedirs(os.path.join(self.wt, "scratchpad"))
+        for rel, body in (("HANDOFF.md", "引き継ぎ"), ("README.md", "書き換え"), ("scratchpad/state.md", "作業メモ")):
+            with open(os.path.join(self.wt, rel), "w") as fh:
+                fh.write(body)
+        r = self.replace(FAKE_START=json.dumps({"turnStart": "observed"}))
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual([c[:2] for c in self.cleanup_calls()], [["orchestration", "worker-release"]], "旧担当は片付けるが、居場所は消さない")
+        out = json.loads(r.stdout)
+        self.assertEqual((out["retired"]["kept"], sorted(out["retired"]["left"])), ("files_left", ["HANDOFF.md", "README.md", "scratchpad/"]))
+        self.assertIn("残ったファイル（", r.stderr)
+        self.assertIn("HANDOFF.md", r.stderr)
+        self.assertIn("orca worktree rm --worktree path:%s --delete-branch" % self.wt, r.stderr)
+        self.assertEqual(out["owner"]["id"], "o2", "担当の行と replaced の行はそのまま出す")
+        self.assertTrue(os.path.isfile(os.path.join(self.wt, "HANDOFF.md")))
+
+    def test_replace_keeps_the_old_lead_when_the_new_one_does_not_start(self):
+        self.old_lead_worktree()
+        r = self.replace(FAKE_TURN=json.dumps([self.WAITING]), FAKE_START=json.dumps({"turnStart": "unsupported"}))
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.cleanup_calls(), [])
+        self.assertEqual(self.sends(), [], "担当には Enter を送り直さない")
+        out = json.loads(r.stdout)
+        self.assertEqual(out["retired"], {"owner": "o1", "dispatch": "ctx_old", "worktree": self.wt, "kept": "new_lead_not_started"})
+        self.assertEqual((out["owner"]["id"], out["replaced"]["state"]), ("o2", "done"))
+        self.assertIn("旧担当 o1（Dispatch ctx_old・居場所 %s）を残した" % self.wt, r.stderr)
+        self.assertIn("orca orchestration worker-release --dispatch ctx_old", r.stderr)
+        # Orca が預かっただけ（queued）・落ちたかもしれない（failed）も、始まったと数えない。
+        for start, turn in (({"turnStart": "queued"}, self.WAITING), ({"turnStart": "unsupported"}, {"state": "failed", "liveness": "exited"})):
+            open(self.log, "w").close()
+            r = self.replace(FAKE_TURN=json.dumps([turn]), FAKE_START=json.dumps(start))
+            self.assertEqual(r.returncode, 1)
+            self.assertEqual((self.cleanup_calls(), json.loads(r.stdout)["retired"]["kept"]), ([], "new_lead_not_started"))
+        # worker-start が断ったら、旧担当には触らない。
+        open(self.log, "w").close()
+        r = self.replace(FAKE_START_FAIL=json.dumps({"ok": False, "error": {"code": "invalid_argument"}}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("旧担当 o1 はそのまま", r.stderr)
+        self.assertEqual(self.cleanup_calls(), [])
 
     def test_main_with_a_cockpit_binds_workers_to_tasks(self):
         # 操縦席のある窓口からの --title だけの起動は断る。担当（--run）と、操縦席の無い場所からは今までどおり。

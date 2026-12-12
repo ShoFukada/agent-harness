@@ -26,6 +26,11 @@ closed: false と理由を出して 0 で終える。stop_unknown のうち The 
 行にはチャットなら session、端末なら端末の handle（terminal）を書く（endpoint_of）。agy では Gemini のモデルだけを使う（R108。判定は claude/bin/agy_launch.py の pin_gemini）。
 形の無い仕事・見張る仕事・開いた担当がいる仕事には立てない。担当の形を手で打つと、帳簿の形と食い違う（2026-11-25 の整理のあと、
 任せる仕事に「一緒に｜」の担当がいた）。
+--replace <今の担当の id> で立て直すときは、新しい担当のターンが始まったのを確かめてから（worker の turnStarted と同じ見方で、Enter は送り直さない）、
+旧担当の今の Dispatch を worker-release（報告を済ませていなければ worker-stop）し、旧担当の居場所の worktree を消す。前は帳簿の行を done にして
+出すだけで、旧担当と居場所が残り、深田さんが「古いほうのworker消して欲しい」と頼んでいた（2026-12-06〜12-11 に 4 案件で 5 件）。
+居場所に追跡されていない・変更されたファイル（HANDOFF などの引き継ぎ）や作り直せない無視されたファイルが残っていれば消さずに止め、何が残ったかを出す
+（判定は worktree-sweep の leftovers）。新しい担当が始まらなかったときは旧担当を残す。どちらも担当の行と replaced の行は出し、窓口はそのまま書く。
 --cockpit-task は、タスクの仕事に形が無い・見張る仕事なら断る。一緒に作る仕事は担当が --run を付けて立てるときだけ通し、窓口が直接立てるのは断る
 （一緒に作る仕事の作業は担当のチャットで深田さんと進める。R145）。操縦席のある窓口（今のディレクトリから上に .orca/cockpit.json がある）からは、
 --run を付けない --title だけの起動を断る（帳簿のタスクに結ばない worker は、帳簿と Orca が食い違う元になる）。
@@ -74,9 +79,15 @@ from importlib.machinery import SourceFileLoader
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "claude", "bin"))
 import agy_launch  # noqa: E402
 
-_loader = SourceFileLoader("stallwatch", os.path.join(os.path.dirname(os.path.realpath(__file__)), "stallwatch"))
-sw = importlib.util.module_from_spec(importlib.util.spec_from_loader("stallwatch", _loader))
-_loader.exec_module(sw)
+def _load(name):
+    loader = SourceFileLoader(name.replace("-", "_"), os.path.join(os.path.dirname(os.path.realpath(__file__)), name))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+sw = _load("stallwatch")
+sweep = _load("worktree-sweep")
 
 WAIT_MS = 90000
 LEAD_MODEL = "claude-opus-5-5"
@@ -173,7 +184,13 @@ def cockpit_root(given):
     here = own_cockpit()
     if here:
         return here
-    r = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
+    return repo_main()
+
+
+def repo_main(path=None):
+    """path（省くと今のディレクトリ）のリポジトリの本線（ルート）のパス。読めなければ None。"""
+    r = subprocess.run(["git", *(["-C", path] if path else []), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       capture_output=True, text=True)
     return os.path.dirname(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
 
 
@@ -381,26 +398,128 @@ def start_lead(a):
     name = "%s｜%s" % (form_heads()[form], s.get("title") or a.lead)
     if len(name) > limit:
         sys.exit("orca-launch: 名前「%s」が %d 字で、上限の %d 字を超える。仕事の題を cockpit-write で短くして打ち直す" % (name, len(name), limit))
+    # 旧担当の居場所は、新しい担当を立てる前に引く（話し相手の session か端末から Orca に問い合わせる）
+    old_wt = owner_worktree(c, a.lead) if have else None
     started = orca("orchestration", "worker-start", "--spec-file", a.spec_file, "--worktree", "new-child", "--name", a.name,
                    "--display-name", name, "--agent", a.agent, "--model", model, "--keep-open", "--task-title", name)
     r = started.get("result") or {}
     if not started.get("ok") or not r.get("runId") or not r.get("taskId"):
-        sys.exit("orca-launch: 担当を立てられなかった")
+        sys.exit("orca-launch: 担当を立てられなかった%s" % ("。旧担当 %s はそのまま" % have["id"] if have else ""))
     where = endpoint_of(r["dispatchId"]) if r.get("dispatchId") else {}
     nums = [int(m.group(1)) for o in owners if (m := re.fullmatch(r"o(\d+)", str(o.get("id"))))]
     row = {"id": "o%d" % (max(nums, default=0) + 1), "title": s.get("title") or a.lead, "stream": a.lead, "agent": a.agent,
            **where, "worker": {"run_id": r["runId"], "task_id": r["taskId"]}, "state": "open"}
     out = {"runId": r["runId"], "taskId": r["taskId"], "dispatchId": r.get("dispatchId"), "owner": row}
+    problems = []
     if have:
         out["replaced"] = {**as_written(have), "state": "done"}
+        # 旧担当を片付けてよいのは新しい担当が動き出したと見えたときだけ。queued（Orca が預かった）と failed（落ちたのかもしれない）は数えない
+        began = r.get("turnStart") in ("observed", "permission") or \
+            bool(r.get("dispatchId") and turn_started(r["dispatchId"], LEAD_TURN_WAIT, done=("succeeded",)))
+        out["retired"], problem = retire(out["replaced"], old_wt, root, began)
+        problems += [problem] if problem else []
     if form != s.get("form"):
         # 書く道具は仕事の行を丸ごと置き換えるので、今の行に形だけを変えたものを出す。
         out["stream"] = {**s, "form": form}
     print(json.dumps(out, ensure_ascii=False))
     if not where:
-        sys.exit("orca-launch: 担当は立ったが、話し相手の場所を引けなかった。orca worktree ps --json の %s で、チャットなら agents[].orcaSessionId を owner の session に、"
-                 "端末なら term_… を owner の terminal に足して書く" % a.name)
+        problems.insert(0, "担当は立ったが、話し相手の場所を引けなかった。orca worktree ps --json の %s で、チャットなら agents[].orcaSessionId を owner の session に、"
+                           "端末なら term_… を owner の terminal に足して書く" % a.name)
+    if problems:
+        sys.exit("\n".join("orca-launch: " + p for p in problems))
     sys.exit(0)
+
+
+def current_dispatch(run, task):
+    """担当の記録（run_id と最初の Task）から今の Dispatch を引く。窓（orca-state.ts の currentDispatches）と同じく、Run の Task の Dispatch を
+    続き（follow_up_of）とやり直し（retry_of）で逆向きにつなぎ、最初の Task から最後の続きまでたどる。引けなければ None。
+    問い合わせが 1 つでも失敗したら None にする（続きを読み落とすと、済んだ前の Dispatch を今のものと取り違える）。"""
+    listed = orca("orchestration", "task-list", "--run", run)
+    if not listed.get("ok"):
+        return None
+    of_task, nxt = {}, {}
+    for t in (listed.get("result") or {}).get("tasks") or []:
+        shown = orca("orchestration", "dispatch-show", "--task", t.get("id"))
+        if not shown.get("ok"):
+            return None
+        d = (shown.get("result") or {}).get("dispatch") or {}
+        if not d.get("id"):
+            continue
+        of_task[t.get("id")] = d["id"]
+        up = d.get("follow_up_of_dispatch_id") or d.get("retry_of_dispatch_id")
+        if up:
+            nxt[up] = d["id"]
+    d, seen = of_task.get(task), set()
+    while d in nxt and d not in seen:
+        seen.add(d)
+        d = nxt[d]
+    return d
+
+
+def retire(old, wt, root, began):
+    """立て直した旧担当を片付ける。新しい担当のターンが始まったと確かめられたら（began）、旧担当の今の Dispatch を
+    worker-release（報告を済ませていなければ worker-stop）し、居場所の worktree を消す。居場所に git で追跡されていない・変更されたファイル
+    （HANDOFF などの引き継ぎ）や、作り直せない無視されたファイルが残っていれば消さない（2026-12-11 の intloop-aidx の窓口は HANDOFF 2 本を
+    ~/drafts へ移してから消した）。返すのは (出力に足す片付けの記録, 窓口に知らせる 1 文か None)。"""
+    w = old.get("worker") or {}
+    dispatch = current_dispatch(w["run_id"], w["task_id"]) if w.get("run_id") and w.get("task_id") else w.get("dispatch_id")
+    rec = {"owner": old["id"], "dispatch": dispatch}
+    path = ((orca("worktree", "show", "--worktree", "id:" + wt).get("result") or {}).get("worktree") or {}).get("path") if wt else None
+    rec["worktree"] = path
+    main = repo_main(path) if path else None
+    shared = bool(path) and (os.path.realpath(path) in {os.path.realpath(x) for x in (root, main) if x} or wt == os.environ.get("ORCA_WORKTREE_ID"))
+    rm = "orca worktree rm --worktree %s --delete-branch" % shlex.quote("path:" + path) if path and not shared else None
+    if not began:
+        rec["kept"] = "new_lead_not_started"
+        return rec, ("新しい担当のターンが %d 秒で始まらなかったので、旧担当 %s（Dispatch %s・居場所 %s）を残した。担当の行と replaced の行は書く。"
+                     "新しい担当が動き出したら、旧担当を orca orchestration worker-release --dispatch %s（報告を済ませていなければ worker-stop）で片付け、"
+                     "%s"
+                     % (LEAD_TURN_WAIT, old["id"], dispatch or "不明", path or "不明", dispatch or "<旧担当の Dispatch>",
+                        "居場所に残ったファイルを確かめてから %s で消す" % rm if rm else "居場所は窓口か本線か自分の worktree なので消さない" if shared
+                        else "居場所は orca worktree ps で確かめる"))
+    if not dispatch:
+        rec["kept"] = "dispatch_not_found"
+        return rec, "旧担当 %s の今の Dispatch を Orca で引けなかったので、止めず、居場所 %s も消していない" % (old["id"], path or "不明")
+    shown = orca("orchestration", "worker-show", "--dispatch", dispatch)
+    state = (shown.get("result") or {}).get("state")
+    # worker-release は報告を済ませた（succeeded・failed）worker のもの。stopped・abandoned はもう止まっている
+    verb = {"succeeded": "worker-release", "failed": "worker-release", "stopped": None, "abandoned": None}.get(state, "worker-stop")
+    if not shown.get("ok") or not state:
+        rec["kept"] = "not_stopped"
+        return rec, "旧担当 %s の Dispatch %s の様子を Orca で読めなかったので、止めず、居場所 %s も消していない" % (old["id"], dispatch, path or "不明")
+    if verb:
+        said = orca("orchestration", verb, "--dispatch", dispatch)
+        rec["action"] = verb
+        # release の retained（閉じる端末が無い）・release_pending（まだ閉じていない）は 0 で終わるが、止めたとは言えない
+        if not said.get("ok") or re.search(r'"(stop_unknown|release_pending|retained)"', json.dumps(said)):
+            rec["kept"] = "not_stopped"
+            return rec, "旧担当 %s の Dispatch %s を %s で片付けられなかったので、居場所 %s を消していない（%s）" % (
+                old["id"], dispatch, verb, path or "不明", json.dumps(said.get("result") or said.get("error"), ensure_ascii=False)[:200])
+    if not path:
+        rec["kept"] = "worktree_not_found"
+        return rec, "旧担当 %s は片付けたが、居場所の worktree を Orca で引けなかったので消していない（orca worktree ps で確かめる）" % old["id"]
+    if shared:
+        rec["kept"] = "worktree_is_shared"
+        return rec, "旧担当 %s は片付けたが、居場所 %s は窓口か本線か自分の worktree なので消していない" % (old["id"], path)
+    left = sweep.leftovers(path, main)
+    rest = left.get("files", []) + left.get("dirs", []) + left.get("own", [])
+    if left.get("error"):
+        rec["kept"], rec["left"] = "inspection_failed", rest
+        return rec, "旧担当 %s は片付けたが、居場所 %s に残ったファイルを確かめられなかった（%s）ので消していない%s" % (
+            old["id"], path, left["error"], "。分かった分は %s" % "、".join(rest) if rest else "")
+    if rest:
+        rec["kept"], rec["left"] = "files_left", rest
+        return rec, "旧担当 %s は片付けたが、居場所 %s に残ったファイル（%s）があるので消していない。要るものを移してから %s で消す" % (
+            old["id"], path, "、".join(rest), rm)
+    gone = orca("worktree", "rm", "--worktree", "path:" + path, "--delete-branch")
+    if not gone.get("ok"):
+        rec["kept"] = "worktree_rm_failed"
+        return rec, "旧担当 %s は片付けたが、居場所 %s を消せなかった（%s）" % (old["id"], path, ((gone.get("error") or {}).get("message") or "理由不明")[:160])
+    rec["removed"] = True
+    outcome = (gone.get("result") or {}).get("branchDeleteOutcome")
+    if outcome:
+        rec["branch"] = outcome
+    return rec, None
 
 
 SETTLED = ("succeeded", "failed", "stopped", "abandoned")
@@ -410,16 +529,18 @@ TURN_WAIT = int(os.environ.get("ORCA_LAUNCH_TURN_WAIT_S", "30"))
 # worker-show の activity（claude の hook が Orca に送った状態）のうち、ターンの中でしか送られないもの。
 # UserPromptSubmit・PostToolUse が working、許可を待つ PreToolUse・PermissionRequest が waiting。done は起動（SessionStart）とターンの終わり（Stop）。
 TURN_ACTIVITY = ("working", "waiting")
+# 担当は新しい worktree に立つので、setup の分だけ長く待つ。待ちきれなければ旧担当を残すだけで、壊れはしない
+LEAD_TURN_WAIT = int(os.environ.get("ORCA_LAUNCH_LEAD_TURN_WAIT_S", "120"))
 
 
-def turn_started(dispatch):
+def turn_started(dispatch, wait=TURN_WAIT, done=SETTLED):
     """worker のターンが始まったか。claude の hook が Orca に送った状態が、worker-show の activity に出る。
     liveness だけでは決めない。起動した claude は SessionStart で状態 done を送り、Orca はそれを 30 分のあいだ新しい状態と見て
     liveness を live にする（2026-12-12 の止まった 2 本は brief を入力欄に残したまま live・done で、ここが true を返した）。"""
-    end = time.time() + TURN_WAIT
+    end = time.time() + wait
     while True:
         r = orca("orchestration", "worker-show", "--dispatch", dispatch).get("result") or {}
-        if (r.get("liveness") == "live" and r.get("activity") in TURN_ACTIVITY) or r.get("state") in SETTLED:
+        if (r.get("liveness") == "live" and r.get("activity") in TURN_ACTIVITY) or r.get("state") in done:
             return True
         if time.time() >= end:
             return False
@@ -469,7 +590,8 @@ def main():
     ap.add_argument("--lead", help="担当を立てる仕事の id（streams[]）。表示名の頭は仕事の形から決め、owners[] に書く行を出す")
     ap.add_argument("--name", help="--lead の担当の worktree の名前（slug）")
     ap.add_argument("--form", choices=("delegate", "cowork"), help="--lead で、仕事の形を変えながら担当を立てる（出た stream の行を担当の行と同じ書き込みで書く）")
-    ap.add_argument("--replace", help="--lead で、今の担当（owners の id）を立て直す（出た replaced の行と新しい担当の行を同じ書き込みで書く）")
+    ap.add_argument("--replace", help="--lead で、今の担当（owners の id）を立て直す（新しい担当が始まったら旧担当を片付けて居場所を消す。"
+                         "出た replaced の行と新しい担当の行を同じ書き込みで書く）")
     ap.add_argument("--title", help="仕事の短い日本語名。端末と作業場所は「作業｜<題>」になり、頭も含めて上限（names.ts の NAME_MAX）を超えると断るので、何の仕事かを先頭に短く。--cockpit-task のときはタスクの題")
     ap.add_argument("--cockpit-task", help="操縦席のタスクの id。題・comment・親の worktree・済の条件・深田さんの発言の原文をそこから引く")
     ap.add_argument("--cockpit-root", help="操縦席のあるワークスペースの root（省くと探す）")
