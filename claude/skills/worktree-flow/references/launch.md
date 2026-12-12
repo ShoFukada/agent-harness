@@ -15,7 +15,7 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 
 ## codex と agy の worker
 - worker は仕事の形によらず既定で `codex`（GPT-6.3 Astra）で立てる（R294）。窓口の `--cockpit-task`、担当の `--title` と `--run`、操縦席の無い場所の `--title` で共通。`--agent`・`--model` を明示すればその指定を使う
-- 受け取りの JSON の `agent` に立てた agent が出る。`--settings` は claude だけが読むので、codex と agy に渡すと何も起こさずに断る（検証用の設定を黙って落とさない）。検証用の設定で立てるときは `--agent claude` を付ける
+- 受け取りの JSON の `agent` に立てた agent が出る。`--settings` は claude だけが読むので、codex と agy に渡すと何も起こさずに断る。以前の検証用の起動例が残っていたら `--agent` と `--settings` を両方外す
 - codex は `codex --model gpt-6.3-astra --sandbox workspace-write --ask-for-approval never` で起動する
   - 書けるのは worktree の中と一時フォルダ、commit に要る git の置き場所（worktree の gitdir と共有の `objects`・`refs`・`logs`）だけ。`.git/hooks` と `.git/config` とホーム（`~/.codex/config.toml` が書ける場所にしている `~/.claude` も `writable_roots=[]` で外す）には書けない（2026-12-12 に `Operation not permitted` で断るのを確かめた）
   - 共有の `.git` の直下のファイル（`packed-refs` など）には書けない。2026-12-12 の試しでは、`git commit` が `Unable to create '.../.git/packed-refs.lock': Operation not permitted` と出しながら exit 0 で commit を作り、ブランチの ref も正しく進んだ（loose の ref に書くため）。packed-refs を書き換える操作（packed のブランチを消す・`git pack-refs`）は通らない。worker は commit までなので困らない
@@ -71,8 +71,9 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 - Orca のプラグイン（`orca/plugins/<name>/` など）を触る worker の brief には、下の「Orca のプラグインを触る worker」の決まりを書く
 
 ## worker の設定
-- `--agent claude` の worker は settings.worker.json（窓口だけで使う MCP を止め、Claude Code の sandbox を有効にした設定）で動く。sandbox で止まったときの決まりは orca-launch が brief に足す（references/worker-rules.md）
-- DB（PostgreSQL）・dev サーバー・ブラウザ・録画で確かめる作業は、検証用の設定（`--agent claude --settings ~/.config/nix-darwin/claude/settings.worker.verify.json`。既定の設定に PostgreSQL の起動を足したもの）で立てる。設定は claude だけが読むので、仕事の形によらず `--agent claude` を付ける。Codex・顧客の SharePoint・Neon を worker に使わせるときの呼び方、Playwright と dev サーバーの決まりは references/worker-env.md にある
+- PostgreSQL・dev サーバー・画面操作・録画も既定の codex で立てる。`orca-launch` がその worker だけに `-c` で chrome-devtools MCP の起動引数と使える道具を渡す。PostgreSQL には nix-darwin が配る `pg-sandboxed.rules` が要る。使う道具の手順を [worker-env.md](worker-env.md) から brief に写す
+- `--agent claude` を明示した場合だけ、Claude Code の設定（既定は `$ORCA_WORKER_SETTINGS`）を `--settings` で替えられる。Codex・顧客の SharePoint・Neon を使わせるときの呼び方も [worker-env.md](worker-env.md) にある
+- sandbox で止まったときの決まりは orca-launch が brief に足す（references/worker-rules.md）
 
 ## Orca のプラグインを触る worker
 - `orca plugin dev load` / `dev watch` で読み込むと、同じ名前の本物のプラグイン（操縦席なら `local.cockpit`）を置き換える。読み込み元の worktree を消すとプラグインの worker が止まり、元に戻った本物は承認待ちになる（操縦席の窓が Orca の前面に合わせて切り替わらなくなる）

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """pg-sandboxed が引数の形とフォルダを絞り、囲いのプロファイルが秘密・書き込み・通信を閉じること、
 settings.worker.verify.json が settings.worker.json から pg-sandboxed の分だけ広げてあることを保証する。
-postgres を実際に起こすのは Claude の sandbox の外でしかできないので、ここでは確かめない（worker-env.md の手順で確かめる）。"""
+postgres を実際に起こすには worker の sandbox の外に出る規則が要る（worker-env.md の手順で確かめる）。"""
 
 import importlib.machinery
 import importlib.util
@@ -47,6 +47,17 @@ class Build(unittest.TestCase):
         self.addCleanup(os.unlink, link)
         with self.assertRaises(SystemExit):
             pg.build(["x", "status", link])
+
+    def test_pg_ctl_options_reject_shell_syntax_even_after_resolving_links(self):
+        data = os.path.join(self.dir, "db;echo")
+        link = os.path.join(self.dir, "link")
+        os.mkdir(data)
+        self.addCleanup(os.rmdir, data)
+        os.symlink(data, link)
+        self.addCleanup(os.unlink, link)
+        for path in (data, link):
+            with self.assertRaises(SystemExit):
+                pg.build(["pg-sandboxed", "start", path, "54329"])
 
 
 class Profile(unittest.TestCase):

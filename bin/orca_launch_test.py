@@ -913,16 +913,34 @@ class LaunchTest(unittest.TestCase):
             r = self.run_cockpit(self.cockpit([]), "--agent", given)
             self.assertEqual(self.started_agent(r), (head, given))
 
+    def test_verification_uses_default_astra_and_isolated_chrome(self):
+        with open(self.spec, "w") as f:
+            f.write("PostgreSQL と dev サーバーを起動し、画面を操作して録画する")
+        argv = self.launched()
+        self.assertEqual(argv[:3], ["codex", "--model", "gpt-6.3-astra"])
+        self.assertNotIn("--settings", argv)
+        chrome, = [x for x in argv if x.startswith("mcp_servers.chrome-devtools=")]
+        self.assertEqual(argv[argv.index(chrome) - 1], "-c")
+        self.assertIn('default_tools_approval_mode="approve"', chrome)
+        for flag in ("--headless", "--isolated", "--redactNetworkHeaders", "--no-file-navigations", "--no-javascript-evaluation"):
+            self.assertIn(flag, chrome)
+        tools, _ = json.JSONDecoder().raw_decode(chrome.split("enabled_tools=")[1])
+        self.assertTrue({"new_page", "click", "take_snapshot", "take_screenshot", "screencast_start", "screencast_stop"} <= set(tools))
+        self.assertFalse({"upload_file", "evaluate_script", "get_network_request"} & set(tools))
+
     def test_settings_are_refused_for_agents_that_do_not_read_them(self):
-        # --settings は claude の設定。codex に渡すと検証用の設定が黙って落ちるので、何も起こさずに断る
-        r = self.run_cockpit(self.cockpit([]), "--settings", "/s/verify.json")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("--agent claude を付ける", r.stderr)
-        self.assertFalse(os.path.exists(self.log), "orca を 1 回も呼ばない")
-        r = self.run_cockpit(os.path.join(self.tmp, "root"), "--settings", "/s/verify.json", "--agent", "claude")
+        root = self.cockpit([])
+        for agent in ([], ["--agent", "codex"], ["--agent", "antigravity"]):
+            r = self.run_cockpit(root, "--settings", "/s/settings.worker.verify.json", *agent)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("--settings を付けない", r.stderr)
+            self.assertNotIn("--agent claude", r.stderr)
+            self.assertFalse(os.path.exists(self.log), "orca を 1 回も呼ばない")
+        r = self.run_cockpit(root, "--settings", "/s/verify.json", "--agent", "claude")
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         self.assertIn("--settings /s/verify.json", create[create.index("--command") + 1])
+        self.assertNotIn("chrome-devtools", create[create.index("--command") + 1])
 
     def test_default_codex_on_the_main_worktree_says_why(self):
         main, _, _, _ = self.git_worktree()
