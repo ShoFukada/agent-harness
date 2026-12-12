@@ -24,7 +24,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sandbox_tmp import read_file as read_prompt, tmp_root, worker_denied_paths as denied_paths, write_file  # noqa: E402,F401
 
-MODEL = "gpt-6.2-astra"
+MODEL = "gpt-6.3-astra"
 PROFILE = "worker-ro"
 DISABLED_FEATURES = ["apps", "plugins", "remote_plugin", "multi_agent", "image_generation"]
 
