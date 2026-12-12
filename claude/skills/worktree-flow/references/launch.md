@@ -4,7 +4,8 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 
 ## orca-launch がすること
 - `orca-launch`（`~/.config/agent-harness/bin/orca-launch`、`~/.local/bin` に symlink）は次の処理を 1 回で行う。最後に `runId`・`taskId`・`dispatchId`・`terminal`・`state`・`turnStart`（Orca が見たターンの始まり）・`turnStarted`（orca-launch が確かめた結果）を JSON で出力する
-- 端末を「作業｜<短い題>」の題で作り、claude の worker は `env CLAUDE_CONFIG_DIR=<Orcaで今選ばれている席のhome> claude --model opus --settings $ORCA_WORKER_SETTINGS` で起動する。`$ORCA_WORKER_SETTINGS` は home.nix が settings.worker.json を指す。`--settings <ファイル>` を渡すとそれで起動する（下の「worker の設定」）。codex と agy の起動の形は下の「codex と agy の worker」
+- どの agent でも worker の起動コマンドに `ORCA_WORKER=1` を付ける。破壊的な操作を止める hook が worker を見分けるために使う。担当（`--lead`）には付けない
+- 端末を「作業｜<短い題>」の題で作り、claude の worker は `env ORCA_WORKER=1 CLAUDE_CONFIG_DIR=<Orcaで今選ばれている席のhome> ORCA_WORKER_SETTINGS=<設定の絶対パス> claude --model opus --settings $ORCA_WORKER_SETTINGS` で起動する。`$ORCA_WORKER_SETTINGS` は home.nix が settings.worker.json を指す。`--settings <ファイル>` を渡すとそれで起動する（下の「worker の設定」）。codex と agy の起動の形は下の「codex と agy の worker」
 - 表示名「作業｜<短い題>」が上限を超えたら、何も起こさずに exit 非 0 で断る。頭の語と上限は操縦席の names.ts の `WORKER_HEAD`・`NAME_MAX` から読む（値の文書の置き場所は references/sidebar.md）
 - worktree の表示名を「作業｜<短い題>」、状態を in-progress にする（呼んだエージェントと同じ worktree に立てるときは変えない）。親は、`--cockpit-task` を指定したときは仕事の担当（いなければ窓口）、それ以外は作成時の記録とし、記録が無ければ立てる人の worktree（`$ORCA_WORKTREE_ID`）にする
 - brief の先頭に references/worker-rules.md を足す（brief に既に入っていれば足さない。ファイルが読めなければ立てずに断る）
@@ -16,12 +17,12 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 ## codex と agy の worker
 - worker は仕事の形によらず既定で `codex`（GPT-6.3 Astra）で立てる（R294）。窓口の `--cockpit-task`、担当の `--title` と `--run`、操縦席の無い場所の `--title` で共通。`--agent`・`--model` を明示すればその指定を使う
 - 受け取りの JSON の `agent` に立てた agent が出る。`--settings` は claude だけが読むので、codex と agy に渡すと何も起こさずに断る。以前の検証用の起動例が残っていたら `--agent` と `--settings` を両方外す
-- codex は `codex --model gpt-6.3-astra --sandbox danger-full-access --ask-for-approval never` で起動する（R301）
+- codex は `env ORCA_WORKER=1 codex --model gpt-6.3-astra --sandbox danger-full-access --ask-for-approval never` で起動する（R301）
   - sandbox は付けず、端末で承認を待たない。操作を検査するのは Codex の hook だけ（R288）。検査の対象と限界は [worker-sandbox.md](../../../../docs/worker-sandbox.md) にある
   - 本線（リポジトリのルートの worktree）には立てない。子の worktree を作って作業場所を分ける。書き込み先はその中に制限されない
   - リポジトリのルートの信頼を、起動のたびに `-c projects={...}` で渡す。信頼の画面で答えると、Codex が `~/.codex/config.toml` に書き込み、nix の symlink を普通のファイルに置き換えてしまう
   - モデルは `--model` で替えられる（`-- -m <モデル>` の前の呼び方も通る）。`--` のあとは codex の引数に足す
-- agy は `agy --model gemini-4-carbon-high --dangerously-skip-permissions --settings '{"trustedWorkspaces": ["<worktree>"]}'` で起動する
+- agy は `env ORCA_WORKER=1 agy --model gemini-4-carbon-high --dangerously-skip-permissions --settings '{"trustedWorkspaces": ["<worktree>"]}'` で起動する
   - `--agent antigravity` を指定した worker の既定は Gemini 4 Carbon。許可の扱いは Orca が担当を起こすときと同じ（確認を出さず、危険な操作は agy の hook が止める）。sandbox は付かない
   - agy は worktree ごとに信頼を聞き、答えを `~/.gemini/antigravity-cli/settings.json` に貯める。`--settings` はその起動だけで保存しないので、worktree を消しても記録が残らない
   - `--model`・`-model`（`--` のあとも含む）に Gemini 以外を渡すと、何も起こさずに断る（R108）

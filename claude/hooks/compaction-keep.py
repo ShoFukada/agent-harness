@@ -772,7 +772,7 @@ def on_pretool(root, inp):
 
 
 def on_posttool(root, inp):
-    if inp.get("agent_id"):  # subagent の呼び出し（deny-destructive-ops.sh と同じ見分け方）
+    if inp.get("agent_id"):  # 窓口のターンにサブエージェントの道具の呼び出しを数えない
         return
     keep = load_keep(root)
     mine = (keep.get("turns") or {}).get(inp.get("session_id") or "")

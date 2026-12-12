@@ -342,7 +342,7 @@ def relaunch_args(argv):
 
 def inventory():
     """Orca の中で動く claude のプロセス: [{"pid", "seat"(CLAUDE_CONFIG_DIR の実のパス or None), "kind"(terminal|chat), "handle", "chat",
-    "argv"(先頭を除く), "ws"(ORCA_WORKER_SETTINGS), "session", "cwd", "busy"}]。
+    "argv"(先頭を除く), "ws"(ORCA_WORKER_SETTINGS), "worker"(ORCA_WORKER=1), "session", "cwd", "busy"}]。
     祖先に claude がいるもの（ツールや hook が起こした子の claude。環境変数を受け継ぐので、親と同じ handle を持つ）と、
     Orca の印（端末・担当の ORCA_TERMINAL_HANDLE、チャットの ORCA_AGENT_SESSION_ID）が無いもの（Orca の外）は除く。
     窓口のチャットは ORCA_TERMINAL_HANDLE を持たない（2026-11-23 に KERN_PROCARGS2 で確かめた）ので、チャットの印でも数える。
@@ -373,6 +373,7 @@ def inventory():
             out.append({"pid": pid, "seat": seat_key(home), "home": home,
                         "kind": "chat" if chat or str(handle).startswith("structworker_") else "terminal",
                         "handle": handle, "chat": chat, "argv": argv[1:], "ws": env.get("ORCA_WORKER_SETTINGS"),
+                        "worker": env.get("ORCA_WORKER") == "1",
                         "session": sid if re.fullmatch(UUID, sid) else arg_session(argv[1:]),
                         "cwd": sess.get("cwd"), "status": sess.get("status"), "busy": sess.get("status") == "busy"})
     return out
@@ -517,6 +518,8 @@ def relaunch_line(rec, home):
     env = ["CLAUDE_CONFIG_DIR=" + home] if home else ["-u", "CLAUDE_CONFIG_DIR"]
     # sandbox の外で動く claude/bin の入口は denyRead を $ORCA_WORKER_SETTINGS から読むので、元のプロセスの値をそのまま渡す
     env += ["ORCA_WORKER_SETTINGS=" + rec["ws"]] if rec.get("ws") else []
+    if rec.get("worker"):
+        env.append("ORCA_WORKER=1")
     return shlex.join(["env", *env, "claude", *relaunch_args(rec["argv"]), "--resume", rec["session"]])
 
 
@@ -619,6 +622,7 @@ class Mover:
         except RuntimeError as e:
             return self.issue(key, label, "moving", "worker の Dispatch を確かめられない（%s）ので、まだ移していない。次の回に見る" % e)
         rec = {"kind": "terminal", "pid": row["pid"], "session": row["session"], "argv": row["argv"], "ws": row["ws"],
+               "worker": row["worker"],
                "limited": lim, "working": working, "label": label, "from": row["seat"], "stage": "exit", "at": self.now, "tries": 0,
                **(disp or {})}
         if self.dry_run:

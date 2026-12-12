@@ -1227,9 +1227,11 @@ class ConvergeTest(FailoverTestBase):
     def test_a_worker_whose_dispatch_orca_closed_gets_a_follow_up_from_its_coordinator(self):
         # 2026-11-23 15:18 の ask-thread-tab の worker: 起こし直しても Dispatch は閉じたままで、担当が手で続きを送った（t143）。
         self.accounts(A, {A: usage(session=100), B: usage(), C: usage()})
-        self.worker(preview=LIMIT_LINE)
+        self.worker(preview=LIMIT_LINE, env={"ORCA_WORKER": "1"})
         self.assertIn("（Dispatch ctx_w が閉じたら続きを送る）", self.run_failover("--dry-run"))
         self.run_failover()
+        (worker,) = self.processes()
+        self.assertEqual(worker["env"].get("ORCA_WORKER"), "1")
         (notice, follow) = self.sent()
         # 先に Run の受信箱へ、立て直さないよう知らせる（Orca が「Worker exited without reporting」を出すため）
         self.assertEqual(notice[:2], ("term_1", "run:run_w"))
