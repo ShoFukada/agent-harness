@@ -22,10 +22,18 @@ afterEach(() => {
 })
 
 function setup(views: CockpitView[] = [view()], opts: { panel?: boolean; window?: boolean } = { window: true }) {
-  mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: NOW })
-  const w = new Window({ url: 'http://127.0.0.1:47231/', width: 1440, height: 900 })
-  const clip: string[] = []
+  // 途中で落ちても前のテストの時計とグローバルを残さないよう、差し替える前に戻し方を決めておく。
   const g = globalThis as Record<string, unknown>
+  let w: Window | undefined
+  let saved: (readonly [string, PropertyDescriptor | undefined])[] = []
+  close = () => {
+    mock.timers.reset()
+    for (const [k, d] of saved) d ? Object.defineProperty(g, k, d) : delete g[k]
+    void w?.happyDOM.close()
+  }
+  mock.timers.enable({ apis: ['Date', 'setInterval', 'setTimeout'], now: NOW })
+  w = new Window({ url: 'http://127.0.0.1:47231/', width: 1440, height: 900 })
+  const clip: string[] = []
   const globals: Record<string, unknown> = {
     window: w,
     document: w.document,
@@ -34,13 +42,8 @@ function setup(views: CockpitView[] = [view()], opts: { panel?: boolean; window?
     addEventListener: w.addEventListener.bind(w),
     navigator: { clipboard: { writeText: async (s: string) => void clip.push(s) } }
   }
-  const saved = Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(g, k)] as const)
+  saved = Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(g, k)] as const)
   for (const [k, v] of Object.entries(globals)) Object.defineProperty(g, k, { value: v, configurable: true, writable: true })
-  close = () => {
-    mock.timers.reset()
-    for (const [k, d] of saved) d ? Object.defineProperty(g, k, d) : delete g[k]
-    void w.happyDOM.close()
-  }
   const calls: [string, ...unknown[]][] = []
   let opId = 100
   const t: Transport = {
@@ -125,6 +128,21 @@ test('「元に戻す」はその操作を undo で送り、戻した票を選�
   await s.flush()
   assert.deepEqual(ops(s).at(-1), { root: R, item_id: 'd22', item_rev: 2, type: 'undo', undo_of: 101 })
   assert.deepEqual(s.ui.undos, [])
+})
+
+test('u キーは今描いている案件の最後の操作を戻す（別の案件で後から操作していても）', async () => {
+  const s = setup([view(0), view(1, '/ws/konan')])
+  s.click(`[data-act="sent"][data-key="${R}#d22"]`)
+  await s.flush()
+  s.click('[data-filter="/ws/konan"]')
+  s.click('[data-sel="/ws/konan#p7"]')
+  s.click('[data-act="accept"][data-key="/ws/konan#p7"]')
+  await s.flush()
+  s.click(`[data-filter="${R}"]`)
+  s.key('u')
+  await s.flush()
+  assert.deepEqual(ops(s).at(-1), { root: R, item_id: 'd22', item_rev: 2, type: 'undo', undo_of: 101 })
+  assert.deepEqual(s.ui.undos.map((u) => u.opId), [102])
 })
 
 test('取り消しと知らせは時間がたつと消える', async () => {
