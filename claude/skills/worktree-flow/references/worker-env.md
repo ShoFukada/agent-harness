@@ -30,7 +30,7 @@ psql -X -h 127.0.0.1 -p 54329 -U postgres -c 'select 1'
 ### ブラウザと録画
 1. 画面の検証には Codex の `chrome-devtools` MCP を指定する。Claude のプラグインの `.mcp.json` は読まない。普段のブラウザや `ui-login` の専用 Chrome とはセッションが別になる。ログインが必要で検証用 Chrome に入れないときは、秘密を入力したり Cookie を移したりせずに報告する
 2. `new_page(url=対象の URL)` を呼び、返った `pageId` を使う。`resize_page` で利用者の画面サイズに合わせ、`take_snapshot` の uid を使って `click` や `fill` で操作する。画面が変わったら snapshot を取り直す
-3. `mktemp -d` で証跡用のフォルダを作る。録画は操作前に `screencast_start(pageId, filePath=絶対パスの.mp4)`、各手順の画像は `take_screenshot(pageId, filePath=絶対パスの.png)`。途中で失敗しても同じページで `screencast_stop(pageId)` を呼んでから `close_page` で閉じる。別タブは同じ録画に入らない
+3. 引数なしの `mktemp -d` で証跡用のフォルダを作る（`$TMPDIR` の下）。chrome-devtools MCP が書けるのは `$TMPDIR` の下だけで、`/tmp/claude-501` や worktree の中を指すと `is not within any of the configured workspace roots` で断る。録画は操作前に `screencast_start(pageId, filePath=絶対パスの.mp4)`、各手順の画像は `take_screenshot(pageId, filePath=絶対パスの.png)`。途中で失敗しても同じページで `screencast_stop(pageId)` を呼んでから `close_page` で閉じる。別タブは同じ録画に入らない
 4. `ffprobe -v error -show_entries stream=codec_name,width,height:format=duration -of json <動画のパス>` で映像と長さを確かめ、証跡を指定先に移す。画面操作の QA と、Playwright の E2E を走らせる作業は区別する。後者が起動できなければ未実施と報告する
 
 ## Claude Code を明示したときの設定
