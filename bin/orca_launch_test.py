@@ -165,6 +165,25 @@ class LaunchTest(unittest.TestCase):
         self.assertIn("orca terminal read --terminal term_x --screen", r.stderr)
         self.assertIn("orca-launch --stop ctx_1", r.stderr)
 
+    def test_idle_claude_that_only_announced_its_start_is_not_a_started_turn(self):
+        # 2026-12-12: 起動の SessionStart で claude が状態 done を送るので、brief を入力欄に残したままでも liveness は live（30 分は新しい状態）。
+        # live だけで始まったと見て true を返し、2 本が 3 時間半止まった
+        idle = {"state": "ready", "stage": "input_accepted", "liveness": "live", "activity": "done", "lastActivity": "just now"}
+        r = self.turn(idle)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(len(self.sends()), 1)
+        self.assertEqual((json.loads(r.stdout)["turnStarted"], json.loads(r.stdout)["enterResent"]), (False, True))
+        open(self.log, "w").close()
+        r = self.turn(idle, {**idle, "activity": "working"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((json.loads(r.stdout)["turnStarted"], len(self.sends())), (True, 1))
+
+    def test_turn_waiting_for_a_permission_counts_as_started(self):
+        # ターンの中で許可を待つ claude は、Orca に状態 waiting を送る（PreToolUse・PermissionRequest）
+        r = self.turn({"state": "ready", "liveness": "live", "activity": "waiting"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.sends(), [])
+
     def test_worker_that_already_reported_counts_as_started(self):
         r = self.turn({"state": "succeeded", "liveness": "unverifiable"})
         self.assertEqual(r.returncode, 0, r.stderr)
