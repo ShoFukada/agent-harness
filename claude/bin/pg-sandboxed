@@ -6,8 +6,8 @@
   pg-sandboxed stop   <データのフォルダ>
   pg-sandboxed status <データのフォルダ>
 
-Codex は pg-sandboxed.rules、Claude Code は settings.worker.verify.json の sandbox.excludedCommands でこの入口を許す。
-PostgreSQL は起動時に SysV の共有メモリ（shmget）を必ず作り、どちらの worker の sandbox の中でも起動できない。
+Claude Code は settings.worker.verify.json の sandbox.excludedCommands でこの入口を許す。
+PostgreSQL は起動時に SysV の共有メモリ（shmget）を必ず作り、Claude Code の worker の sandbox の中では起動できない。
 外に出す代わりに、initdb・pg_ctl・postgres とその子（COPY ... PROGRAM・
 archive_command も含む）を下の PROFILE で囲う:
 - 読めないのは settings.worker.json の denyRead（Claude の sandbox と同じ。glob は手前の階層ごと塞ぐ）
@@ -72,8 +72,7 @@ def data_dir(path):
     root = tmp_root()
     if os.path.commonpath([real, root]) != root or real == root:
         sys.exit(f"pg-sandboxed: データのフォルダは {root} の下に置く: {path}")
-    # pg_ctl は -o の文字列をシェルに渡す。Codex には Claude の sandbox-exclude-guard がなく、
-    # どちらも symlink の先の名前は呼び出し側で確かめられない。
+    # pg_ctl は -o の文字列をシェルに渡す。sandbox-exclude-guard では symlink の先の名前を確かめられない。
     if not re.fullmatch(r"[A-Za-z0-9_@%+=:,./-]+", real):
         sys.exit("pg-sandboxed: データのフォルダに空白やシェルの記号を含めない")
     if not os.path.isdir(real):

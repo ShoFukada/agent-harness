@@ -16,14 +16,11 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 ## codex と agy の worker
 - worker は仕事の形によらず既定で `codex`（GPT-6.3 Astra）で立てる（R294）。窓口の `--cockpit-task`、担当の `--title` と `--run`、操縦席の無い場所の `--title` で共通。`--agent`・`--model` を明示すればその指定を使う
 - 受け取りの JSON の `agent` に立てた agent が出る。`--settings` は claude だけが読むので、codex と agy に渡すと何も起こさずに断る。以前の検証用の起動例が残っていたら `--agent` と `--settings` を両方外す
-- codex は `codex --model gpt-6.3-astra --sandbox workspace-write --ask-for-approval never` で起動する
-  - 書けるのは worktree の中と一時フォルダ、commit に要る git の置き場所（worktree の gitdir と共有の `objects`・`refs`・`logs`）だけ。`.git/hooks` と `.git/config` とホーム（`~/.codex/config.toml` が書ける場所にしている `~/.claude` も `writable_roots=[]` で外す）には書けない（2026-12-12 に `Operation not permitted` で断るのを確かめた）
-  - 共有の `.git` の直下のファイル（`packed-refs` など）には書けない。2026-12-12 の試しでは、`git commit` が `Unable to create '.../.git/packed-refs.lock': Operation not permitted` と出しながら exit 0 で commit を作り、ブランチの ref も正しく進んだ（loose の ref に書くため）。packed-refs を書き換える操作（packed のブランチを消す・`git pack-refs`）は通らない。worker は commit までなので困らない
-  - 本線（リポジトリのルートの worktree）には立てない。本線では gitdir が共有の `.git` そのもので、commit を許すと hooks・config ごと書けるため。子の worktree を作って立てる
-  - `--ask-for-approval never` は、sandbox で止まった操作を人に聞かずにモデルへ返す（端末で許可を待って止まらない。worker-rules.md の「sandbox を迂回しない」と同じ形）
-  - ネットワークは開けている（`sandbox_workspace_write.network_access=true`）。worker は `orca` の CLI で Orca の unix socket に話し、codex の sandbox はネットワークを切ると unix socket も断るため。Claude の worker の許可リスト（github・npm・pypi など）より広い
-  - リポジトリのルートの信頼を、起動のたびに `-c projects={...}` で渡す。`--sandbox` を渡しても codex は信頼の画面を出し、答えを `~/.codex/config.toml` に書く。そのファイルは nix の symlink なので、画面で答えると symlink を普通のファイルに置き換えてしまう
-  - モデルは `--model` で替えられる（`-- -m <モデル>` の前の呼び方も通る）。`--` のあとは codex の引数に足す。`--add-dir`・`-c` などを足すと sandbox は広がるので、足すのは呼ぶ人の判断
+- codex は `codex --model gpt-6.3-astra --sandbox danger-full-access --ask-for-approval never` で起動する（R301）
+  - sandbox は付けず、端末で承認を待たない。操作を検査するのは Codex の hook だけ（R288）。検査の対象と限界は [worker-sandbox.md](../../../../docs/worker-sandbox.md) にある
+  - 本線（リポジトリのルートの worktree）には立てない。子の worktree を作って作業場所を分ける。書き込み先はその中に制限されない
+  - リポジトリのルートの信頼を、起動のたびに `-c projects={...}` で渡す。信頼の画面で答えると、Codex が `~/.codex/config.toml` に書き込み、nix の symlink を普通のファイルに置き換えてしまう
+  - モデルは `--model` で替えられる（`-- -m <モデル>` の前の呼び方も通る）。`--` のあとは codex の引数に足す
 - agy は `agy --model gemini-4-carbon-high --dangerously-skip-permissions --settings '{"trustedWorkspaces": ["<worktree>"]}'` で起動する
   - `--agent antigravity` を指定した worker の既定は Gemini 4 Carbon。許可の扱いは Orca が担当を起こすときと同じ（確認を出さず、危険な操作は agy の hook が止める）。sandbox は付かない
   - agy は worktree ごとに信頼を聞き、答えを `~/.gemini/antigravity-cli/settings.json` に貯める。`--settings` はその起動だけで保存しないので、worktree を消しても記録が残らない
@@ -71,7 +68,7 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 - Orca のプラグイン（`orca/plugins/<name>/` など）を触る worker の brief には、下の「Orca のプラグインを触る worker」の決まりを書く
 
 ## worker の設定
-- PostgreSQL・dev サーバー・画面操作・録画も既定の codex で立てる。`orca-launch` がその worker だけに `-c` で chrome-devtools MCP の起動引数と使える道具を渡す。PostgreSQL には nix-darwin が配る `pg-sandboxed.rules` が要る。使う道具の手順を [worker-env.md](worker-env.md) から brief に写す
+- PostgreSQL・dev サーバー・Playwright の E2E・画面操作・録画も既定の codex で立てる。`orca-launch` がその worker だけに `-c` で chrome-devtools MCP の起動引数と使える道具を渡す。使う道具の手順を [worker-env.md](worker-env.md) から brief に写す
 - `--agent claude` を明示した場合だけ、Claude Code の設定（既定は `$ORCA_WORKER_SETTINGS`）を `--settings` で替えられる。Codex・顧客の SharePoint・Neon を使わせるときの呼び方も [worker-env.md](worker-env.md) にある
 - sandbox で止まったときの決まりは orca-launch が brief に足す（references/worker-rules.md）
 
