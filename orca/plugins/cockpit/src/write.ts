@@ -2,12 +2,12 @@
 // ファイルに触らない純粋な関数で、CLI（window/write.ts）が読み書きとロックを受け持つ。
 import {
   ASK_ID, badFields, CHAT_HANDLE, busyDispatch, CARD_SHAPE, returnId, tidyOpsOf, cardHeadError, DRAFT_FORMATS, draftRoute, FORMAT_LABEL, FORMS, INTAKE_SHAPE, LEGACY_TASK_KEYS, missingFields, overlay, parseCockpit, REQUEST_SHAPE, RUN_ID, STATUS_MAX, TASK_MARKS, TASK_SHAPE, timeOf, unmappedElements, upgradeCard, upgradeTask, WATCH_SHAPE, WORKER_SHAPE,
-  type AskRecord, type Card, type Cockpit, type DraftCheck, type DraftFormat, type Intake, type Op, type Owner, type Request, type Stream, type StreamForm, type Task, type TaskMark, type TaskWorker, type UserLog, type Utterance
+  type AskRecord, type Card, type CardView, type Cockpit, type DraftCheck, type DraftFormat, type Intake, type Op, type Owner, type Request, type Stream, type StreamForm, type Task, type TaskMark, type TaskWorker, type UserLog, type Utterance
 } from './model.ts'
 import type { DispatchFact } from './protocol.ts'
 import type { DeferCheck, DeferItem } from './defer.ts'
 import { workspaceNameCheck } from './names.ts'
-import { basisChanges, judgeTasks, openOutsideWaits, sortedForWaits, streamBasis } from './state.ts'
+import { basisChanges, judgeTasks, openOutsideWaits, sortedForWaits, streamBasis, type TaskView } from './state.ts'
 
 /**
  * 書く変更。どの欄も id 単位の追加と置き換えで、全体を置き換える入口は作らない（ほかの行を書き間違いで消さないため）。
@@ -39,6 +39,30 @@ export type Change = {
 const KEYS = ['cards', 'tasks', 'requests', 'streams', 'owners', 'intake', 'applied_ops', 'main', 'asks', 'workspace', 'unaffected']
 
 export type WriteResult = { next?: Cockpit; errors: string[]; warnings: string[] }
+
+/**
+ * applyChange に渡す、帳簿の外から読んだもの。どれも省けて、省いた欄は空として扱う。
+ * - utterances・notices は発言と知らせの記録、log は窓の操作の記録（cockpit.user.json）、archive は控え（cockpit.archive.json）のカード
+ * - lint は draftsToLint の文面を書式の検査にかけた結果（カード id ごと）、defer は deferToCheck の文を先送りの検査にかけた結果（id.欄ごと）、
+ *   close は closeTargets の Dispatch を Orca で読んだ結果（workerKey ごと）
+ * - now は待ちと済の判定に使う時刻。省くと入口で 1 回だけ読む（帳簿全体の検査どうしで時刻をずらさないため）
+ */
+export type ApplyInput = {
+  utterances?: Utterance[]
+  notices?: Utterance[]
+  log?: UserLog
+  archive?: Card[]
+  lint?: Record<string, DraftCheck>
+  defer?: Record<string, DeferCheck>
+  close?: Record<string, CloseCheck>
+  now?: number
+}
+/** 省いた欄を埋め、時刻を決めた ApplyInput。 */
+type Input = Required<ApplyInput>
+/** 書いたあとの行（帳簿の行に変更の行を id ごとに足すか置き換えたもの）。参照の検査はこちらを見る。 */
+type Rows = { streams: Stream[]; owners: Owner[]; tasks: Task[]; requests: Request[]; cards: Card[] }
+/** 参照の欄が空か、行のどれかの id を指しているか。 */
+const has = <T extends { id: string }>(rows: T[], id: string | undefined) => id === undefined || rows.some((r) => r.id === id)
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 /** 欄の順に依らずに同じ中身か（窓口が欄の順を変えて書き戻しても、中身を変えたことにしない）。 */
@@ -187,14 +211,15 @@ export const workerKey = (w: TaskWorker) => `${w.run_id ?? w.dispatch_id ?? ''}/
 const workersOf = (...ws: unknown[]): TaskWorker[] =>
   [...new Map(ws.filter((w): w is TaskWorker => WORKER_SHAPE(w)).map((w) => [workerKey(w), w])).values()]
 
+type ClosingRow = { row: Record<string, unknown>; old: Task; closing: boolean; workers: TaskWorker[] }
 /**
  * 変更のタスクの行（同じ id は後の行）のうち、片付けを確かめるもの。
  * - closing: 新しく済になる（元の行が済でなく、変更の行が済）。済の行を初めて足すのは過去の記録の書き写しなので含めない。変更の行と元の行の両方の worker を見る
  * - 外す・替える: 済にしないが、元の行の worker を消すか別の受け取りに替える（先に記録を外してから済にして、検査を抜けさせない）。元の行の worker を見る
  */
-function closingRows(c: Cockpit, tasks: unknown): { row: Record<string, unknown>; old: Task; closing: boolean; workers: TaskWorker[] }[] {
+function closingRows(c: Cockpit, tasks: unknown): ClosingRow[] {
   const rows = Array.isArray(tasks) ? tasks.filter((x): x is Record<string, unknown> => isObj(x) && typeof x.id === 'string') : []
-  return [...new Map(rows.map((x) => [x.id as string, x])).values()].flatMap((row) => {
+  return [...new Map(rows.map((x) => [x.id as string, x])).values()].flatMap((row): ClosingRow[] => {
     const old = c.tasks.find((t) => t.id === row.id)
     if (!old || old.state === 'ok') return []
     if (row.state === 'ok') return [{ row, old, closing: true, workers: workersOf(row.worker, old.worker) }]
@@ -246,7 +271,7 @@ const releaseHint = (d: string | undefined, w: TaskWorker | undefined) =>
  *   端末が生きている（worker_done のあと worker-release していない）なら断る
  * 終わった worker の記録（task の worker 欄）は履歴として残したまま済にしてよい。
  */
-function closeErrors(c: Cockpit, next: Cockpit, ch: Change, log: UserLog, archive: Card[], now: number, checks: Record<string, CloseCheck>): string[] {
+function closeErrors(c: Cockpit, next: Cockpit, ch: Change, checks: Record<string, CloseCheck>, after: () => Judged): string[] {
   const rows = closingRows(c, ch.tasks)
   const unbound = unboundOwners(c, ch.owners)
   if (!rows.length && !unbound.length) return []
@@ -272,8 +297,7 @@ function closeErrors(c: Cockpit, next: Cockpit, ch: Change, log: UserLog, archiv
         errors.push(`担当 ${o.id}「${o.title}」: 外す受け取りの Dispatch ${x.dispatch} が${busyDispatch(x.fact) ? 'まだ動いている' : '終わったが端末が残っている'}（${state(x.fact)}）。${releaseHint(x.dispatch, w)}てから受け取りを外す・替える`)
     }
   if (!rows.length) return errors
-  const read = asRead(next)
-  const judged = judgeTasks(read, log, overlay(read, log, archive), undefined, now)
+  const { judged } = after()
   const streams = [...closedStreams(rows)].filter((id) => !next.tasks.some((t) => t.stream === id && judged.get(t.id)?.state !== 'ok'))
   for (const { o, workers } of ownersIn(c, ch.owners ?? [], new Set(streams))) {
     const facts = workers.map((w) => look(w, `担当 ${o.id}`))
@@ -320,11 +344,16 @@ export function deferToCheck(change: unknown): DeferItem[] {
 }
 
 /**
- * タスクの書き方の断り（R193・R204）。古い欄・state・済のタスクの待ちと次・待ちの相手と文・前提・解いた事実の出どころを見る。
+ * タスクの行の断り（R193・R204）。題と工程・仕事の参照・語調・古い欄・state・済のタスクの待ちと次・待ちの相手と文・前提・解いた事実の出どころ・欄の形・受け取りを見る。
  * 元の行と同じ文は先送りの検査にかけない（書く道具を通らずに残った古い行は state.ts の checks が拾う）。
  */
-function taskErrors(t: Task, old: Task | undefined, ctx: { tasks: Task[]; cards: Card[]; utterances: Utterance[]; notices: Utterance[]; log: UserLog }, defer: Record<string, DeferCheck>): string[] {
+function taskErrors(t: Task, c: Cockpit, rows: Rows, x: Input): string[] {
   const out: string[] = []
+  const old = c.tasks.find((y) => y.id === t.id)
+  if (typeof t.title !== 'string' || !t.title.trim() || typeof t.phase !== 'string') out.push(`タスク ${t.id}: title・phase が無い`)
+  if (!has(rows.streams, t.stream)) out.push(`タスク ${t.id}: 仕事 ${t.stream} が無い`)
+  const soft = softError(`タスク ${t.id}`, t, old, TASK_PROSE)
+  if (soft) out.push(soft)
   const rec = t as unknown as Record<string, unknown>
   const legacy = LEGACY_TASK_KEYS.filter((k) => rec[k] !== undefined)
   if (legacy.length) out.push(`タスク ${t.id}: ${legacy.join('・')} は廃止した（R204）。外の待ちは wait（person・event・date・slot）、前提は after、状況は仕事の status に書く。深田さんの待ちはカードの tasks から決まる`)
@@ -335,8 +364,8 @@ function taskErrors(t: Task, old: Task | undefined, ctx: { tasks: Task[]; cards:
     out.push(`タスク ${t.id}: 済にするタスクに next を書かない。済んだことは done[] に、残りの確認は別のタスクにする（R204）`)
   if (w) {
     if (w.who && USER_NAME.test(w.who.trim())) out.push(`タスク ${t.id}.wait.who: 深田さんを待つものは書かない。頼むカードを作り、カードの tasks から指す`)
-    const cardIds = new Set(ctx.cards.map((x) => x.id))
-    const named = [w.who, w.what, w.why].flatMap((x) => (x ?? '').match(/\b[a-z]\d+\b/g) ?? []).filter((x) => cardIds.has(x))
+    const cardIds = new Set(rows.cards.map((y) => y.id))
+    const named = [w.who, w.what, w.why].flatMap((y) => (y ?? '').match(/\b[a-z]\d+\b/g) ?? []).filter((y) => cardIds.has(y))
     if (named.length) out.push(`タスク ${t.id}.wait: カード ${named.join('・')} を待ちに書かない。カードを待つものはカードの tasks から決まる（同じ事実を 2 か所に書かない）`)
     const what = (w.what ?? w.why ?? '').trim()
     if (what && dateOnly(what) && JSON.stringify(old?.wait ?? null) !== JSON.stringify(w))
@@ -344,36 +373,44 @@ function taskErrors(t: Task, old: Task | undefined, ctx: { tasks: Task[]; cards:
     const by = (w.met ?? []).map((m) => m.by)
     if (new Set(by).size !== by.length) out.push(`タスク ${t.id}.wait.met: 同じ証拠を 2 回書かない（届いた件数は証拠の数で数える）`)
     for (const m of w.met ?? []) {
-      const ok = /^u-/.test(m.by) ? ctx.utterances.some((u) => u.id === m.by) : /^n-/.test(m.by) ? ctx.notices.some((u) => u.id === m.by)
-        : /^op:/.test(m.by) ? ctx.log.ops.some((o) => `op:${o.op_id}` === m.by) : true
+      const ok = /^u-/.test(m.by) ? x.utterances.some((u) => u.id === m.by) : /^n-/.test(m.by) ? x.notices.some((u) => u.id === m.by)
+        : /^op:/.test(m.by) ? x.log.ops.some((o) => `op:${o.op_id}` === m.by) : true
       if (!ok) out.push(`タスク ${t.id}.wait.met: ${m.by} が発言・知らせ・操作の記録に無い`)
     }
   }
-  for (const id of t.after ?? []) if (id === t.id || !ctx.tasks.some((x) => x.id === id)) out.push(`タスク ${t.id}.after: ${id === t.id ? '自分自身を前提にしない' : `タスク ${id} が無い`}`)
+  for (const id of t.after ?? []) if (id === t.id || !rows.tasks.some((y) => y.id === id)) out.push(`タスク ${t.id}.after: ${id === t.id ? '自分自身を前提にしない' : `タスク ${id} が無い`}`)
   // 元の行も待っていて同じ文なら見ない。待ちを新しく書いた行は、持ち越した next も見る（追加 48 の Codex 必須 1）。
   const wasWaiting = !!old && old.state !== 'ok' && !!old.wait
   if (t.state !== 'ok' && w)
     for (const f of DEFER_FIELDS) {
       const v = field(rec, f)
       if (!(typeof v === 'string' && v.trim()) || (wasWaiting && field(old as unknown as Record<string, unknown>, f) === v)) continue
-      const d = defer[`${t.id}.${f}`]
+      const d = x.defer[`${t.id}.${f}`]
       if (!d || d.error) out.push(`タスク ${t.id}.${f}: 都合での先送りかを確かめられない（${d?.error ?? '先送りの検査をしていない'}）`)
       else if (d.hit) out.push(`タスク ${t.id}.${f}: 都合での先送り「${d.hit}」。外の理由（人の返事・承認、日付で初めて取れるデータ・出来事、利用枠）を書くか、今進める（R193）`)
     }
+  // null は、その行に元から null で書かれていた欄だけ書き戻してよい（読み込みは null の欄を無いものとして読む）。
+  const was = old as unknown as Record<string, unknown> | undefined
+  const bad = Object.keys(TASK_SHAPE).filter((k) => rec[k] !== undefined && !(rec[k] === null && was?.[k] === null) && !TASK_SHAPE[k]!(rec[k]))
+  if (bad.length) out.push(`タスク ${t.id}: ${bad.join('・')} の形が違う（done は文字列か { text, at } の配列、reviewed_for・sources・after は文字列の配列、wait は { kind: person（who・what）・event（what）・date（on: YYYY-MM-DD・what）・slot（why）, since?, where?, probe?, need?, met?: [{ by, at, note? }] }、ほかは文字列）`)
+  if (t.worker !== undefined) {
+    if (!WORKER_SHAPE(t.worker)) out.push(`タスク ${t.id}: worker は { run_id, task_id }`)
+    // 今の Dispatch は窓が Run の続きから引く。dispatch_id は版 2 の記録をそのまま持ち越すときだけ受ける。
+    else if (!t.worker.run_id && !same(t.worker, old?.worker)) out.push(`タスク ${t.id}: worker は { run_id, task_id } で書く（dispatch_id は書かない。今の Dispatch は窓が引く）`)
+  }
   return out
 }
 
 /** 読み込みと同じ形（古い欄の読み替え・形の誤りの除外）にした帳簿。書く道具の判定は窓・hook と同じこの形で行う。 */
 const asRead = (c: Cockpit) => parseCockpit(JSON.stringify(c))
+/** 読み込みと同じ形にした帳簿と、窓と同じ判定で決めたカードの見え方・タスクの状態。 */
+type Judged = { read: Cockpit; views: CardView[]; judged: Map<string, TaskView> }
+function judge(c: Cockpit, log: UserLog, archive: Card[], now: number): Judged {
+  const read = asRead(c)
+  const views = overlay(read, log, archive)
+  return { read, views, judged: judgeTasks(read, log, views, undefined, now) }
+}
 
-/**
- * 事実の変化に追いつかない書き込みを断る（R204）。c は書く前、next は書いたあとの帳簿（どちらも生の形）。
- * - 仕事の状況の文: 元の事実（streamBasis）が控え（status_basis）と違う仕事は、この書き込みで status を書き直す。前に控えがあれば文も変える
- *   （同じ文を渡し直すだけで古い説明を確定させない。Astra 3 の重大 1）。控えが無い（移し替えのあと初めて）なら、照合した同じ文でもよい
- * - 新しく済になったタスク（控えで済でなかったか、控えのあとにできて済のもの。カードの承認で済になったものも）があれば、同じ仕事の開いたタスクと、
- *   after・next・goal で済になったタスクを指す開いたタスクを、この書き込みで直すか unaffected に並べる（Astra 3 の重大 2・小 3）
- * 書いたあとの帳簿に、控えを書き直した status_basis を返す。facts_since の無い帳簿（移し替えの前）は何もしない。
- */
 /**
  * 仕事の形と担当・worker の食い違い（t159）。書いたあとの帳簿で、この書き込みが触れた仕事（渡した仕事、渡したタスク・担当の仕事）だけを見る。
  * - 形の無い仕事のタスク・担当は書かない（形を先に決める）。見張る仕事に担当は置かない
@@ -382,13 +419,12 @@ const asRead = (c: Cockpit) => parseCockpit(JSON.stringify(c))
  * - 一緒に作る仕事に済んでいないタスクがあれば、開いた担当を置く（R145 の「共同作業中」の行は担当から作る。担当なしで worker を立てる・担当だけ外すと行が消える）
  * 済は窓と同じ判定で決める（確認の承認で済になったタスクは数えない）。
  */
-function formErrors(before: Cockpit, next: Cockpit, ch: Change, log: UserLog, archive: Card[], now: number): string[] {
+function formErrors(before: Cockpit, next: Cockpit, ch: Change, after: () => Judged): string[] {
   // 行を別の仕事に移したときは、移す前の仕事も見る（担当だけ移して、元の一緒に作る仕事から担当が消えるのを止める）。
   const was = [...(ch.owners ?? []).map((o) => before.owners?.find((x) => x.id === o.id)?.stream), ...(ch.tasks ?? []).map((t) => before.tasks.find((x) => x.id === t.id)?.stream)]
   const touched = new Set<string>([...(ch.streams ?? []).map((s) => s.id), ...(ch.tasks ?? []).map((t) => t.stream), ...(ch.owners ?? []).flatMap((o) => (o.stream ? [o.stream] : [])), ...was.filter((x): x is string => !!x)])
   if (!touched.size) return []
-  const read = asRead(next)
-  const judged = judgeTasks(read, log, overlay(read, log, archive), undefined, now)
+  const { judged } = after()
   const owners = next.owners ?? []
   const errors: string[] = []
   for (const id of touched) {
@@ -410,11 +446,17 @@ function formErrors(before: Cockpit, next: Cockpit, ch: Change, log: UserLog, ar
   return errors
 }
 
-function basisErrors(c: Cockpit, next: Cockpit, ch: Change, log: UserLog, archive: Card[], now: number): { errors: string[]; streams: Stream[] } {
+/**
+ * 事実の変化に追いつかない書き込みを断る（R204）。c は書く前、next は書いたあとの帳簿（どちらも生の形）。
+ * - 仕事の状況の文: 元の事実（streamBasis）が控え（status_basis）と違う仕事は、この書き込みで status を書き直す。前に控えがあれば文も変える
+ *   （同じ文を渡し直すだけで古い説明を確定させない。Astra 3 の重大 1）。控えが無い（移し替えのあと初めて）なら、照合した同じ文でもよい
+ * - 新しく済になったタスク（控えで済でなかったか、控えのあとにできて済のもの。カードの承認で済になったものも）があれば、同じ仕事の開いたタスクと、
+ *   after・next・goal で済になったタスクを指す開いたタスクを、この書き込みで直すか unaffected に並べる（Astra 3 の重大 2・小 3）
+ * 書いたあとの帳簿に、控えを書き直した status_basis を返す。facts_since の無い帳簿（移し替えの前）は何もしない。
+ */
+function basisErrors(c: Cockpit, next: Cockpit, ch: Change, after: () => Judged): { errors: string[]; streams: Stream[] } {
   if (!next.facts_since) return { errors: [], streams: next.streams }
-  const read = asRead(next)
-  const views = overlay(read, log, archive)
-  const judged = judgeTasks(read, log, views, undefined, now)
+  const { read, views, judged } = after()
   const errors: string[] = []
   const passed = new Set((ch.streams ?? []).map((s) => s.id))
   const changedTask = (id: string) => {
@@ -515,17 +557,9 @@ function upsert<T extends { id: string }>(rows: T[], incoming: T[]): T[] {
   return out
 }
 
-/**
- * 変更を検査して、書いたあとの帳簿を返す。形・参照・版・依頼の欄・仕分けの位置のどれかが通らなければ next を返さず、理由を errors に並べる。
- * 必須の欄が欠けた確認依頼は書く（窓には出ず、窓口が 30 分のうちに埋める）が、warnings で名指しする。
- * lint は draftsToLint の文面を書式の検査にかけた結果（カード id ごと）、defer は deferToCheck の文を先送りの検査にかけた結果（id.欄ごと）、
- * more.close は closeTargets の Dispatch を Orca で読んだ結果（task:<id>・owner:<id> ごと）。
- * 検査は入出力の境界（window/write.ts）が行い、ここは結果だけを見る。
- */
-export function applyChange(c: Cockpit, change: unknown, utterances: Utterance[] = [], log: UserLog = { ops: [] }, lint: Record<string, DraftCheck> = {}, defer: Record<string, DeferCheck> = {}, more: { notices?: Utterance[]; archive?: Card[]; now?: number; close?: Record<string, CloseCheck> } = {}): WriteResult {
+/** 形の検査: 変更の欄の名前と、欄ごとの値の形。どれかが通らなければ、行の中身は見ずに断る。 */
+function shapeErrors(c: Cockpit, change: Record<string, unknown>): string[] {
   const errors: string[] = []
-  const warnings: string[] = []
-  if (!isObj(change)) return { errors: ['変更は JSON のオブジェクトで渡す'], warnings }
   const extra = Object.keys(change).filter((k) => !KEYS.includes(k))
   if (extra.length) errors.push(`書けない欄: ${extra.join('・')}（書けるのは ${KEYS.join('・')}）`)
   for (const k of ['cards', 'tasks', 'requests', 'streams', 'owners', 'asks'])
@@ -548,8 +582,12 @@ export function applyChange(c: Cockpit, change: unknown, utterances: Utterance[]
   for (const s of Array.isArray(change.streams) ? change.streams : [])
     if (isObj(s) && s.status_basis !== undefined && JSON.stringify(s.status_basis) !== JSON.stringify(c.streams.find((x) => x.id === s.id)?.status_basis))
       errors.push(`仕事 ${String(s.id)}: status_basis は書く道具が書く。帳簿の値から変えない`)
-  if (errors.length) return { errors, warnings }
-  const ch = change as Change
+  return errors
+}
+
+/** 形の検査の続き: 行と intake の知らない欄、質問の行の形。 */
+function strayErrors(c: Cockpit, ch: Change): string[] {
+  const errors: string[] = []
   const NAMES = { cards: ['カード', CARD_KEYS], tasks: ['タスク', TASK_KEYS], requests: ['依頼', REQUEST_KEYS], streams: ['仕事', STREAM_KEYS], owners: ['担当', OWNER_KEYS] } as const
   for (const [k, [name, spec]] of Object.entries(NAMES))
     for (const row of (ch[k as keyof typeof NAMES] ?? []) as { id: string }[]) {
@@ -568,100 +606,79 @@ export function applyChange(c: Cockpit, change: unknown, utterances: Utterance[]
     const stray = strayKeys(ch.intake, INTAKE_KEYS).filter((x) => !(c.intake && strayKeys(c.intake, INTAKE_KEYS).includes(x)))
     if (stray.length) errors.push(`intake: 書けない欄 ${stray.join('・')}`)
   }
-  if (errors.length) return { errors, warnings }
+  return errors
+}
 
-  const streams = upsert(c.streams, ch.streams ?? [])
-  const owners = upsert(c.owners ?? [], ch.owners ?? [])
-  const tasks = upsert(c.tasks, ch.tasks ?? [])
-  const requests = upsert(c.requests ?? [], ch.requests ?? [])
-  const cards = upsert(c.cards, ch.cards ?? [])
-  const has = <T extends { id: string }>(rows: T[], id: string | undefined) => id === undefined || rows.some((r) => r.id === id)
+/** 仕事の行の断り: 題・欄の型・status の長さと語調・形（form）と見張りの設定。 */
+function streamErrors(s: Stream, c: Cockpit): string[] {
+  const out: string[] = []
+  if (typeof s.title !== 'string' || !s.title.trim()) out.push(`仕事 ${s.id}: title が無い`)
+  if ((s.summary !== undefined && typeof s.summary !== 'string') || (s.status !== undefined && typeof s.status !== 'string') || (s.sources !== undefined && !(Array.isArray(s.sources) && s.sources.every((x) => typeof x === 'string'))))
+    out.push(`仕事 ${s.id}: summary・status は文字列、sources は文字列の配列`)
+  const long = statusError(`仕事 ${s.id}`, s.status)
+  if (long) out.push(long)
+  // 状況の文は仕事にだけ書くので、タスクの status で見ていた語調も仕事で見る（R84・R204）。
+  const soft = softError(`仕事 ${s.id}`, s, c.streams.find((x) => x.id === s.id), { top: ['status'], nested: {} })
+  if (soft) out.push(soft)
+  if (s.form !== undefined && !FORMS.includes(s.form as StreamForm)) out.push(`仕事 ${s.id}: form は ${FORMS.join('・')} のどれか`)
+  // 形を決めずに仕事を書かせない（R51）。形の無い仕事に担当・worker を立てると、窓とサイドバーが別々の形を言い出す（t159）。
+  if (s.form === undefined) out.push(`仕事 ${s.id}: form（delegate・cowork・watch）が無い。先に形を決めて書く（cockpit skill の「仕事の形」）`)
+  if (s.form === 'watch' ? !WATCH_SHAPE(s.watch) : s.watch !== undefined)
+    out.push(`仕事 ${s.id}: ${s.form === 'watch' ? '見張る仕事は watch を { automation（orca automations の id）, targets（見張る対象の名前の配列、1 件以上）, to（送り先） } で書く' : 'watch は見張る仕事（form: watch）だけに書く'}`)
+  return out
+}
 
-  for (const s of ch.streams ?? []) {
-    if (typeof s.title !== 'string' || !s.title.trim()) errors.push(`仕事 ${s.id}: title が無い`)
-    if ((s.summary !== undefined && typeof s.summary !== 'string') || (s.status !== undefined && typeof s.status !== 'string') || (s.sources !== undefined && !(Array.isArray(s.sources) && s.sources.every((x) => typeof x === 'string'))))
-      errors.push(`仕事 ${s.id}: summary・status は文字列、sources は文字列の配列`)
-    const long = statusError(`仕事 ${s.id}`, s.status)
-    if (long) errors.push(long)
-    // 状況の文は仕事にだけ書くので、タスクの status で見ていた語調も仕事で見る（R84・R204）。
-    const soft = softError(`仕事 ${s.id}`, s, c.streams.find((x) => x.id === s.id), { top: ['status'], nested: {} })
-    if (soft) errors.push(soft)
-    if (s.form !== undefined && !FORMS.includes(s.form as StreamForm)) errors.push(`仕事 ${s.id}: form は ${FORMS.join('・')} のどれか`)
-    // 形を決めずに仕事を書かせない（R51）。形の無い仕事に担当・worker を立てると、窓とサイドバーが別々の形を言い出す（t159）。
-    if (s.form === undefined) errors.push(`仕事 ${s.id}: form（delegate・cowork・watch）が無い。先に形を決めて書く（cockpit skill の「仕事の形」）`)
-    if (s.form === 'watch' ? !WATCH_SHAPE(s.watch) : s.watch !== undefined)
-      errors.push(`仕事 ${s.id}: ${s.form === 'watch' ? '見張る仕事は watch を { automation（orca automations の id）, targets（見張る対象の名前の配列、1 件以上）, to（送り先） } で書く' : 'watch は見張る仕事（form: watch）だけに書く'}`)
-  }
-  for (const o of ch.owners ?? []) {
-    if (typeof o.title !== 'string' || !o.title.trim()) errors.push(`担当 ${o.id}: title が無い`)
-    if (['stream', 'agent', 'session', 'terminal'].some((k) => o[k as keyof Owner] !== undefined && typeof o[k as keyof Owner] !== 'string') || (o.state !== undefined && o.state !== 'open' && o.state !== 'done'))
-      errors.push(`担当 ${o.id}: stream・agent・session・terminal は文字列、state は open か done`)
-    if (!has(streams, o.stream)) errors.push(`担当 ${o.id}: 仕事 ${o.stream} が無い`)
-    // 空の session は「チャットの担当だが session が分からない」と区別できず、窓が Dispatch から引き直す道も塞ぐ。
-    if (o.session === '') errors.push(`担当 ${o.id}: session が空。分からなければ session の欄ごと書かない`)
-    // orca agent launch --surface chat が返す handle はチャットのもので、terminal（端末の term_…）ではない。読み込みは session として読むが、帳簿は正しい欄で書かせる。
-    if (typeof o.terminal === 'string' && o.terminal.startsWith(CHAT_HANDLE)) errors.push(`担当 ${o.id}: terminal の ${o.terminal} はチャットの handle。terminal を書かず、session に ${o.terminal.slice(CHAT_HANDLE.length)} を書く`)
-    // チャットか端末の居場所が無い担当は、窓の「共同作業中」の行も「担当と協議」も開けない。orca-launch --lead が session を出す。
-    if (o.state !== 'done' && !o.session && !o.terminal) errors.push(`担当 ${o.id}: session（チャットの担当）か terminal（端末の担当）が無い。orca-launch --lead が出した担当の行をそのまま書く`)
-    if (o.worker !== undefined && !(WORKER_SHAPE(o.worker) && typeof o.worker.run_id === 'string')) errors.push(`担当 ${o.id}: worker は { run_id, task_id }（orca-launch --lead の受け取り）`)
-  }
-  for (const t of ch.tasks ?? []) {
-    const old = c.tasks.find((x) => x.id === t.id)
-    if (typeof t.title !== 'string' || !t.title.trim() || typeof t.phase !== 'string') errors.push(`タスク ${t.id}: title・phase が無い`)
-    if (!has(streams, t.stream)) errors.push(`タスク ${t.id}: 仕事 ${t.stream} が無い`)
-    const soft = softError(`タスク ${t.id}`, t, old, TASK_PROSE)
-    if (soft) errors.push(soft)
-    errors.push(...taskErrors(t, old, { tasks, cards, utterances, notices: more.notices ?? [], log }, defer))
-    const rec = t as unknown as Record<string, unknown>
-    // null は、その行に元から null で書かれていた欄だけ書き戻してよい（読み込みは null の欄を無いものとして読む）。
-    const was = old as unknown as Record<string, unknown> | undefined
-    const bad = Object.keys(TASK_SHAPE).filter((k) => rec[k] !== undefined && !(rec[k] === null && was?.[k] === null) && !TASK_SHAPE[k]!(rec[k]))
-    if (bad.length) errors.push(`タスク ${t.id}: ${bad.join('・')} の形が違う（done は文字列か { text, at } の配列、reviewed_for・sources・after は文字列の配列、wait は { kind: person（who・what）・event（what）・date（on: YYYY-MM-DD・what）・slot（why）, since?, where?, probe?, need?, met?: [{ by, at, note? }] }、ほかは文字列）`)
-    if (t.worker !== undefined) {
-      if (!WORKER_SHAPE(t.worker)) errors.push(`タスク ${t.id}: worker は { run_id, task_id }`)
-      // 今の Dispatch は窓が Run の続きから引く。dispatch_id は版 2 の記録をそのまま持ち越すときだけ受ける。
-      else if (!t.worker.run_id && !same(t.worker, old?.worker)) errors.push(`タスク ${t.id}: worker は { run_id, task_id } で書く（dispatch_id は書かない。今の Dispatch は窓が引く）`)
+/** 担当の行の断り: 題・欄の型・仕事の参照・居場所（session か terminal）・受け取りの形。 */
+function ownerErrors(o: Owner, rows: Rows): string[] {
+  const out: string[] = []
+  if (typeof o.title !== 'string' || !o.title.trim()) out.push(`担当 ${o.id}: title が無い`)
+  if (['stream', 'agent', 'session', 'terminal'].some((k) => o[k as keyof Owner] !== undefined && typeof o[k as keyof Owner] !== 'string') || (o.state !== undefined && o.state !== 'open' && o.state !== 'done'))
+    out.push(`担当 ${o.id}: stream・agent・session・terminal は文字列、state は open か done`)
+  if (!has(rows.streams, o.stream)) out.push(`担当 ${o.id}: 仕事 ${o.stream} が無い`)
+  // 空の session は「チャットの担当だが session が分からない」と区別できず、窓が Dispatch から引き直す道も塞ぐ。
+  if (o.session === '') out.push(`担当 ${o.id}: session が空。分からなければ session の欄ごと書かない`)
+  // orca agent launch --surface chat が返す handle はチャットのもので、terminal（端末の term_…）ではない。読み込みは session として読むが、帳簿は正しい欄で書かせる。
+  if (typeof o.terminal === 'string' && o.terminal.startsWith(CHAT_HANDLE)) out.push(`担当 ${o.id}: terminal の ${o.terminal} はチャットの handle。terminal を書かず、session に ${o.terminal.slice(CHAT_HANDLE.length)} を書く`)
+  // チャットか端末の居場所が無い担当は、窓の「共同作業中」の行も「担当と協議」も開けない。orca-launch --lead が session を出す。
+  if (o.state !== 'done' && !o.session && !o.terminal) out.push(`担当 ${o.id}: session（チャットの担当）か terminal（端末の担当）が無い。orca-launch --lead が出した担当の行をそのまま書く`)
+  if (o.worker !== undefined && !(WORKER_SHAPE(o.worker) && typeof o.worker.run_id === 'string')) out.push(`担当 ${o.id}: worker は { run_id, task_id }（orca-launch --lead の受け取り）`)
+  return out
+}
+
+/** 依頼の行の断り: 欄の形・題と日時・タスクの参照・legacy と state・発言か出どころ・済の条件・種類・証拠の番号と操作。 */
+function requestErrors(r: Request, c: Cockpit, rows: Rows, x: Input): string[] {
+  const out: string[] = []
+  const old = c.requests?.find((y) => y.id === r.id)
+  const rec = r as unknown as Record<string, unknown>
+  const bad = Object.keys(REQUEST_SHAPE).filter((k) => rec[k] !== undefined && !REQUEST_SHAPE[k]!(rec[k]))
+  if (bad.length) out.push(`依頼 ${r.id}: ${bad.join('・')} の形が違う`)
+  if (typeof r.title !== 'string' || typeof r.at !== 'string') out.push(`依頼 ${r.id}: title・at が無い`)
+  for (const t of r.tasks ?? []) if (!has(rows.tasks, t)) out.push(`依頼 ${r.id}: タスク ${t} が無い`)
+  if (r.legacy && !old?.legacy) out.push(`依頼 ${r.id}: legacy は移し替え（migrate-v3）だけが付ける`)
+  if (r.legacy) return out
+  if (r.state !== undefined) out.push(`依頼 ${r.id}: state は書かない（state.ts が証拠から決める）`)
+  if (!r.utterances?.length && !r.source) out.push(`依頼 ${r.id}: utterances（発言の id と引用）か source（session・at・quote）が無い`)
+  if (!r.done_when?.length) out.push(`依頼 ${r.id}: done_when（済の条件 1〜3）が無い`)
+  else if (r.done_when.length > 3) out.push(`依頼 ${r.id}: done_when は 3 つまで`)
+  if (!r.kind) out.push(`依頼 ${r.id}: kind（work・question・decide・send）が無い`)
+  const ids = utteranceIds(x.utterances)
+  for (const u of r.utterances ?? []) if (ids.length && !ids.includes(u.id)) out.push(`依頼 ${r.id}: 発言 ${u.id} が発言の記録に無い`)
+  for (const e of r.evidence ?? []) {
+    if (e.when < 1 || e.when > (r.done_when?.length ?? 0)) out.push(`依頼 ${r.id}: 証拠の when ${e.when} に当たる済の条件が無い（番号は 1 から）`)
+    if (e.kind === 'op') {
+      const o: Op | undefined = x.log.ops.find((y) => String(y.op_id) === e.ref)
+      if (!o) out.push(`依頼 ${r.id}: 証拠の操作 ${e.ref} が cockpit.user.json に無い`)
+      else if (e.card !== undefined && (o.item_id !== e.card || (e.rev !== undefined && o.item_rev !== e.rev))) out.push(`依頼 ${r.id}: 証拠の操作 ${e.ref} はカード ${o.item_id} の版 ${o.item_rev} に押したもの`)
     }
   }
-  const ids = utterances.map((u) => u.id).filter((x): x is string => !!x)
-  for (const r of ch.requests ?? []) {
-    const old = c.requests?.find((x) => x.id === r.id)
-    const rec = r as unknown as Record<string, unknown>
-    const bad = Object.keys(REQUEST_SHAPE).filter((k) => rec[k] !== undefined && !REQUEST_SHAPE[k]!(rec[k]))
-    if (bad.length) errors.push(`依頼 ${r.id}: ${bad.join('・')} の形が違う`)
-    if (typeof r.title !== 'string' || typeof r.at !== 'string') errors.push(`依頼 ${r.id}: title・at が無い`)
-    for (const t of r.tasks ?? []) if (!has(tasks, t)) errors.push(`依頼 ${r.id}: タスク ${t} が無い`)
-    if (r.legacy && !old?.legacy) errors.push(`依頼 ${r.id}: legacy は移し替え（migrate-v3）だけが付ける`)
-    if (r.legacy) continue
-    if (r.state !== undefined) errors.push(`依頼 ${r.id}: state は書かない（state.ts が証拠から決める）`)
-    if (!r.utterances?.length && !r.source) errors.push(`依頼 ${r.id}: utterances（発言の id と引用）か source（session・at・quote）が無い`)
-    if (!r.done_when?.length) errors.push(`依頼 ${r.id}: done_when（済の条件 1〜3）が無い`)
-    else if (r.done_when.length > 3) errors.push(`依頼 ${r.id}: done_when は 3 つまで`)
-    if (!r.kind) errors.push(`依頼 ${r.id}: kind（work・question・decide・send）が無い`)
-    for (const u of r.utterances ?? []) if (ids.length && !ids.includes(u.id)) errors.push(`依頼 ${r.id}: 発言 ${u.id} が発言の記録に無い`)
-    for (const e of r.evidence ?? []) {
-      if (e.when < 1 || e.when > (r.done_when?.length ?? 0)) errors.push(`依頼 ${r.id}: 証拠の when ${e.when} に当たる済の条件が無い（番号は 1 から）`)
-      if (e.kind === 'op') {
-        const o: Op | undefined = log.ops.find((x) => String(x.op_id) === e.ref)
-        if (!o) errors.push(`依頼 ${r.id}: 証拠の操作 ${e.ref} が cockpit.user.json に無い`)
-        else if (e.card !== undefined && (o.item_id !== e.card || (e.rev !== undefined && o.item_rev !== e.rev))) errors.push(`依頼 ${r.id}: 証拠の操作 ${e.ref} はカード ${o.item_id} の版 ${o.item_rev} に押したもの`)
-      }
-    }
-  }
-  /** 要素の行き先（element_map）が、書いたあとの帳簿のタスク・依頼の済の条件を指しているか。 */
-  const mapErrors = (card: Card): string[] => (card.element_map ?? []).flatMap((m) => {
-    const out: string[] = []
-    if (!card.elements?.some((e) => e.n === m.n)) out.push(`カード ${card.id}: element_map の ${m.n} に当たる要素が無い`)
-    if (m.task !== undefined && !has(tasks, m.task)) out.push(`カード ${card.id}: 要素 ${m.n} の行き先のタスク ${m.task} が無い`)
-    if (m.request !== undefined) {
-      const [rid, w] = m.request.split('#')
-      const req = requests.find((x) => x.id === rid)
-      if (!req) out.push(`カード ${card.id}: 要素 ${m.n} の行き先の依頼 ${rid} が無い`)
-      else if (w !== undefined && !(Number.isInteger(Number(w)) && Number(w) >= 1 && Number(w) <= (req.done_when?.length ?? 0))) out.push(`カード ${card.id}: 要素 ${m.n} の行き先 ${m.request} に当たる済の条件が無い`)
-    }
-    return out
-  })
-  // 依頼を書き換えたら、その依頼を指す既にあるカードの行き先も確かめる（済の条件を減らして「r1#2」を宙に浮かせない）。
+  return out
+}
+
+const utteranceIds = (utterances: Utterance[]) => utterances.map((u) => u.id).filter((x): x is string => !!x)
+
+/** 依頼を書き換えたら、その依頼を指す既にあるカードの行き先も確かめる（済の条件を減らして「r1#2」を宙に浮かせない）。 */
+function staleMapErrors(c: Cockpit, ch: Change, rows: Rows): string[] {
+  const out: string[] = []
   const touched = new Set((ch.requests ?? []).map((r) => r.id))
   const incomingCards = new Set((ch.cards ?? []).map((x) => x.id))
   for (const x of c.cards) {
@@ -670,130 +687,214 @@ export function applyChange(c: Cockpit, change: unknown, utterances: Utterance[]
       const [rid, w] = String(m?.request ?? '').split('#')
       if (!touched.has(rid!) || w === undefined) continue
       const before = c.requests?.find((r) => r.id === rid)?.done_when?.[Number(w) - 1]
-      const after = requests.find((r) => r.id === rid)?.done_when?.[Number(w) - 1]
+      const after = rows.requests.find((r) => r.id === rid)?.done_when?.[Number(w) - 1]
       // 番号は同じでも中身が変われば（条件を削って後ろが詰まったなど）、カードの行き先は黙って別の条件を指す。
-      if (before !== after) errors.push(`カード ${x.id}: 要素 ${m.n} の行き先 ${m.request} の済の条件が${after === undefined ? '無くなる' : '変わる'}（依頼の書き換えで外れる）。同じ変更でカードの element_map も書き直す`)
+      if (before !== after) out.push(`カード ${x.id}: 要素 ${m.n} の行き先 ${m.request} の済の条件が${after === undefined ? '無くなる' : '変わる'}（依頼の書き換えで外れる）。同じ変更でカードの element_map も書き直す`)
     }
   }
-  for (const x of ch.cards ?? []) {
-    const head = cardHeadError(x)
-    if (head) {
-      errors.push(`カード ${x.id}: ${head}`)
-      continue
-    }
-    // 読み込みで直す前の形を、読み込みで直した元の行と比べる（upgradeCard は版 2 の talk の深田さんの last を stance に写す。写した文を窓口の文として断らない）。
-    const prev = c.cards.find((y) => y.id === x.id)
-    const soft = softError(`カード ${x.id}`, x, prev && canon(prev), CARD_PROSE)
-    if (soft) errors.push(soft)
-    errors.push(...draftErrors(x, prev, lint[x.id]))
-    const card = upgradeCard(x)
-    // 返しの印は読むときは配列なら受ける（python の照合と同じ）が、書くときは return_id の形だけにする。
-    const bad = [...badFields(card), ...(['from_returns', 'held_returns'] as const).filter((k) => Array.isArray(card[k]) && !card[k]!.every(returnId))]
-    if (bad.length) errors.push(`カード ${card.id}: ${bad.join('・')} の形が違う`)
-    if (!has(streams, card.stream)) errors.push(`カード ${card.id}: 仕事 ${card.stream} が無い`)
-    for (const t of card.tasks ?? []) if (!has(tasks, t)) errors.push(`カード ${card.id}: タスク ${t} が無い`)
-    if (!has(owners, card.owner)) errors.push(`カード ${card.id}: 担当 ${card.owner} が無い`)
-    if (!has(requests, card.request_id)) errors.push(`カード ${card.id}: 依頼 ${card.request_id} が無い`)
-    // 前の形（tidy_op）は、帳簿にある値のまま書き戻すときだけ受ける（閉じる・既読にする）。新しく書くなら tidy_ops に並べる。
-    if (card.tidy_op !== undefined && prev?.tidy_op !== card.tidy_op) errors.push(`カード ${card.id}: tidy_op は前の形。tidy_ops: [${card.tidy_op}] で書く`)
-    for (const n of tidyOpsOf(card))
-      if (!log.ops.some((o) => o.op_id === n && o.type === 'tidy')) errors.push(`カード ${card.id}: tidy_ops の ${n} は cockpit.user.json の整理・棚卸しの指示（type が tidy の操作）に無い`)
-    if (tidyOpsOf(card).length && card.kind !== 'report') errors.push(`カード ${card.id}: tidy_ops は結果の報告（kind: report）にだけ書く`)
-    for (const e of card.elements ?? []) if (e.n < 1) errors.push(`カード ${card.id}: 要素の番号は 1 から（${e.n}）`)
-    errors.push(...mapErrors(card))
-    const raw = c.cards.find((y) => y.id === card.id)
-    if (!raw && card.rev < 1) errors.push(`カード ${card.id}: rev は 1 から`)
-    if (raw) {
-      const old = canon(raw)
-      const now = canon(card)
-      const strip = (y: Card) => Object.fromEntries(Object.entries(y).filter(([k]) => k !== 'rev' && !CLOSING_FIELDS.has(k)))
-      // 開いたままなら全部の欄、片付ける・顧客待ちにするなら片付けで動く欄の外が「中身」。
-      const body = (y: Card) => Object.fromEntries(Object.entries(y).filter(([k]) => k !== 'rev' && !INTAKE_FIELDS.has(k)))
-      const changed = card.state === 'open' ? !same(body(old), body(now)) : !same(strip(old), strip(now))
-      if (card.rev < old.rev) errors.push(`カード ${card.id}: rev を下げない（今 ${old.rev}）`)
-      // 開いたカードを閉じるときは版を動かさない（承認した版のまま閉じる）。中身も直すなら、先に rev を上げて書き、別に閉じる。
-      else if (old.state === 'open' && card.state !== 'open' && (changed || card.rev !== old.rev))
-        errors.push(`カード ${card.id}: 片付けるときは rev を ${old.rev} のまま、中身を変えない${changed ? '（中身を直すなら、開いたまま rev を上げて書いてから片付ける）' : '（上げると「これでよい」の版の照合から外れる）'}`)
-      else if (changed && card.rev !== old.rev + 1) errors.push(`カード ${card.id}: 中身を変えたら rev を ${old.rev + 1} にする（古い版に押された操作を効かせないため）`)
-      else if (!changed && card.rev > old.rev + 1) errors.push(`カード ${card.id}: rev は 1 ずつ上げる（今 ${old.rev}）`)
-      else if (!changed && card.rev !== old.rev && card.state !== 'open') errors.push(`カード ${card.id}: 片付けるだけなら rev は ${old.rev} のまま（上げると「これでよい」の版の照合から外れる）`)
-    }
-    if (card.state === 'open') {
-      const miss = missingFields(card)
-      if (miss.length) warnings.push(`カード ${card.id}: 必須の欄が欠けているので窓に出ない（${miss.map((m) => m.key).join('・')}）。30 分のうちに埋める`)
-    }
-  }
+  return out
+}
 
-  // 要素のあるカードへの「これでよい」は、全部の要素に行き先を書いてから取り込む（一部だけタスクにして通るのを防ぐ。9.2）。
-  for (const id of ch.applied_ops ?? []) {
+/** 要素の行き先（element_map）が、書いたあとの帳簿のタスク・依頼の済の条件を指しているか。 */
+const mapErrors = (card: Card, rows: Rows): string[] => (card.element_map ?? []).flatMap((m) => {
+  const out: string[] = []
+  if (!card.elements?.some((e) => e.n === m.n)) out.push(`カード ${card.id}: element_map の ${m.n} に当たる要素が無い`)
+  if (m.task !== undefined && !has(rows.tasks, m.task)) out.push(`カード ${card.id}: 要素 ${m.n} の行き先のタスク ${m.task} が無い`)
+  if (m.request !== undefined) {
+    const [rid, w] = m.request.split('#')
+    const req = rows.requests.find((x) => x.id === rid)
+    if (!req) out.push(`カード ${card.id}: 要素 ${m.n} の行き先の依頼 ${rid} が無い`)
+    else if (w !== undefined && !(Number.isInteger(Number(w)) && Number(w) >= 1 && Number(w) <= (req.done_when?.length ?? 0))) out.push(`カード ${card.id}: 要素 ${m.n} の行き先 ${m.request} に当たる済の条件が無い`)
+  }
+  return out
+})
+
+/**
+ * カードの版（rev）の断り。raw は帳簿にある元の行（無ければ新しいカード）。開いたままなら全部の欄、片付ける・顧客待ちにするなら片付けで動く欄の外を
+ * 「中身」とし、中身を変えたら 1 つ上げ、片付けるだけなら動かさない。
+ */
+function revError(card: Card, raw: Card | undefined): string | undefined {
+  if (!raw) return card.rev < 1 ? `カード ${card.id}: rev は 1 から` : undefined
+  const old = canon(raw)
+  const now = canon(card)
+  const strip = (y: Card) => Object.fromEntries(Object.entries(y).filter(([k]) => k !== 'rev' && !CLOSING_FIELDS.has(k)))
+  const body = (y: Card) => Object.fromEntries(Object.entries(y).filter(([k]) => k !== 'rev' && !INTAKE_FIELDS.has(k)))
+  const changed = card.state === 'open' ? !same(body(old), body(now)) : !same(strip(old), strip(now))
+  if (card.rev < old.rev) return `カード ${card.id}: rev を下げない（今 ${old.rev}）`
+  // 開いたカードを閉じるときは版を動かさない（承認した版のまま閉じる）。中身も直すなら、先に rev を上げて書き、別に閉じる。
+  if (old.state === 'open' && card.state !== 'open' && (changed || card.rev !== old.rev))
+    return `カード ${card.id}: 片付けるときは rev を ${old.rev} のまま、中身を変えない${changed ? '（中身を直すなら、開いたまま rev を上げて書いてから片付ける）' : '（上げると「これでよい」の版の照合から外れる）'}`
+  if (changed && card.rev !== old.rev + 1) return `カード ${card.id}: 中身を変えたら rev を ${old.rev + 1} にする（古い版に押された操作を効かせないため）`
+  if (!changed && card.rev > old.rev + 1) return `カード ${card.id}: rev は 1 ずつ上げる（今 ${old.rev}）`
+  if (!changed && card.rev !== old.rev && card.state !== 'open') return `カード ${card.id}: 片付けるだけなら rev は ${old.rev} のまま（上げると「これでよい」の版の照合から外れる）`
+  return undefined
+}
+
+/**
+ * カードの行の断り: 頭の形・語調・文面の書式・欄の形・参照・整理の指示・要素と行き先・版。開いたカードで必須の欄が欠けていれば warning で名指しする。
+ * 語調と文面は渡された形で見てから、変更の行そのものを読み込みと同じ形に直す（upgradeCard。書く行も、このあとの検査もこの形を使う）。
+ */
+function cardErrors(x: Card, c: Cockpit, rows: Rows, input: Input): { errors: string[]; warning?: string } {
+  const head = cardHeadError(x)
+  if (head) return { errors: [`カード ${x.id}: ${head}`] }
+  const out: string[] = []
+  // 読み込みで直す前の形を、読み込みで直した元の行と比べる（upgradeCard は版 2 の talk の深田さんの last を stance に写す。写した文を窓口の文として断らない）。
+  const prev = c.cards.find((y) => y.id === x.id)
+  const soft = softError(`カード ${x.id}`, x, prev && canon(prev), CARD_PROSE)
+  if (soft) out.push(soft)
+  out.push(...draftErrors(x, prev, input.lint[x.id]))
+  const card = upgradeCard(x)
+  // 返しの印は読むときは配列なら受ける（python の照合と同じ）が、書くときは return_id の形だけにする。
+  const bad = [...badFields(card), ...(['from_returns', 'held_returns'] as const).filter((k) => Array.isArray(card[k]) && !card[k]!.every(returnId))]
+  if (bad.length) out.push(`カード ${card.id}: ${bad.join('・')} の形が違う`)
+  if (!has(rows.streams, card.stream)) out.push(`カード ${card.id}: 仕事 ${card.stream} が無い`)
+  for (const t of card.tasks ?? []) if (!has(rows.tasks, t)) out.push(`カード ${card.id}: タスク ${t} が無い`)
+  if (!has(rows.owners, card.owner)) out.push(`カード ${card.id}: 担当 ${card.owner} が無い`)
+  if (!has(rows.requests, card.request_id)) out.push(`カード ${card.id}: 依頼 ${card.request_id} が無い`)
+  // 前の形（tidy_op）は、帳簿にある値のまま書き戻すときだけ受ける（閉じる・既読にする）。新しく書くなら tidy_ops に並べる。
+  if (card.tidy_op !== undefined && prev?.tidy_op !== card.tidy_op) out.push(`カード ${card.id}: tidy_op は前の形。tidy_ops: [${card.tidy_op}] で書く`)
+  for (const n of tidyOpsOf(card))
+    if (!input.log.ops.some((o) => o.op_id === n && o.type === 'tidy')) out.push(`カード ${card.id}: tidy_ops の ${n} は cockpit.user.json の整理・棚卸しの指示（type が tidy の操作）に無い`)
+  if (tidyOpsOf(card).length && card.kind !== 'report') out.push(`カード ${card.id}: tidy_ops は結果の報告（kind: report）にだけ書く`)
+  for (const e of card.elements ?? []) if (e.n < 1) out.push(`カード ${card.id}: 要素の番号は 1 から（${e.n}）`)
+  out.push(...mapErrors(card, rows))
+  const rev = revError(card, prev)
+  if (rev) out.push(rev)
+  const miss = card.state === 'open' ? missingFields(card) : []
+  return { errors: out, ...(miss.length > 0 && { warning: `カード ${card.id}: 必須の欄が欠けているので窓に出ない（${miss.map((m) => m.key).join('・')}）。30 分のうちに埋める` }) }
+}
+
+/** 要素のあるカードへの「これでよい」は、全部の要素に行き先を書いてから取り込む（一部だけタスクにして通るのを防ぐ。9.2）。 */
+function appliedOpsErrors(ids: number[], rows: Rows, log: UserLog): string[] {
+  const out: string[] = []
+  for (const id of ids) {
     const o = log.ops.find((x) => x.op_id === id)
     // 無い op を先に消し込むと、あとで押された操作にその番号が付き、未反映の知らせから消える。
     if (!o) {
-      errors.push(`applied_ops の ${id} は cockpit.user.json に無い操作`)
+      out.push(`applied_ops の ${id} は cockpit.user.json に無い操作`)
       continue
     }
-    const card = o?.type === 'accept' ? cards.find((x) => x.id === o.item_id) : undefined
+    const card = o.type === 'accept' ? rows.cards.find((x) => x.id === o.item_id) : undefined
     const miss = card ? unmappedElements(card) : []
-    if (miss.length) errors.push(`カード ${card!.id}: 「これでよい」の op ${id} を取り込む前に、要素 ${miss.join('・')} の行き先を element_map に書く（task・request・skip のどれか）`)
+    if (miss.length) out.push(`カード ${card!.id}: 「これでよい」の op ${id} を取り込む前に、要素 ${miss.join('・')} の行き先を element_map に書く（task・request・skip のどれか）`)
   }
+  return out
+}
 
-  // 整理・棚卸しの指示は、報告のカードと反映済みの印（applied_ops）を同じ書き込みで持たせる（t163）。報告に並べた番号はこの書き込みで反映済みにし、
-  // 報告の無い番号を反映済みにする書き込みと、反映済みの指示の報告を書き換えで無くす書き込みを断る。取り消した指示は報告なしで反映済みにしてよい。
-  const applied = [...new Set([...(c.applied_ops ?? []), ...(ch.applied_ops ?? []), ...(ch.cards ?? []).flatMap((x) => tidyOpsOf(x as Card))])]
-  {
-    const undone = new Set(log.ops.filter((o) => o.type === 'undo' && o.undo_of != null).map((o) => o.undo_of!))
-    // 指示とその取り消しは組で反映済みにする（片方だけ残ると、窓の合図が残った方を取り消しの組と見ずに窓口へ送る）。
-    // 窓は猶予の 10 秒のうちしか指示を取り消させないので、組は必ず窓口が実行する前のもの。
-    const undos = log.ops.filter((u) => u.type === 'undo' && log.ops.some((o) => o.op_id === u.undo_of && o.type === 'tidy'))
-    const paired = new Set(undos.filter((u) => applied.includes(u.op_id) || applied.includes(u.undo_of!)).map((u) => u.undo_of!))
-    for (const id of [...paired, ...undos.filter((u) => paired.has(u.undo_of!)).map((u) => u.op_id)]) if (!applied.includes(id)) applied.push(id)
-    const reported = (xs: Card[]) => new Set([...xs, ...(more.archive ?? [])].filter((x) => x.kind === 'report').flatMap(tidyOpsOf))
-    const [before, after] = [reported(c.cards), reported(cards)]
-    const was = new Set(c.applied_ops ?? [])
-    for (const id of applied) {
-      if (after.has(id) || undone.has(id) || log.ops.find((o) => o.op_id === id)?.type !== 'tidy') continue
-      if (!was.has(id)) errors.push(`applied_ops の ${id} は整理・棚卸しの指示。結果の報告のカード（kind: report、tidy_ops に ${id}）を同じ書き込みで書く（何も無かったときも「見つけたもの 0 件」の報告。cockpit skill の references/tidy.md）`)
-      else if (before.has(id)) errors.push(`整理・棚卸しの指示 ${id} の報告がこの書き込みで無くなる。報告のカードの tidy_ops に ${id} を残す`)
-    }
+/**
+ * 書いたあとの反映済み（applied_ops）と、整理・棚卸しの指示の断り。指示は報告のカードと反映済みの印を同じ書き込みで持たせる（t163）。報告に並べた番号は
+ * この書き込みで反映済みにし、報告の無い番号を反映済みにする書き込みと、反映済みの指示の報告を書き換えで無くす書き込みを断る。取り消した指示は報告なしで反映済みにしてよい。
+ */
+function tidyApplied(c: Cockpit, ch: Change, rows: Rows, x: Input): { applied: number[]; errors: string[] } {
+  const { log } = x
+  const errors: string[] = []
+  const applied = [...new Set([...(c.applied_ops ?? []), ...(ch.applied_ops ?? []), ...(ch.cards ?? []).flatMap((y) => tidyOpsOf(y as Card))])]
+  const undone = new Set(log.ops.filter((o) => o.type === 'undo' && o.undo_of != null).map((o) => o.undo_of!))
+  // 指示とその取り消しは組で反映済みにする（片方だけ残ると、窓の合図が残った方を取り消しの組と見ずに窓口へ送る）。
+  // 窓は猶予の 10 秒のうちしか指示を取り消させないので、組は必ず窓口が実行する前のもの。
+  const undos = log.ops.filter((u) => u.type === 'undo' && log.ops.some((o) => o.op_id === u.undo_of && o.type === 'tidy'))
+  const paired = new Set(undos.filter((u) => applied.includes(u.op_id) || applied.includes(u.undo_of!)).map((u) => u.undo_of!))
+  for (const id of [...paired, ...undos.filter((u) => paired.has(u.undo_of!)).map((u) => u.op_id)]) if (!applied.includes(id)) applied.push(id)
+  const reported = (xs: Card[]) => new Set([...xs, ...x.archive].filter((y) => y.kind === 'report').flatMap(tidyOpsOf))
+  const [before, after] = [reported(c.cards), reported(rows.cards)]
+  const was = new Set(c.applied_ops ?? [])
+  for (const id of applied) {
+    if (after.has(id) || undone.has(id) || log.ops.find((o) => o.op_id === id)?.type !== 'tidy') continue
+    if (!was.has(id)) errors.push(`applied_ops の ${id} は整理・棚卸しの指示。結果の報告のカード（kind: report、tidy_ops に ${id}）を同じ書き込みで書く（何も無かったときも「見つけたもの 0 件」の報告。cockpit skill の references/tidy.md）`)
+    else if (before.has(id)) errors.push(`整理・棚卸しの指示 ${id} の報告がこの書き込みで無くなる。報告のカードの tidy_ops に ${id} を残す`)
   }
+  return { applied, errors }
+}
 
-  let intake = c.intake
-  if (ch.intake) {
-    intake = { ...c.intake, ...ch.intake }
-    const bound = new Set([...(intake.none ?? []), ...requests.flatMap((r) => (r.utterances ?? []).map((u) => u.id))])
-    const at = (id: string | undefined) => (id ? ids.indexOf(id) : -1)
-    if (intake.through && at(intake.through) < 0) errors.push(`intake.through ${intake.through} が発言の記録に無い`)
-    else {
-      // 結ばれていない発言をまたいで仕分けの位置を進めない（またぐと、その発言が仕分けの検査から消える）。
-      const skipped = ids.slice(at(c.intake?.through) + 1, at(intake.through) + 1).filter((id) => !bound.has(id))
-      if (skipped.length) errors.push(`intake.through を進める前に、発言 ${skipped.join('・')} を依頼か none に結ぶ`)
-    }
+/** 書いたあとの仕分けの位置（intake）と、その断り。結ばれていない発言をまたいで仕分けの位置を進めない（またぐと、その発言が仕分けの検査から消える）。 */
+function intakeOf(c: Cockpit, ch: Change, rows: Rows, x: Input): { intake: Intake | undefined; errors: string[] } {
+  if (!ch.intake) return { intake: c.intake, errors: [] }
+  const intake = { ...c.intake, ...ch.intake }
+  const ids = utteranceIds(x.utterances)
+  const bound = new Set([...(intake.none ?? []), ...rows.requests.flatMap((r) => (r.utterances ?? []).map((u) => u.id))])
+  const at = (id: string | undefined) => (id ? ids.indexOf(id) : -1)
+  if (intake.through && at(intake.through) < 0) return { intake, errors: [`intake.through ${intake.through} が発言の記録に無い`] }
+  const skipped = ids.slice(at(c.intake?.through) + 1, at(intake.through) + 1).filter((id) => !bound.has(id))
+  return { intake, errors: skipped.length ? [`intake.through を進める前に、発言 ${skipped.join('・')} を依頼か none に結ぶ`] : [] }
+}
+
+/** 書いたあとの帳簿全体の断り: 仕分けと待ち・仕事の形と担当・済んだ仕事の worker と担当・状況の文の古さ。返す streams は控え（status_basis）を押し直した仕事。 */
+function ledgerErrors(c: Cockpit, next: Cockpit, ch: Change, x: Input): { errors: string[]; streams: Stream[] } {
+  const before = judge(c, x.log, x.archive, x.now)
+  // カードの承認で済になったタスクの待ちは、もう仕分けを求めない（窓と同じ判定。Astra 4 の中 2）。
+  const doneBefore = new Set([...before.judged.values()].filter((t) => t.state === 'ok').map((t) => t.task.id))
+  // 書いたあとの判定は、要る検査が出たときに 1 回だけ行い、検査どうしで同じものを見る。
+  let judged: Judged | undefined
+  const after = () => (judged ??= judge(next, x.log, x.archive, x.now))
+  const errors = [
+    ...waitSortErrors(before.read, asRead(next), x.utterances, x.notices, doneBefore),
+    ...formErrors(c, next, ch, after),
+    ...closeErrors(c, next, ch, x.close, after)
+  ]
+  const basis = basisErrors(c, next, ch, after)
+  return { errors: [...errors, ...basis.errors], streams: basis.streams }
+}
+
+/**
+ * 変更を検査して、書いたあとの帳簿を返す。形・参照・版・依頼の欄・仕分けの位置のどれかが通らなければ next を返さず、理由を errors に並べる。
+ * 必須の欄が欠けた確認依頼は書く（窓には出ず、窓口が 30 分のうちに埋める）が、warnings で名指しする。
+ * 形の検査 → 種類ごとの検査 → 帳簿全体の検査 → 組み立ての順に見て、どの段でも断る理由があればそこで返す。
+ * 外の検査（書式・先送り・Orca の Dispatch）は入出力の境界（window/write.ts）が行い、ここは input で結果だけを受ける。
+ */
+export function applyChange(c: Cockpit, change: unknown, input: ApplyInput = {}): WriteResult {
+  const x: Input = {
+    utterances: input.utterances ?? [], notices: input.notices ?? [], log: input.log ?? { ops: [] }, archive: input.archive ?? [],
+    lint: input.lint ?? {}, defer: input.defer ?? {}, close: input.close ?? {}, now: input.now ?? Date.now()
   }
+  if (!isObj(change)) return { errors: ['変更は JSON のオブジェクトで渡す'], warnings: [] }
+  const shape = shapeErrors(c, change)
+  if (shape.length) return { errors: shape, warnings: [] }
+  const ch = change as Change
+  const stray = strayErrors(c, ch)
+  if (stray.length) return { errors: stray, warnings: [] }
 
-  for (const id of ch.unaffected ?? []) if (!tasks.some((t) => t.id === id)) errors.push(`unaffected: タスク ${id} が無い`)
-  if (ch.intake?.notices_through && !(more.notices ?? []).some((n) => n.id === ch.intake!.notices_through)) errors.push(`intake.notices_through ${ch.intake.notices_through} が知らせの記録に無い`)
-
+  const rows: Rows = {
+    streams: upsert(c.streams, ch.streams ?? []), owners: upsert(c.owners ?? [], ch.owners ?? []), tasks: upsert(c.tasks, ch.tasks ?? []),
+    requests: upsert(c.requests ?? [], ch.requests ?? []), cards: upsert(c.cards, ch.cards ?? [])
+  }
+  const kinds = [
+    ...(ch.streams ?? []).flatMap((s) => streamErrors(s, c)),
+    ...(ch.owners ?? []).flatMap((o) => ownerErrors(o, rows)),
+    ...(ch.tasks ?? []).flatMap((t) => taskErrors(t, c, rows, x)),
+    ...(ch.requests ?? []).flatMap((r) => requestErrors(r, c, rows, x)),
+    ...staleMapErrors(c, ch, rows)
+  ]
+  // カードの検査は変更の行を読み込みと同じ形に直すので、カードを見るあとの検査（反映済み・整理の指示）より先に行う。
+  const cards = (ch.cards ?? []).map((y) => cardErrors(y, c, rows, x))
+  const warnings = cards.flatMap((y) => (y.warning ? [y.warning] : []))
+  const accepts = appliedOpsErrors(ch.applied_ops ?? [], rows, x.log)
+  const tidy = tidyApplied(c, ch, rows, x)
+  const intake = intakeOf(c, ch, rows, x)
+  // push(...) で足さない（引数の数の上限を超える数の理由でも落ちないため）。
+  const errors = [
+    ...kinds,
+    ...cards.flatMap((y) => y.errors),
+    ...accepts,
+    ...tidy.errors,
+    ...intake.errors,
+    ...(ch.unaffected ?? []).filter((id) => !rows.tasks.some((t) => t.id === id)).map((id) => `unaffected: タスク ${id} が無い`),
+    ...(ch.intake?.notices_through && !x.notices.some((n) => n.id === ch.intake!.notices_through) ? [`intake.notices_through ${ch.intake.notices_through} が知らせの記録に無い`] : [])
+  ]
   if (errors.length) return { errors, warnings }
+
   const next: Cockpit = {
-    ...c, streams, tasks, cards, ...(c.owners || ch.owners ? { owners } : {}), ...(c.requests || ch.requests ? { requests } : {}),
-    ...(intake ? { intake } : {}),
+    ...c, streams: rows.streams, tasks: rows.tasks, cards: rows.cards, ...(c.owners || ch.owners ? { owners: rows.owners } : {}), ...(c.requests || ch.requests ? { requests: rows.requests } : {}),
+    ...(intake.intake ? { intake: intake.intake } : {}),
     ...(ch.main ? { main: withMain(c.main, ch.main) } : {}),
     ...(ch.workspace ? { workspace: { ...c.workspace, name: ch.workspace.name } } : {}),
     ...(c.asks || ch.asks ? { asks: upsert(c.asks ?? [], ch.asks ?? []) } : {}),
-    applied_ops: applied
+    applied_ops: tidy.applied
   }
   // Run だけの main を消したら、空の main を残さない（main の無い帳簿に戻す）。
   if (next.main && !Object.keys(next.main).length) delete next.main
-  const before = asRead(c)
-  // カードの承認で済になったタスクの待ちは、もう仕分けを求めない（窓と同じ判定。Astra 4 の中 2）。
-  const doneBefore = new Set([...judgeTasks(before, log, overlay(before, log, more.archive ?? []), undefined, more.now ?? Date.now()).values()].filter((t) => t.state === 'ok').map((t) => t.task.id))
-  errors.push(...waitSortErrors(before, asRead(next), utterances, more.notices ?? [], doneBefore))
-  errors.push(...formErrors(c, next, ch, log, more.archive ?? [], more.now ?? Date.now()))
-  errors.push(...closeErrors(c, next, ch, log, more.archive ?? [], more.now ?? Date.now(), more.close ?? {}))
-  const basis = basisErrors(c, next, ch, log, more.archive ?? [], more.now ?? Date.now())
-  errors.push(...basis.errors)
-  if (errors.length) return { errors, warnings }
-  next.streams = basis.streams
+  const ledger = ledgerErrors(c, next, ch, x)
+  if (ledger.errors.length) return { errors: ledger.errors, warnings }
+  next.streams = ledger.streams
   // 窓の合図は窓口の Run にだけ送る（R191）。Run の無い帳簿は、窓で押しても窓口に届かない。
   if (!RUN_ID(next.main?.run_id)) return { errors: ['main.run_id が無い。窓口の Run を { "main": { "run_id": "run_…" } } で一緒に書く（窓の合図は窓口の Run にだけ送る）'], warnings }
   // 形の外れた古い名前は、ほかの書き込みを止めずに名指しする（名前は見出しで、合図の届き先と違い、外れても知らせは失われない）。
@@ -801,7 +902,7 @@ export function applyChange(c: Cockpit, change: unknown, utterances: Utterance[]
   const name = workspaceNameCheck(next.workspace?.name)
   if (name && !c.intake && next.intake) return { errors: [name.message], warnings }
   if (name) warnings.push(name.message)
-  return { next, errors, warnings }
+  return { next, errors: [], warnings }
 }
 
 /** 窓口の種類。Orca の agent launch の --agent の名前（窓口を替える道具と、引き継ぎで新しい窓口を起こす hook が読む）。 */
@@ -917,9 +1018,7 @@ export type MigrateFacts = { next: Cockpit; rows: FactsRow[]; summary: string[] 
 
 /** 帳簿の今の事実で、全部の仕事の状況の文の控え（status_basis）を押す。初めて作る帳簿（init）が使う。 */
 export function withBasis(c: Cockpit, log: UserLog, archive: Card[], now: number): Cockpit {
-  const read = asRead(c)
-  const views = overlay(read, log, archive)
-  const judged = judgeTasks(read, log, views, undefined, now)
+  const { read, views, judged } = judge(c, log, archive, now)
   return { ...c, streams: c.streams.map((s) => ({ ...s, status_basis: streamBasis(read, judged, views, s.id) })) }
 }
 
@@ -941,8 +1040,7 @@ export function migrateFacts(raw: Cockpit, log: UserLog, archive: Card[], now: n
   const cleared = next.tasks.filter((t) => t.state === 'ok' && t.next?.trim() && LEFTOVER.test(t.next))
   for (const t of cleared) t.next = ''
   next.facts_since = new Date(now).toISOString()
-  const read = asRead(next)
-  const judged = judgeTasks(read, log, overlay(read, log, archive), undefined, now)
+  const { judged } = judge(next, log, archive, now)
   const WORD: Record<string, string> = { stop: '止まっている', run: '作業中', wait: '待ち', idle: '未着手', ok: '完了', open: '開いている' }
   const rows: FactsRow[] = []
   for (const t of raw.tasks) {

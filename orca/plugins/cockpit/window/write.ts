@@ -74,7 +74,7 @@ export async function write(root: string, change: unknown, check = false, lintOp
     const { raw, log, utterances, notices, archive } = await readLedger(root)
     const before: string[] = []
     parseCockpit(JSON.stringify(raw), before)
-    const r = applyChange(raw, change, utterances, log, lint, defer, { notices, archive, now: Date.now(), close })
+    const r = applyChange(raw, change, { utterances, log, lint, defer, notices, archive, close })
     if (!r.next) return r
     const after: string[] = []
     parseCockpit(JSON.stringify(r.next), after)
@@ -182,7 +182,7 @@ export async function init(root: string, ledger: unknown, check = false, deferOp
   if (!errors.length) {
     const tasks = { tasks: c.tasks }
     const defer = await checkDefer(deferToCheck(tasks), deferOpts)
-    errors.push(...applyChange({ ...(c as Cockpit), tasks: [] }, tasks, [], { ops: [] }, {}, defer).errors)
+    errors.push(...applyChange({ ...(c as Cockpit), tasks: [] }, tasks, { defer }).errors)
   }
   if (errors.length) return errors
   const exists = [`${root}/.orca/cockpit.json が既にある。書き換えは cockpit-write <root> <変更> で渡す`]

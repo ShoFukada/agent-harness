@@ -51,48 +51,48 @@ const tidyReport = (c: Cockpit, more: Record<string, unknown>) => ({ id: 'x1', r
 
 test('書く道具: 結果の報告の tidy_ops は、cockpit.user.json の整理・棚卸しの指示（tidy の操作）だけを指し、報告にだけ書ける（r132）', () => {
   const c = aoba()
-  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_ops: [4] })] }, [], tidyLog).errors.join('\n'), /カード x1: tidy_ops の 4 は cockpit.user.json の整理・棚卸しの指示/)
-  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_ops: [9] })] }, [], tidyLog).errors.join('\n'), /tidy_ops の 9/)
-  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_ops: ['3'] })] }, [], tidyLog).errors.join('\n'), /カード x1: tidy_ops の形が違う/)
-  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_ops: [] })] }, [], tidyLog).errors.join('\n'), /カード x1: tidy_ops の形が違う/)
-  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_ops: 3 })] }, [], tidyLog).errors.join('\n'), /カード x1: tidy_ops の形が違う/, '配列で書き忘れても落ちずに形の誤りとして返す')
+  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_ops: [4] })] }, { log: tidyLog }).errors.join('\n'), /カード x1: tidy_ops の 4 は cockpit.user.json の整理・棚卸しの指示/)
+  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_ops: [9] })] }, { log: tidyLog }).errors.join('\n'), /tidy_ops の 9/)
+  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_ops: ['3'] })] }, { log: tidyLog }).errors.join('\n'), /カード x1: tidy_ops の形が違う/)
+  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_ops: [] })] }, { log: tidyLog }).errors.join('\n'), /カード x1: tidy_ops の形が違う/)
+  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_ops: 3 })] }, { log: tidyLog }).errors.join('\n'), /カード x1: tidy_ops の形が違う/, '配列で書き忘れても落ちずに形の誤りとして返す')
   const broken = { ...aoba(), cards: [...aoba().cards, tidyReport(c, { tidy_ops: 3 }) as unknown as Card] }
-  assert.deepEqual(applyChange(broken, { applied_ops: [4] }, [], tidyLog).errors, [], '帳簿に形の違う報告があっても、ほかの書き込みは止めない')
-  assert.match(applyChange(c, { cards: [{ ...card(c, 'd21'), rev: 2, tidy_ops: [3] }] }, [], tidyLog).errors.join('\n'), /カード d21: tidy_ops は結果の報告（kind: report）にだけ書く/)
-  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_op: 3 })] }, [], tidyLog).errors.join('\n'), /カード x1: tidy_op は前の形。tidy_ops: \[3\] で書く/, '新しく書くカードは前の形を使わない')
+  assert.deepEqual(applyChange(broken, { applied_ops: [4] }, { log: tidyLog }).errors, [], '帳簿に形の違う報告があっても、ほかの書き込みは止めない')
+  assert.match(applyChange(c, { cards: [{ ...card(c, 'd21'), rev: 2, tidy_ops: [3] }] }, { log: tidyLog }).errors.join('\n'), /カード d21: tidy_ops は結果の報告（kind: report）にだけ書く/)
+  assert.match(applyChange(c, { cards: [tidyReport(c, { tidy_op: 3 })] }, { log: tidyLog }).errors.join('\n'), /カード x1: tidy_op は前の形。tidy_ops: \[3\] で書く/, '新しく書くカードは前の形を使わない')
 })
 
 test('書く道具: 整理・棚卸しの指示は、報告と反映済みの印を同じ書き込みで持つ。報告に並べた番号は反映済みになり、報告の無い番号は反映済みにしない（t163）', () => {
   const c = aoba()
   // 重なった指示は 1 枚の報告で済ませ、applied_ops を渡し忘れても報告の番号で反映済みになる。
-  const r = applyChange(c, { cards: [tidyReport(c, { tidy_ops: [3, 5] })] }, [], tidyLog)
+  const r = applyChange(c, { cards: [tidyReport(c, { tidy_ops: [3, 5] })] }, { log: tidyLog })
   assert.deepEqual(r.errors, [])
   assert.ok([3, 5].every((n) => r.next!.applied_ops!.includes(n)))
-  assert.match(applyChange(c, { applied_ops: [3] }, [], tidyLog).errors.join('\n'), /applied_ops の 3 は整理・棚卸しの指示。結果の報告のカード（kind: report、tidy_ops に 3）を同じ書き込みで書く/)
-  assert.deepEqual(applyChange(c, { applied_ops: [6, 7] }, [], tidyLog).errors, [], '取り消した指示は報告なしで反映済みにしてよい')
+  assert.match(applyChange(c, { applied_ops: [3] }, { log: tidyLog }).errors.join('\n'), /applied_ops の 3 は整理・棚卸しの指示。結果の報告のカード（kind: report、tidy_ops に 3）を同じ書き込みで書く/)
+  assert.deepEqual(applyChange(c, { applied_ops: [6, 7] }, { log: tidyLog }).errors, [], '取り消した指示は報告なしで反映済みにしてよい')
   // 指示と取り消しは組で反映済みにする（片方だけ残ると、窓の合図が残った方を窓口へ送る）。
-  for (const one of [6, 7]) assert.ok([6, 7].every((n) => applyChange(c, { applied_ops: [one] }, [], tidyLog).next!.applied_ops!.includes(n)))
-  assert.ok(applyChange({ ...c, applied_ops: [7] }, { applied_ops: [4] }, [], tidyLog).next!.applied_ops!.includes(6), '片方だけ反映済みの帳簿は、次の書き込みで残りを補う')
+  for (const one of [6, 7]) assert.ok([6, 7].every((n) => applyChange(c, { applied_ops: [one] }, { log: tidyLog }).next!.applied_ops!.includes(n)))
+  assert.ok(applyChange({ ...c, applied_ops: [7] }, { applied_ops: [4] }, { log: tidyLog }).next!.applied_ops!.includes(6), '片方だけ反映済みの帳簿は、次の書き込みで残りを補う')
   const twice = { ops: [...tidyLog.ops, { op_id: 8, at: '2026-11-21T01:02:06.000Z', item_id: '', item_rev: 0, type: 'undo' as const, undo_of: 6 }] }
-  assert.ok([6, 7, 8].every((n) => applyChange(c, { applied_ops: [8] }, [], twice).next!.applied_ops!.includes(n)), '同じ指示への取り消しが 2 つあっても全部を組にする')
-  assert.deepEqual(applyChange(c, { applied_ops: [4] }, [], tidyLog).errors, [], 'ほかの操作は今までどおり')
+  assert.ok([6, 7, 8].every((n) => applyChange(c, { applied_ops: [8] }, { log: twice }).next!.applied_ops!.includes(n)), '同じ指示への取り消しが 2 つあっても全部を組にする')
+  assert.deepEqual(applyChange(c, { applied_ops: [4] }, { log: tidyLog }).errors, [], 'ほかの操作は今までどおり')
   // 報告が控え（cockpit.archive.json）にあれば、まだ反映済みでない番号も入れられる。控えにも無ければ断る。
   const done = r.next!
   const report = done.cards.find((x) => x.id === 'x1')!
-  assert.deepEqual(applyChange(c, { applied_ops: [3] }, [], tidyLog, {}, {}, { archive: [report] }).errors, [])
-  assert.match(applyChange(c, { applied_ops: [3] }, [], tidyLog, {}, {}, { archive: [] }).errors.join('\n'), /applied_ops の 3 は整理・棚卸しの指示/)
+  assert.deepEqual(applyChange(c, { applied_ops: [3] }, { log: tidyLog, archive: [report] }).errors, [])
+  assert.match(applyChange(c, { applied_ops: [3] }, { log: tidyLog, archive: [] }).errors.join('\n'), /applied_ops の 3 は整理・棚卸しの指示/)
   // 報告を書き換えて番号を落とすと、報告の無い反映済みが残るので断る。
-  assert.match(applyChange(done, { cards: [tidyReport(c, { rev: 2, title: '整理した', tidy_ops: [5] })] }, [], tidyLog).errors.join('\n'), /整理・棚卸しの指示 3 の報告がこの書き込みで無くなる/)
+  assert.match(applyChange(done, { cards: [tidyReport(c, { rev: 2, title: '整理した', tidy_ops: [5] })] }, { log: tidyLog }).errors.join('\n'), /整理・棚卸しの指示 3 の報告がこの書き込みで無くなる/)
 })
 
 test('書く道具: 前の形（tidy_op）の報告は、帳簿の値のまま閉じられ、反映済みの照合でも報告として数える', () => {
   const c = aoba()
   c.cards.push(tidyReport(c, { tidy_op: 3 }) as Card)
   const closed = { ...tidyReport(c, { tidy_op: 3 }), state: 'done', resolved_by: 'user', resolved_at: '2026-11-21T10:00:00+09:00' }
-  assert.deepEqual(applyChange(c, { cards: [closed], applied_ops: [3] }, [], tidyLog).errors, [])
+  assert.deepEqual(applyChange(c, { cards: [closed], applied_ops: [3] }, { log: tidyLog }).errors, [])
   // 帳簿にある報告が無い古い反映済み（intloop の op 51 の形）は、ほかの書き込みを止めない。
   const legacy = { ...aoba(), applied_ops: [3] }
-  assert.deepEqual(applyChange(legacy, { applied_ops: [4] }, [], tidyLog).errors, [])
+  assert.deepEqual(applyChange(legacy, { applied_ops: [4] }, { log: tidyLog }).errors, [])
 })
 
 test('書く道具: 中身を変えたら rev を 1 上げる。片付けるだけなら rev はそのまま（「これでよい」の版の照合を保つ）', () => {
@@ -111,7 +111,7 @@ test('書く道具: 必須の欄が欠けたカードは書くが名指しする
   const c = aoba()
   const thin: Card = { id: 'd40', rev: 1, kind: 'decide', state: 'open', title: '新しい判断', stream: 's1' }
   const log = { ops: [7, 8].map((op_id) => ({ op_id, at: '2026-11-21T01:00:00.000Z', item_id: 'd21', item_rev: 1, type: 'talk' as const })) }
-  const r = applyChange(c, { cards: [thin], applied_ops: [7, 8] }, [], log)
+  const r = applyChange(c, { cards: [thin], applied_ops: [7, 8] }, { log })
   assert.ok(r.next)
   assert.match(r.warnings.join('\n'), /カード d40: 必須の欄が欠けている.*purpose/)
   assert.deepEqual(r.next!.applied_ops, [1, 7, 8])
@@ -121,27 +121,27 @@ test('書く道具: 必須の欄が欠けたカードは書くが名指しする
 test('書く道具: 新しい依頼は発言・済の条件・種類が要り、state と legacy は書けない。worker は run_id で書く', () => {
   const c = aoba()
   const base: Request = { id: 'q1', at: '2026-11-21T09:00:00+09:00', title: '一覧を直す' }
-  const errs = applyChange(c, { requests: [{ ...base, state: 'open', legacy: true }] }, utter).errors.join('\n')
+  const errs = applyChange(c, { requests: [{ ...base, state: 'open', legacy: true }] }, { utterances: utter }).errors.join('\n')
   assert.match(errs, /legacy は移し替え/)
-  const errs2 = applyChange(c, { requests: [{ ...base, state: 'open' }] }, utter).errors.join('\n')
+  const errs2 = applyChange(c, { requests: [{ ...base, state: 'open' }] }, { utterances: utter }).errors.join('\n')
   for (const x of ['state は書かない', 'utterances', 'done_when', 'kind']) assert.match(errs2, new RegExp(x))
-  assert.match(applyChange(c, { requests: [{ ...base, utterances: [{ id: 'u9', quote: 'x' }], kind: 'work', done_when: ['a'] }] }, utter).errors[0]!, /発言 u9 が発言の記録に無い/)
-  assert.match(applyChange(c, { requests: [{ ...base, utterances: [{ id: 'u1', quote: 'x' }], kind: 'work', done_when: ['a'], evidence: [{ when: 0, kind: 'pr', ref: 'x' }] }] }, utter).errors[0]!, /when 0 に当たる済の条件が無い（番号は 1 から）/)
-  assert.ok(applyChange(c, { requests: [{ ...base, utterances: [{ id: 'u1', quote: 'x' }], kind: 'work', done_when: ['a'], evidence: [{ when: 1, kind: 'pr', ref: 'x' }] }] }, utter).next)
-  assert.ok(applyChange(c, { requests: [{ ...base, utterances: [{ id: 'u1', quote: 'x' }], kind: 'work', done_when: ['a'] }] }, utter).next)
+  assert.match(applyChange(c, { requests: [{ ...base, utterances: [{ id: 'u9', quote: 'x' }], kind: 'work', done_when: ['a'] }] }, { utterances: utter }).errors[0]!, /発言 u9 が発言の記録に無い/)
+  assert.match(applyChange(c, { requests: [{ ...base, utterances: [{ id: 'u1', quote: 'x' }], kind: 'work', done_when: ['a'], evidence: [{ when: 0, kind: 'pr', ref: 'x' }] }] }, { utterances: utter }).errors[0]!, /when 0 に当たる済の条件が無い（番号は 1 から）/)
+  assert.ok(applyChange(c, { requests: [{ ...base, utterances: [{ id: 'u1', quote: 'x' }], kind: 'work', done_when: ['a'], evidence: [{ when: 1, kind: 'pr', ref: 'x' }] }] }, { utterances: utter }).next)
+  assert.ok(applyChange(c, { requests: [{ ...base, utterances: [{ id: 'u1', quote: 'x' }], kind: 'work', done_when: ['a'] }] }, { utterances: utter }).next)
   assert.match(applyChange(c, { tasks: [{ ...c.tasks[1]!, worker: { task_id: 'task_1', dispatch_id: 'ctx_1' } }] }).errors[0]!, /dispatch_id は書かない/)
   assert.ok(applyChange(c, { tasks: [{ ...c.tasks[1]!, worker: { task_id: 'task_1', run_id: 'run_1' } }] }).next)
 })
 
 test('書く道具: 結ばれていない発言をまたいで仕分けの位置（intake.through）を進めない', () => {
   const c = { ...aoba(), intake: { through: '', none: [] } }
-  assert.match(applyChange(c, { intake: { through: 'u2' } }, utter).errors.join('\n'), /発言 u1・u2 を依頼か none に結ぶ/)
+  assert.match(applyChange(c, { intake: { through: 'u2' } }, { utterances: utter }).errors.join('\n'), /発言 u1・u2 を依頼か none に結ぶ/)
   const bound = { through: 'u2', none: ['u2'] }
   const q1 = { id: 'q1', at: '', title: 't', utterances: [{ id: 'u1', quote: '' }], kind: 'question' as const, done_when: ['答える'] }
   // 見本の t3 は田中さんの返事を待っているので、またいだ発言は待ちと照らしたこと（met か no_wait）も要る（R204）。
-  assert.match(applyChange(c, { intake: bound, requests: [q1] }, utter).errors.join('\n'), /開いた待ち t3（田中さん: 利用上限の回答） と照らしていない発言・知らせがある: u1.*u2/)
-  assert.ok(applyChange(c, { intake: { ...bound, no_wait: ['u1', 'u2'] }, requests: [q1] }, utter).next)
-  assert.match(applyChange(c, { intake: { through: 'u9' } }, utter).errors[0]!, /u9 が発言の記録に無い/)
+  assert.match(applyChange(c, { intake: bound, requests: [q1] }, { utterances: utter }).errors.join('\n'), /開いた待ち t3（田中さん: 利用上限の回答） と照らしていない発言・知らせがある: u1.*u2/)
+  assert.ok(applyChange(c, { intake: { ...bound, no_wait: ['u1', 'u2'] }, requests: [q1] }, { utterances: utter }).next)
+  assert.match(applyChange(c, { intake: { through: 'u9' } }, { utterances: utter }).errors[0]!, /u9 が発言の記録に無い/)
 })
 
 test('migrate-v3: 話し中 → 相談、run_id の補い、依頼に legacy と照合できたものの済、仕分けの位置、resolved_at の補い、確認なしで閉じた見て', () => {
@@ -237,15 +237,15 @@ test('書く道具: 無い op を applied_ops に書かない（あとで押さ�
 
 test('書く道具: 入れ子の知らない欄と、形の違うタスクの欄を断る（Codex 中 8）', () => {
   const c = { ...aoba(), intake: { through: '', none: [] } }
-  assert.match(applyChange(c, { intake: { throug: 'u1' } as never }, utter).errors.join('\n'), /intake: 書けない欄 throug/)
+  assert.match(applyChange(c, { intake: { throug: 'u1' } as never }, { utterances: utter }).errors.join('\n'), /intake: 書けない欄 throug/)
   assert.match(applyChange(c, { tasks: [{ ...c.tasks[0]!, done: 3 as never }] }).errors.join('\n'), /タスク t1: done の形が違う/)
   assert.match(applyChange(c, { tasks: [{ ...c.tasks[0]!, owner: 'o1' } as never] }).errors.join('\n'), /タスク t1: 書けない欄 owner/)
   const d = card(c, 'd21')
   assert.match(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', cc: 'c' } as never }] }).errors.join('\n'), /カード d21: 書けない欄 draft.cc/)
-  assert.deepEqual(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', format: 'teams' } }] }, [], undefined, { d21: { format: 'teams', violations: [] } }).errors, [])
+  assert.deepEqual(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', format: 'teams' } }] }, { lint: { d21: { format: 'teams', violations: [] } } }).errors, [])
   assert.match(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', format: 'line' } as never }] }).errors.join('\n'), /カード d21: draft の形が違う/)
   assert.match(applyChange(c, { cards: [{ ...d, rev: 2, options: [{ id: 'a', label: 'A', recomended: true } as never] }] }).errors.join('\n'), /options\[0\]\.recomended/)
-  assert.match(applyChange(c, { requests: [{ id: 'q1', at: '', title: 't', utterances: [{ id: 'u1', quote: '' }], kind: 'work', done_when: ['a'], evidence: [{ when: 1, kind: 'pr', ref: 'x', note: 'y' } as never] }] }, utter).errors.join('\n'), /依頼 q1: 書けない欄 evidence\[0\]\.note/)
+  assert.match(applyChange(c, { requests: [{ id: 'q1', at: '', title: 't', utterances: [{ id: 'u1', quote: '' }], kind: 'work', done_when: ['a'], evidence: [{ when: 1, kind: 'pr', ref: 'x', note: 'y' } as never] }] }, { utterances: utter }).errors.join('\n'), /依頼 q1: 書けない欄 evidence\[0\]\.note/)
   // 行に元からある欄（版 2 の仕事の background など）は書き戻せる。足すのは断る。
   const s1 = { ...c.streams[0]!, background: '経緯' } as never
   const withBg = { ...c, streams: [s1, ...c.streams.slice(1)] }
@@ -257,9 +257,9 @@ test('書く道具: 依頼の済の条件を減らして、既にあるカード
   const c = aoba()
   c.requests = [{ id: 'r1', at: '2026-11-21T09:00:00+09:00', title: '一覧', utterances: [{ id: 'u1', quote: 'x' }], kind: 'work', done_when: ['a', 'b'] }]
   c.cards.push({ id: 'v9', rev: 1, kind: 'review', state: 'done', title: '見て', elements: [{ n: 1, text: 'x' }], element_map: [{ n: 1, request: 'r1#2' }] })
-  const r = applyChange(c, { requests: [{ ...c.requests[0]!, done_when: ['a'] }] }, utter)
+  const r = applyChange(c, { requests: [{ ...c.requests[0]!, done_when: ['a'] }] }, { utterances: utter })
   assert.match(r.errors.join('\n'), /カード v9: 要素 1 の行き先 r1#2 の済の条件が無くなる（依頼の書き換えで外れる）/)
-  assert.deepEqual(applyChange(c, { requests: [{ ...c.requests[0]!, done_when: ['a', 'b', 'c'] }] }, utter).errors, [], '後ろに足すのは受ける')
+  assert.deepEqual(applyChange(c, { requests: [{ ...c.requests[0]!, done_when: ['a', 'b', 'c'] }] }, { utterances: utter }).errors, [], '後ろに足すのは受ける')
 })
 
 test('migrate-v3: 書かない（--dry-run）ときはロックを取らない。Orca への問い合わせはロックの外で済ませ、その間の書き込みを消さない（Codex 高 5・中 10）', async () => {
@@ -301,8 +301,8 @@ test('書く道具（Codex 2 回目）: 欄の順だけ違う閉じ方は中身�
   assert.deepEqual(applyChange(withNull, { tasks: [{ ...withNull.tasks[0]!, title: '題を直した' }] }).errors, [])
   c.requests = [{ id: 'r1', at: '2026-11-21T09:00:00+09:00', title: '一覧', utterances: [{ id: 'u1', quote: 'x' }], kind: 'work', done_when: ['A', 'B', 'C'] }]
   c.cards.push({ id: 'v9', rev: 1, kind: 'review', state: 'done', title: '見て', elements: [{ n: 1, text: 'x' }], element_map: [{ n: 1, request: 'r1#2' }] })
-  assert.match(applyChange(c, { requests: [{ ...c.requests[0]!, done_when: ['A', 'C'] }] }, utter).errors.join('\n'), /カード v9: 要素 1 の行き先 r1#2 の済の条件が変わる/)
-  assert.deepEqual(applyChange(c, { requests: [{ ...c.requests[0]!, done_when: ['A', 'B', 'C2'] }] }, utter).errors, [])
+  assert.match(applyChange(c, { requests: [{ ...c.requests[0]!, done_when: ['A', 'C'] }] }, { utterances: utter }).errors.join('\n'), /カード v9: 要素 1 の行き先 r1#2 の済の条件が変わる/)
+  assert.deepEqual(applyChange(c, { requests: [{ ...c.requests[0]!, done_when: ['A', 'B', 'C2'] }] }, { utterances: utter }).errors, [])
 })
 
 test('相談の返し: カードの from_returns・held_returns は rev を上げずに書け（開いたままでも、片付けるときも）、依頼の from_return も受ける。return_id の形が違えば断る', () => {
@@ -316,10 +316,10 @@ test('相談の返し: カードの from_returns・held_returns は rev を上�
   assert.deepEqual(closed.next!.cards.find((x) => x.id === 'd21')!.from_returns, ['d21-2'])
   assert.match(applyChange(c, { cards: [{ ...d21, from_returns: ['d21'] }] }).errors.join(), /from_returns の形が違う/)
   const req: Request = { id: 'r90', at: '2026-11-21T09:30:00+09:00', title: '相談で出た依頼', kind: 'work', done_when: ['図を直す'], utterances: [{ id: 'u1', quote: '図を直して' }], from_return: 'd21-2' }
-  const withReq = applyChange(c, { requests: [req] }, utter)
+  const withReq = applyChange(c, { requests: [req] }, { utterances: utter })
   assert.deepEqual(withReq.errors, [])
   assert.equal(withReq.next!.requests!.find((x) => x.id === 'r90')!.from_return, 'd21-2')
-  assert.match(applyChange(c, { requests: [{ ...req, from_return: "x" }] }, utter).errors.join(), /from_return/)
+  assert.match(applyChange(c, { requests: [{ ...req, from_return: "x" }] }, { utterances: utter }).errors.join(), /from_return/)
   const problems: string[] = []
   assert.deepEqual(parseCockpit(JSON.stringify(closed.next), problems).cards.find((x) => x.id === 'd21')!.from_returns, ['d21-2'])
   assert.deepEqual(problems, [])
@@ -391,7 +391,7 @@ test('書く道具: カードとタスクの人が読む欄の柔らかい言い
   assert.match(err, /カード d21: 柔らかい言い回し purpose「かも」・last\.text「ておきました」・options\[0\]\.label「ですね」/)
   // 相手と深田さんの言葉（draft の本文・quote・深田さんの last）は原文のまま書ける。
   const quoted = { ...card(c, 'd21'), rev: 2, quote: '任せてもいいかも', draft: { to: '田中さん', text: '送っておきましたね', format: 'mail' as const }, last: { text: '決める感じですね', by: '私' } }
-  assert.ok(applyChange(c, { cards: [quoted] }, [], undefined, { d21: { format: 'mail', violations: [] } }).next)
+  assert.ok(applyChange(c, { cards: [quoted] }, { lint: { d21: { format: 'mail', violations: [] } } }).next)
   // 元からある文の書き戻し（片付けるだけ）は止めない。
   const old = aoba()
   old.cards.find((x) => x.id === 'd21')!.purpose = '図を足すかも'
@@ -433,23 +433,23 @@ test('書く道具（R161・R162）: 新しい・開き直した・本文か宛�
   assert.match(applyChange(c, { cards: [m1({ to: 'a', href: 'https://acme.slack.com/x', text: 't' })] }).errors[0]!, /（href から推した候補: slack）/)
   assert.match(applyChange(c, { cards: [m1({ to: 'a', via: 'LINE', text: 't' })] }).errors[0]!, /のどれかで書く$/)
   // 宛先と食い違う: format が mail で via が Slack。
-  assert.deepEqual(applyChange(c, { cards: [m1({ ...OLD_M1, format: 'mail' })] }, [], undefined, { m1: ok('mail') }).errors,
+  assert.deepEqual(applyChange(c, { cards: [m1({ ...OLD_M1, format: 'mail' })] }, { lint: { m1: ok('mail') } }).errors,
     ['カード m1: draft.format は mail だが、宛先（via・href）は slack。宛先に合わせて format か via・href を修正する'])
   // 書式の違反: カード・行番号・規則・該当の行・直し方を名指しする。
   const bad = { m1: { format: 'slack' as const, violations: [4, 5].map((line) => ({ line, rule: 'bullet-symbol', text: OLD_M1.text.split('\n')[line - 1]!, fix: '箇条書きは「- 」にする' })) } }
-  assert.deepEqual(applyChange(c, { cards: [m1({ ...OLD_M1, format: 'slack' })] }, [], undefined, bad).errors,
+  assert.deepEqual(applyChange(c, { cards: [m1({ ...OLD_M1, format: 'slack' })] }, { lint: bad }).errors,
     ['カード m1: Slackの書式に合わない行 4 行目「■ 必要なクォータ」・5 行目「・① Global cross-region model inference t…」（bullet-symbol: 箇条書きは「- 」にする）。宛先の書式（dev-standards の message-formats.md）に修正する'])
   // 検査していない・検査できない（CLI が無い）は書かない。
   assert.match(applyChange(c, { cards: [m1(FIXED_M1)] }).errors[0]!, /カード m1: 文面の書式を検査していない/)
-  assert.match(applyChange(c, { cards: [m1(FIXED_M1)] }, [], undefined, { m1: { format: 'slack', error: '書式の検査（/x）を起動できない: ENOENT' } }).errors[0]!, /起動できない: ENOENT。書式を確認できないので書かない/)
-  assert.ok(applyChange(c, { cards: [m1(FIXED_M1)] }, [], undefined, { m1: ok('slack') }).next)
+  assert.match(applyChange(c, { cards: [m1(FIXED_M1)] }, { lint: { m1: { format: 'slack', error: '書式の検査（/x）を起動できない: ENOENT' } } }).errors[0]!, /起動できない: ENOENT。書式を確認できないので書かない/)
+  assert.ok(applyChange(c, { cards: [m1(FIXED_M1)] }, { lint: { m1: ok('slack') } }).next)
   // 推せない経路（LINE・GitHub の Issue）は format をそのまま使う。
-  assert.ok(applyChange(c, { cards: [m1({ to: 'a', via: 'LINE', text: 't', format: 'slack' })] }, [], undefined, { m1: ok('slack') }).next)
-  assert.ok(applyChange(c, { cards: [m1({ to: 'a', href: 'https://github.com/o/r/issues/1', text: 't', format: 'mail' })] }, [], undefined, { m1: ok('mail') }).next)
+  assert.ok(applyChange(c, { cards: [m1({ to: 'a', via: 'LINE', text: 't', format: 'slack' })] }, { lint: { m1: ok('slack') } }).next)
+  assert.ok(applyChange(c, { cards: [m1({ to: 'a', href: 'https://github.com/o/r/issues/1', text: 't', format: 'mail' })] }, { lint: { m1: ok('mail') } }).next)
   // 見て（review）の draft も同じく検査する。
   const r5 = { ...card(c, 'r5'), rev: 2, draft: { to: '見本', text: 'x' } }
   assert.match(applyChange(c, { cards: [r5] }).errors.join('\n'), /カード r5: draft.format が無い/)
-  assert.ok(applyChange(c, { cards: [{ ...r5, draft: { ...r5.draft, format: 'teams' as const } }] }, [], undefined, { r5: ok('teams') }).next)
+  assert.ok(applyChange(c, { cards: [{ ...r5, draft: { ...r5.draft, format: 'teams' as const } }] }, { lint: { r5: ok('teams') } }).next)
 })
 
 test('書く道具（R161・R162）: 返しの反映・片付け・ほかの欄だけの書き換えは、前からある文面（旧 m1）を検査しない', () => {
@@ -475,7 +475,7 @@ test('書く道具（R161・R162）: 返しの反映・片付け・ほかの欄�
   // 検査しない文面（返しの反映だけ）は、検査できなかった結果を渡されても止めない。
   const fmt = withOldM1()
   fmt.cards.find((x) => x.id === 'm1')!.draft!.format = 'slack'
-  assert.deepEqual(applyChange(fmt, { cards: [{ ...card(fmt, 'm1'), from_returns: ['m1-1'] }] }, [], undefined, { m1: { format: 'slack', error: 'CLI が無い' } }).errors, [])
+  assert.deepEqual(applyChange(fmt, { cards: [{ ...card(fmt, 'm1'), from_returns: ['m1-1'] }] }, { lint: { m1: { format: 'slack', error: 'CLI が無い' } } }).errors, [])
 })
 
 test('cockpit-write（R161・R162）: 書く前に CLI で検査する。旧 m1 は行を名指しして断り、実例（直した m1・s163〜s165）は通す。CLI が無ければ文面を含む変更だけを断る（fail closed）', async () => {
@@ -508,7 +508,7 @@ test('見張る仕事の watch と確認日の欄（追加 31）: 書ける欄�
   const task = { ...structuredClone(c.tasks[1]!) }
   const date = (on: string) => ({ kind: 'date' as const, on, what: '回答が届いたかを確かめる' })
   const dated = { tasks: [{ ...task, wait: date('2026-11-24') }] }
-  assert.deepEqual(applyChange(c, dated, [], { ops: [] }, {}, deferOf(dated)).errors, [])
+  assert.deepEqual(applyChange(c, dated, { defer: deferOf(dated) }).errors, [])
   for (const bad of ['2026/11/24', '2026-02-30', '2026-13-01', '2026-11-00', '11-24'])
     assert.match(applyChange(c, { tasks: [{ ...task, wait: date(bad) }] }).errors.join('\n'), /wait の形が違う/)
   // 読み込みは、見張る仕事でない watch と形の違う watch を外して名指しする。
@@ -614,7 +614,7 @@ const deferOf = (change: unknown): Record<string, DeferCheck> =>
   Object.fromEntries(deferToCheck(change).map((x) => [x.key, x.text.includes('落ち着いてから') ? { hit: '落ち着いてから' } : {}]))
 const put = (c: Cockpit, rows: Partial<Task>[]) => {
   const ch = { tasks: rows.map((r) => ({ stream: 's1', phase: '作成', title: 'x', ...r })) }
-  return applyChange(c, ch, [], { ops: [] }, {}, deferOf(ch)).errors
+  return applyChange(c, ch, { defer: deferOf(ch) }).errors
 }
 
 test('待ちの書き方（追加 48・R193・R204）: 古い欄と open・ok 以外の state を断る。wait は種類ごとの欄が要り、日付だけの文・深田さん・カードの id を書けない。after は在るタスクだけ。待つタスクの文の先送りを断る', () => {
@@ -651,7 +651,7 @@ test('待ちの書き方（追加 48・R193・R204）: 古い欄と open・ok �
   // 検査の結果が無い・検査できないときは通さない（fail closed）
   const ch = { tasks: [{ id: 't90', stream: 's1', phase: '作成', title: 'x', state: 'open' as const, wait: { kind: 'person' as const, who: '田中さん', what: '回答' } }] }
   assert.match(applyChange(c, ch).errors.join(), /t90\.wait\.who: 都合での先送りかを確かめられない（先送りの検査をしていない）/)
-  assert.match(applyChange(c, ch, [], { ops: [] }, {}, { 't90.wait.who': {}, 't90.wait.what': { error: 'CLI が無い' } }).errors.join(), /確かめられない（CLI が無い）/)
+  assert.match(applyChange(c, ch, { defer: { 't90.wait.who': {}, 't90.wait.what': { error: 'CLI が無い' } } }).errors.join(), /確かめられない（CLI が無い）/)
 })
 
 test('待ちの書き方（追加 48）: 元から待っていた行の同じ文は断らない。待ちを新しく書いた行の持ち越した文と、書き換えた文は断る', () => {
@@ -716,6 +716,20 @@ const factsLedger = (): Cockpit => {
   return first.next!
 }
 
+test('時刻を渡さない書き込みは、入口で 1 回だけ時刻を読み、帳簿全体の検査で同じ時刻を使う（日付の境目をまたいでも判定が割れない）', (t) => {
+  const c = { ...aoba(), facts_since: '2026-11-21T00:00:00.000Z' }
+  c.tasks = c.tasks.map((x) => (x.id === 't3' ? { ...x, wait: { kind: 'date' as const, on: '2026-11-22', what: '利用上限の回答を確かめる' } } : x))
+  const before = Date.parse('2026-11-21T23:59:59.999+09:00')
+  const based = applyChange(c, { streams: c.streams.map((s) => ({ ...s, status: `${s.title}を進めている` })) }, { now: before })
+  assert.deepEqual(based.errors, [])
+  // 最初に読む時刻だけ境目の前にし、2 回目からは日付が変わったことにする（t3 の確かめる日が来て、控えと事実が食い違う）。
+  const reads = [before]
+  t.mock.method(Date, 'now', () => reads.shift() ?? Date.parse('2026-11-22T00:00:00+09:00'))
+  const r = applyChange(based.next!, {})
+  assert.deepEqual(r.errors, [])
+  assert.equal(reads.length, 0)
+})
+
 test('状況の文の古さ（R204・Astra 3 の重大 1）: 元の事実が変わった仕事は、同じ書き込みで status を別の文に書き直す。渡さない・同じ文は断り、書き直せば控えを押し直す', () => {
   const c = factsLedger()
   const t3 = structuredClone(c.tasks.find((t) => t.id === 't3')!)
@@ -740,11 +754,11 @@ test('済にしたら同じ仕事を見直す（R204・Astra 3 の重大 2）: �
   const t1 = { ...structuredClone(c.tasks.find((t) => t.id === 't1')!), state: 'ok' as const, next: '' }
   const s1 = { ...structuredClone(c.streams.find((s) => s.id === 's1')!), status: '並べ替えと絞り込みは済んだ。件数表示に入る' }
   // worker は worker_done を返して終わっている（t168 の検査を通す）。
-  const close = [[], undefined, {}, {}, { close: { 'ctx_aoba_list/task_aoba_list': { dispatch: 'ctx_aoba_list', fact: { state: 'succeeded', liveness: 'exited' } } } }] as const
-  assert.match(applyChange(c, { tasks: [t1], streams: [s1] }, ...close).errors.join('\n'), /t1「.+」が済になった。前提が変わったかを見直す: t5「一覧の件数表示」（次: t1 の並べ替えに合わせて件数を出す）/)
-  assert.deepEqual(applyChange(c, { tasks: [t1], streams: [s1], unaffected: ['t5'] }, ...close).errors, [])
+  const close = { close: { 'ctx_aoba_list/task_aoba_list': { dispatch: 'ctx_aoba_list', fact: { state: 'succeeded', liveness: 'exited' } } } } as const
+  assert.match(applyChange(c, { tasks: [t1], streams: [s1] }, close).errors.join('\n'), /t1「.+」が済になった。前提が変わったかを見直す: t5「一覧の件数表示」（次: t1 の並べ替えに合わせて件数を出す）/)
+  assert.deepEqual(applyChange(c, { tasks: [t1], streams: [s1], unaffected: ['t5'] }, close).errors, [])
   const t5 = { ...structuredClone(c.tasks.find((t) => t.id === 't5')!), next: '並べ替えの結果の件数を出す' }
-  assert.deepEqual(applyChange(c, { tasks: [t1, t5], streams: [s1] }, ...close).errors, [])
+  assert.deepEqual(applyChange(c, { tasks: [t1, t5], streams: [s1] }, close).errors, [])
 })
 
 test('migrate-facts（R204）: 古い欄を読み込みと同じ規則で読み替え、済のタスクの next を空にし、facts_since を書く。カードは触らず控えは押さない。--write は元を cockpit.v3.json に残す', async () => {
@@ -806,8 +820,8 @@ test('仕分けと待ち（Astra 4 の中 2）: 確認の承認で済になっ�
   c.cards.push({ id: 'v9', rev: 1, kind: 'review', state: 'done', resolved_by: 'user', resolved_at: '2026-11-21T09:30:00+09:00', title: '見て', tasks: ['t3'] })
   const log = { ops: [{ op_id: 9, at: '2026-11-21T00:30:00.000Z', item_id: 'v9', item_rev: 1, type: 'accept' as const }] }
   const ch = { intake: { through: 'u2', none: ['u1', 'u2'] } }
-  assert.match(applyChange(c, ch, utter).errors.join('\n'), /開いた待ち t3/)
-  assert.deepEqual(applyChange(c, ch, utter, log).errors, [])
+  assert.match(applyChange(c, ch, { utterances: utter }).errors.join('\n'), /開いた待ち t3/)
+  assert.deepEqual(applyChange(c, ch, { utterances: utter, log }).errors, [])
 })
 
 test('仕事の形と担当・worker（t159）: 形の無い仕事は書けず、形を決める前にタスク・担当を結べない。一緒に作る仕事は担当なしで残せず、担当の受け取りをタスクの worker に書けない', () => {
@@ -853,7 +867,7 @@ test('済んだ仕事に worker と担当を残さない（R240・t168）: 済�
   const done = { ...structuredClone(t1), state: 'ok' as const, next: '' }
   const fact = (state: string, liveness: string, dispatch = 'ctx_aoba_list') => ({ dispatch, fact: { state, liveness } })
   const closeO2 = { owners: [{ ...o2, state: 'done' as const }] }
-  const run = (cc: Cockpit, ch: unknown, close: Record<string, unknown>) => applyChange(cc, ch, [], undefined, {}, {}, { close: close as never }).errors
+  const run = (cc: Cockpit, ch: unknown, close: Record<string, unknown>) => applyChange(cc, ch, { close: close as never }).errors
   assert.deepEqual(closeTargets(c, { tasks: [done] }), [{ key: W1, worker: t1.worker }])
   // 変更の行から worker を消しても、元の行の worker を確かめる（記録を消して検査を抜けさせない）。
   assert.deepEqual(closeTargets(c, { tasks: [{ ...done, worker: undefined }] }).map((x) => x.key), [W1])
@@ -869,7 +883,7 @@ test('済んだ仕事に worker と担当を残さない（R240・t168）: 済�
   for (const close of [fact('succeeded', 'live'), fact('stopped', 'exited'), fact('ready', 'exited'), { fact: null }])
     assert.deepEqual(run(c, { tasks: [done], ...closeO2 }, { [W1]: close }), [], JSON.stringify(close))
   const ok = { [W1]: fact('succeeded', 'unverifiable') }
-  const written = applyChange(c, { tasks: [done], ...closeO2 }, [], undefined, {}, {}, { close: ok })
+  const written = applyChange(c, { tasks: [done], ...closeO2 }, { close: ok })
   assert.deepEqual(written.next!.tasks.find((t) => t.id === 't1')!.worker, t1.worker, '終わった worker の記録は履歴として残す')
   // 同じ id の行が並べば後の行を見る（書くのは後の行）。
   assert.match(run(c, { tasks: [{ ...structuredClone(t1) }, done], ...closeO2 }, { [W1]: fact('ready', 'live') }).join('\n'), /タスク t1: worker の Dispatch ctx_aoba_list がまだ動いている/)
