@@ -3,6 +3,8 @@
 worktree-flow skill の SKILL.md から分けた細部。worker の作業が sandbox で止まったとき、worker に Codex・顧客の SharePoint・Neon を使わせる brief を書くとき、DB・dev サーバー・ブラウザ・録画で確かめる worker を立てるときに読む。sandbox が何をなぜ止めるかと、settings.worker.json を直すときの内容は agent-harness の docs/worker-sandbox.md にある。
 
 ## どの設定で立てるか
+worker の既定は codex（GPT-6.3 Astra）。次の設定は `--agent claude` のときだけ使える。
+
 | | 既定（settings.worker.json） | 検証用（settings.worker.verify.json） |
 |---|---|---|
 | 使う作業 | コードを書く・テストを実行する・調べる | DB・dev サーバー・ブラウザ・録画で確かめる作業（画面の確認・E2E・demo-record・DB を使うテスト） |
@@ -11,7 +13,7 @@ worktree-flow skill の SKILL.md から分けた細部。worker の作業が san
 | docker | 使えない | 使えない（docker compose が要る検証は窓口か担当が sandbox の外で実行する） |
 | 秘密の読み取り・外への通信・Slack の送信 | 閉じている | 既定と同じ |
 
-- 検証用で立てる: `orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --settings ~/.config/nix-darwin/claude/settings.worker.verify.json`。`--settings` を付けなければ既定（`$ORCA_WORKER_SETTINGS`）になる。設定は claude の worker だけが読むので、`--cockpit-task` で立てるときは `--agent claude` も付ける（省くと任せる仕事は codex になり、道具が `--settings` を断る）
+- 検証用で立てる例は `orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --agent claude --settings ~/.config/nix-darwin/claude/settings.worker.verify.json`。`--agent claude` で `--settings` を省くと `$ORCA_WORKER_SETTINGS` を使う
 - brief には、使う道具の決まり（下の各節）をそのまま写す。worker はこの文書を読まない
 - worker では Notion・Gmail などの MCP と claude.ai のコネクタを止めてある（使えるのは Slack の読み取りと Claude in Chrome）。それらの中身が要る作業は、brief に本文を貼って渡す
 - sandbox で止まったときの決まりは、orca-launch が references/worker-rules.md を brief の先頭に足して渡す（brief に手で書かない）。止まった操作の記録の読み方は、docs/worker-sandbox.md の「止まった操作の記録」にある

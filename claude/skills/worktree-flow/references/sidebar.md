@@ -18,7 +18,7 @@ worktree-flow skill の SKILL.md から分けた細部。worker と担当を立�
 - 確認依頼（カード）は必ずどれかの仕事に入れる
 
 ## worker を立てるとき
-操縦席のあるワークスペースの窓口は、worker を `orca-launch --cockpit-task <タスクの id>` で立てる。担当は帳簿を持たないので、SKILL.md の「worker を立てる（窓口か担当）」にある担当の書き方（`--title "<タスクの題>"`・`--run`・仕事の形に合わせた `--agent`）で立てる。
+操縦席のあるワークスペースの窓口は、worker を `orca-launch --cockpit-task <タスクの id>` で立てる。担当は帳簿を持たないので、SKILL.md の「worker を立てる（窓口か担当）」にある担当の書き方（`--title "<タスクの題>"`・`--run`。既定は codex）で立てる。
 
 ```bash
 orca-launch --worktree id:<worktree id> --cockpit-task t69 --spec-file <brief>

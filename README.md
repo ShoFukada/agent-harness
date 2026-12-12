@@ -61,7 +61,7 @@ Orca で複数のコーディングエージェントを並べて動かすとき
 | 道具 | できること |
 |---|---|
 | 操縦席（`orca/plugins/cockpit`） | 全案件で自分の番のもの（判断・許可・送信前など）を、期限順の1列に並べる画面。押した操作は窓口に届き、迷うものは仕事の担当のチャットへ渡せる |
-| orca-launch（`bin/orca-launch`） | worker（別の worktree の端末で動く Claude Code・Codex・agy）を、worker 用の設定で立ち上げ、指示を Orca の orchestration の Task として渡す。agent を省くと操縦席のタスクの仕事の形で決める（任せる仕事は Codex、一緒に作る仕事は agy、タスクが無ければ Claude Code。Claude Code は Orca で今選ばれている席で動く） |
+| orca-launch（`bin/orca-launch`） | worker（別の worktree の端末で動く Claude Code・Codex・agy）を、worker 用の設定で立ち上げ、指示を Orca の orchestration の Task として渡す。worker の既定は Codex（GPT-6.3 Astra）。担当（`--lead`）の既定は一緒に作る仕事なら agy（Gemini 4 Carbon）、任せる仕事なら Claude Code |
 | stallwatch（`bin/stallwatch`） | Orca の監視外で止まったもの（Orca そのもの・各ワークスペースのメイン・操縦席の窓・launchd の定時ジョブ）を数分おきに見て、macOS の通知と操縦席の窓の上の帯に出す。モデルは呼ばない |
 | worktree-sweep（`bin/worktree-sweep`） | 取り込み済みで使い終わった worker・担当の worktree を毎晩消し、取り込むか捨てるかを人が決めるものを一覧にする。モデルは呼ばない |
 | account-failover（`bin/account-failover`） | 今の Claude の席が利用枠の上限に達したら、優先度が高く空いている席へ切り替え、Orca の中で動く claude（端末・チャット）を全部、同じ枠のまま切り替え先の席へ移す。全部の席が上限なら、利用枠が戻る時刻を知らせる。モデルは呼ばない |
@@ -89,7 +89,7 @@ macOS、Orca 1.4.259 以降、Node 24 以降、Python 3.9 以降を前提とし�
    ```sh
    git clone https://github.com/<owner>/agent-harness ~/.config/agent-harness
    ```
-2. `orca-launch` を PATH に通し、worker に付ける Claude Code 設定のパスを `ORCA_WORKER_SETTINGS` に入れる（無ければ設定を付けずに起動する）。どの worker にも渡す決まりの文言は `claude/skills/worktree-flow/references/worker-rules.md` にある（orca-launch が brief の先頭に足す。無ければ立てずに断る）
+2. `orca-launch` を PATH に通し、Claude Code の worker に付ける設定のパスを `ORCA_WORKER_SETTINGS` に入れる（無ければ設定を付けずに起動する）。どの worker にも渡す決まりの文言は `claude/skills/worktree-flow/references/worker-rules.md` にある（orca-launch が brief の先頭に足す。無ければ立てずに断る）
    ```sh
    ln -s ~/.config/agent-harness/bin/orca-launch ~/.local/bin/orca-launch
    export ORCA_WORKER_SETTINGS=~/.claude/settings.worker.json

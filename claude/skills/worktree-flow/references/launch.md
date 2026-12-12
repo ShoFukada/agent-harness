@@ -14,20 +14,18 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 - `--cockpit-task <タスクの id>` を指定したときは、ワークスペースの cockpit.json から、そのタスクを `tasks[]` に持つ依頼の完了条件（依頼の id・番号・本文）を brief の末尾に足して渡す。brief に手で書いた完了条件と食い違ったら、cockpit.json 側を正とする
 
 ## codex と agy の worker
-- 深田の決定（R288）で、コードを書く worker と任せる仕事の作業は GPT-6.3 Astra（`codex`）、一緒に作る仕事の worker は Gemini 4 Carbon（`antigravity`）で立てる
-- `--agent` を省くと、`--cockpit-task` のタスクの仕事の形（`streams[].form`）で決まる: `delegate` は `codex`、`cowork` は `antigravity`。`--cockpit-task` が無い（`--title` で立てる）ときは `claude`。`--agent` を渡せばそれに従い、既定のモデルは決まった agent のもの（claude は `opus`）を引く。担当（`--lead`）の既定は `claude` のまま
-- 担当は帳簿を持たず `--title` で立てるので、既定は `claude` になる。R288 に合わせて、任せる仕事の担当は `--agent codex`、一緒に作る仕事の担当は `--agent antigravity` を付ける
+- worker は仕事の形によらず既定で `codex`（GPT-6.3 Astra）で立てる（R294）。窓口の `--cockpit-task`、担当の `--title` と `--run`、操縦席の無い場所の `--title` で共通。`--agent`・`--model` を明示すればその指定を使う
 - 受け取りの JSON の `agent` に立てた agent が出る。`--settings` は claude だけが読むので、codex と agy に渡すと何も起こさずに断る（検証用の設定を黙って落とさない）。検証用の設定で立てるときは `--agent claude` を付ける
 - codex は `codex --model gpt-6.3-astra --sandbox workspace-write --ask-for-approval never` で起動する
   - 書けるのは worktree の中と一時フォルダ、commit に要る git の置き場所（worktree の gitdir と共有の `objects`・`refs`・`logs`）だけ。`.git/hooks` と `.git/config` とホーム（`~/.codex/config.toml` が書ける場所にしている `~/.claude` も `writable_roots=[]` で外す）には書けない（2026-12-12 に `Operation not permitted` で断るのを確かめた）
   - 共有の `.git` の直下のファイル（`packed-refs` など）には書けない。2026-12-12 の試しでは、`git commit` が `Unable to create '.../.git/packed-refs.lock': Operation not permitted` と出しながら exit 0 で commit を作り、ブランチの ref も正しく進んだ（loose の ref に書くため）。packed-refs を書き換える操作（packed のブランチを消す・`git pack-refs`）は通らない。worker は commit までなので困らない
-  - 本線（リポジトリのルートの worktree）には立てない。本線では gitdir が共有の `.git` そのもので、commit を許すと hooks・config ごと書けるため。子の worktree を作って立てる。`--agent` を省いて仕事の形から codex になったときは、断りの文に「任せる仕事の既定の codex にした」と出る
+  - 本線（リポジトリのルートの worktree）には立てない。本線では gitdir が共有の `.git` そのもので、commit を許すと hooks・config ごと書けるため。子の worktree を作って立てる
   - `--ask-for-approval never` は、sandbox で止まった操作を人に聞かずにモデルへ返す（端末で許可を待って止まらない。worker-rules.md の「sandbox を迂回しない」と同じ形）
   - ネットワークは開けている（`sandbox_workspace_write.network_access=true`）。worker は `orca` の CLI で Orca の unix socket に話し、codex の sandbox はネットワークを切ると unix socket も断るため。Claude の worker の許可リスト（github・npm・pypi など）より広い
   - リポジトリのルートの信頼を、起動のたびに `-c projects={...}` で渡す。`--sandbox` を渡しても codex は信頼の画面を出し、答えを `~/.codex/config.toml` に書く。そのファイルは nix の symlink なので、画面で答えると symlink を普通のファイルに置き換えてしまう
   - モデルは `--model` で替えられる（`-- -m <モデル>` の前の呼び方も通る）。`--` のあとは codex の引数に足す。`--add-dir`・`-c` などを足すと sandbox は広がるので、足すのは呼ぶ人の判断
 - agy は `agy --model gemini-4-carbon-high --dangerously-skip-permissions --settings '{"trustedWorkspaces": ["<worktree>"]}'` で起動する
-  - モデルは一緒に作る仕事の worker の既定の Gemini 4 Carbon（R288）。許可の扱いは Orca が担当を起こすときと同じ（確認を出さず、危険な操作は agy の hook が止める）。sandbox は付かない
+  - `--agent antigravity` を指定した worker の既定は Gemini 4 Carbon。許可の扱いは Orca が担当を起こすときと同じ（確認を出さず、危険な操作は agy の hook が止める）。sandbox は付かない
   - agy は worktree ごとに信頼を聞き、答えを `~/.gemini/antigravity-cli/settings.json` に貯める。`--settings` はその起動だけで保存しないので、worktree を消しても記録が残らない
   - `--model`・`-model`（`--` のあとも含む）に Gemini 以外を渡すと、何も起こさずに断る（R108）
   - `agy_launch.py` の `neon_home` は通さない。通すと `~/.gemini/config/hooks.json` が隠れ、Orca に状態を送る hook と安全の hook が動かない
@@ -45,11 +43,9 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 - 立てる（窓口のワークスペースの root から）:
   ```bash
   orca-launch --lead <仕事の id> --name <slug>-lead --spec-file <brief>
-  # 一緒に作る仕事の担当は Gemini（agy）で立てる（R245）
-  orca-launch --lead <仕事の id> --name <slug>-lead --spec-file <brief> --agent antigravity
   ```
   - 道具が、窓口の子の worktree（new-child）に担当を立て、表示名とチャットの題を「<形>｜<仕事の題>」にする（頭は仕事の形から。references/sidebar.md の仕事の行）。形を手で打たない。形の無い仕事・見張る仕事には立てない。担当の立て直し（`--replace`）と、形を変えながら立てる（`--form`）ときの書き方は cockpit skill の references/workers.md
-  - `--agent` の既定は `claude`（Orca のチャット、モデル `claude-opus-5-5`）。`--agent antigravity` は `orca orchestration worker-start --agent antigravity --model gemini-4-neon-high` で立てる。担当は Orca のチャットか端末のタブに立ち（どちらかは Orca が決める）、深田はそこで話す。`--model` に Gemini 以外を渡すと断る（agy では Gemini のモデルだけを使う。R108）
+  - 一緒に作る仕事の担当は `antigravity`（agy の `gemini-4-carbon-high`）、任せる仕事の担当は `claude`（`claude-opus-5-5`）で立てる。`--form` を付けたときは変更後の形で選ぶ。`--agent`・`--model` の指定が優先される。任せる仕事で `--agent antigravity` だけを指定すると従来どおり `gemini-4-neon-high` になる。agy では Gemini 以外を断る（R108）。担当は Orca が選んだチャットか端末のタブで深田と話す
   - 道具が出した担当の行（`owner`。チャットなら `session`、端末なら `terminal` と、受け取りの `worker` を持つ）を、立てた直後に 1 回の書き込みでそのまま操縦席の `owners[]` に書く。タスクの `worker` には書かない（書く欄は cockpit skill の references/workers.md）
   - チャットの題をあとで変えるときは `orca chat rename --session <id> --name "<題>"`。id は `orca worktree ps --json` の、そのチャットの `agents[].orcaSessionId`
 - 担当は窓口の子の worktree（担当の居場所。commit はしない）に立つ。窓口と同じ worktree に立てると、操縦席を見つけた窓口用の hook（periodic-reminder・compaction-keep）が担当をメインと見なし、操縦席の更新を求め、圧縮のあとに担当の送信を止めてしまう。Orca の worker-start には環境変数を渡す手段が無いので、居場所で分ける（操縦席は git に入れないため、子の worktree には無い）
@@ -75,8 +71,8 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 - Orca のプラグイン（`orca/plugins/<name>/` など）を触る worker の brief には、下の「Orca のプラグインを触る worker」の決まりを書く
 
 ## worker の設定
-- worker は settings.worker.json（窓口だけで使う MCP を止め、Claude Code の sandbox を有効にした設定）で動く。sandbox で止まったときの決まりは orca-launch が brief に足す（references/worker-rules.md）
-- DB（PostgreSQL）・dev サーバー・ブラウザ・録画で確かめる作業は、検証用の設定（`--agent claude --settings ~/.config/nix-darwin/claude/settings.worker.verify.json`。既定の設定に PostgreSQL の起動を足したもの）で立てる。設定は claude だけが読むので、任せる仕事のタスクでも `--agent claude` を付ける。Codex・顧客の SharePoint・Neon を worker に使わせるときの呼び方、Playwright と dev サーバーの決まりは references/worker-env.md にある
+- `--agent claude` の worker は settings.worker.json（窓口だけで使う MCP を止め、Claude Code の sandbox を有効にした設定）で動く。sandbox で止まったときの決まりは orca-launch が brief に足す（references/worker-rules.md）
+- DB（PostgreSQL）・dev サーバー・ブラウザ・録画で確かめる作業は、検証用の設定（`--agent claude --settings ~/.config/nix-darwin/claude/settings.worker.verify.json`。既定の設定に PostgreSQL の起動を足したもの）で立てる。設定は claude だけが読むので、仕事の形によらず `--agent claude` を付ける。Codex・顧客の SharePoint・Neon を worker に使わせるときの呼び方、Playwright と dev サーバーの決まりは references/worker-env.md にある
 
 ## Orca のプラグインを触る worker
 - `orca plugin dev load` / `dev watch` で読み込むと、同じ名前の本物のプラグイン（操縦席なら `local.cockpit`）を置き換える。読み込み元の worktree を消すとプラグインの worker が止まり、元に戻った本物は承認待ちになる（操縦席の窓が Orca の前面に合わせて切り替わらなくなる）
