@@ -37,7 +37,8 @@ export function pick(c: Ctx, k: string, optionId: string): void {
   c.ui.picked[k] = optionId
   c.ui.otherOpen[k] = false
   c.draw()
-  c.app.querySelector<HTMLButtonElement>(`[data-strip="${cssEsc(k)}"] [data-act="decide"]`)?.focus()
+  // 確定のボタンはパネルも窓も actsHtml が描くので、票の鍵（data-key）で引く。票の枠（data-strip）はパネルにしかない。
+  c.app.querySelector<HTMLButtonElement>(`[data-act="decide"][data-key="${cssEsc(k)}"]`)?.focus()
 }
 
 export function select(c: Ctx, k: string | undefined): void {
