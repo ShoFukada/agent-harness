@@ -42,7 +42,7 @@ worktree の中身を書くのは、その worktree のターミナルで動く�
 | 役 | 何をするか | 立て方 | coordinator |
 |---|---|---|---|
 | 窓口 | 深田の窓口と操縦席。依頼を受け、担当を立てるか自分で片付ける | ワークスペースのメイン（深田が開く） | 担当と、自分で立てた worker の coordinator |
-| 担当 | 1 つの仕事を終わりまで受け持つ。深田と直接話し、自分の worker を立てて結果を確かめ、窓口に返す | 窓口が `orca-launch --lead` で Orca のチャットに立てる（references/launch.md） | 自分の worker の coordinator。自分は窓口の worker |
+| 担当 | 1 つの仕事を終わりまで受け持つ。深田と直接話し、自分の worker を立てて結果を確かめ、窓口に返す | 窓口が `orca-launch --lead` で Orca のチャットか端末に立てる（references/launch.md） | 自分の worker の coordinator。自分は窓口の worker |
 | worker | 1 つの worktree でコードを書く | 窓口か担当が `orca-launch` で立てる | なし（coordinator に worker_done・ask で返す） |
 
 - 1 日を超える仕事と、顧客向けに深田と一緒に作る仕事には担当を立てる。小さい依頼は窓口が片付ける（自分で直すか、worker を 1 本立てる）。操縦席のある窓口は、先に仕事の形を決めてタスクを帳簿に書き、`orca-launch --cockpit-task` で立てる（`--title` だけの起動は道具が断る）。一緒に作る仕事（`cowork`）の作業は、worker を立てずに担当へ `send` で渡す
@@ -53,18 +53,17 @@ worktree の中身を書くのは、その worktree のターミナルで動く�
 
 ## worker を立てる（窓口か担当）
 ```bash
-orca-launch --worktree id:<worktree id> --cockpit-task <操縦席のタスクの id> --spec-file <brief>   # 操縦席のあるワークスペースの窓口（agent は仕事の形で決まる）
-orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --run <担当の Run> --agent codex         # 任せる仕事の担当
-orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --run <担当の Run> --agent antigravity   # 一緒に作る仕事の担当
-orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief>           # 操縦席の無いところ（claude）
+orca-launch --worktree id:<worktree id> --cockpit-task <操縦席のタスクの id> --spec-file <brief>   # 操縦席のあるワークスペースの窓口
+orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief> --run <担当の Run>   # 担当
+orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief>           # 操縦席の無いところ
 orca-launch --worktree id:<worktree id> --cockpit-task <タスクの id> --spec-file <brief> --agent claude --settings ~/.config/nix-darwin/claude/settings.worker.verify.json   # 検証用（DB・dev サーバー・ブラウザ・録画）
 ```
 - 担当が立てるときは、`orca-launch` に `--run <担当の Run>`（担当が仕事を始めたときに作った Run。roles/lead.md）を付ける。表示名は `--title "<タスクの題>"` で付ける。worker の worktree の親は、作ったときの記録を使い、無ければ `orca-launch` が立てる人の worktree（`$ORCA_WORKTREE_ID`）にする（`orca worktree create` は、Orca の環境変数か cwd から立てる人の worktree を親に推定する。別のリポジトリでも付く）
 - 操縦席のあるワークスペースの窓口は `--cockpit-task` で立てる。表示名・comment・親の worktree を操縦席のタスクと仕事からそろえる（references/sidebar.md）
-- `--agent` を省くと、`--cockpit-task` のタスクの仕事の形で決まる（深田の決定 R288）。任せる仕事（`delegate`）は `codex`（GPT-6.3 Astra）、一緒に作る仕事（`cowork`）は `antigravity`（Gemini 4 Carbon）。`--cockpit-task` が無い（`--title` で立てる）ときは `claude` なので、担当は自分の仕事の形に合わせて `--agent` を付ける。`--agent` を渡せばそれに従う。受け取りの JSON の `agent` に、立てた agent が出る
-- codex は本線（リポジトリのルートの worktree）には立てられないので、任せる仕事の worker は子の worktree に立てる。`--settings`（検証用の設定など）は claude だけが読むので、codex と agy に渡すと道具が断る。DB・dev サーバー・ブラウザで確かめる worker は `--agent claude` で立てる
+- worker は仕事の形や `--cockpit-task` の有無によらず、既定で `codex`（GPT-6.3 Astra）で立てる（R294）。`--agent`・`--model` を指定したときはその指定が優先される。受け取りの JSON の `agent` に、立てた agent が出る
+- codex は本線（リポジトリのルートの worktree）には立てられないので、worker は子の worktree に立てる。`--settings`（検証用の設定など）は claude だけが読むので、codex と agy に渡すと道具が断る。DB・dev サーバー・ブラウザで確かめる worker は `--agent claude` で立てる
 - 起動の形・sandbox・信頼の渡し方は references/launch.md の「codex と agy の worker」。ほかの組み合わせ（`--cockpit-task`・`--run`・`--keep-open`）は agent によらず同じに使える
-- `orca-launch` は、worker 用の設定で claude（または codex・agy）を起動した端末を作り、表示名・状態・親をそろえ、入力待ちになってから brief を Task として渡す。表示名が上限（references/sidebar.md）を超えるときは何も起動せずに断るので、題を短くして打ち直す（中でしていることと出力は references/launch.md の「orca-launch がすること」）
+- `orca-launch` は、worker 用の設定で codex（または claude・agy）を起動した端末を作り、表示名・状態・親をそろえ、入力待ちになってから brief を Task として渡す。表示名が上限（references/sidebar.md）を超えるときは何も起動せずに断るので、題を短くして打ち直す（中でしていることと出力は references/launch.md の「orca-launch がすること」）
 - どの worker にも渡す決まり（操縦席を書かない・sandbox で止まったら・途中経過を送らない・従量課金の LLM の許可）については、`orca-launch` が references/worker-rules.md を brief の先頭に足す。brief に手で書かない（文言を直すときは worker-rules.md だけを直す）
 - 確認の画面（初めてのリポジトリの信頼確認など）や時間切れで止まったら、Task を渡さずに exit 非 0 で終了する。片付け方は references/launch.md の「確認の画面で止まったとき」
 - `orca orchestration worker-start --agent claude` で worker を立てない。起動コマンドを指定できず、worker 用の設定（sandbox）が付かない
@@ -73,6 +72,7 @@ orca-launch --worktree id:<worktree id> --cockpit-task <タスクの id> --spec-
 - brief の書き方（文脈の圧縮・所有の 1 文）は references/launch.md の「brief の書き方」、worker 用の設定と検証用の設定は同じファイルの「worker の設定」、Orca のプラグインを触る worker の決まりは「Orca のプラグインを触る worker」
 
 ## 担当を立てる・知らせ
+- 担当の既定は一緒に作る仕事（`cowork`）なら agy の Gemini 4 Carbon、任せる仕事（`delegate`）なら Claude
 - 担当の立て方（brief・`orca-launch --lead`・続きの渡し方）は references/launch.md の「担当を立てる（窓口）」
 - 知らせは `orca orchestration send` の 1 本にそろえる（R191）。宛先ごとの `--to`・送り主・`orca terminal send` を使う例外は references/notify.md の「知らせの経路」、届いた `worker_done`・`question`・`escalation` への対応は同じファイルの「知らせを受ける（coordinator）」
 - 知らせは Orca に起こされて受ける。見張りのスクリプト・`check` の繰り返し・`terminal read` のポーリングはしない

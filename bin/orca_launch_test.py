@@ -128,7 +128,7 @@ class LaunchTest(unittest.TestCase):
             return [json.loads(l) for l in fh]
 
     def test_starts_with_account_model_settings(self):
-        r = self.run_launch("--keep-open")
+        r = self.run_launch("--agent", "claude", "--keep-open")
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         cmd = create[create.index("--command") + 1]
@@ -392,7 +392,7 @@ class LaunchTest(unittest.TestCase):
     def test_follows_the_seat_orca_has_selected(self):
         # 席を切り替えた直後で、まだ古い席で動いている担当（CLAUDE_CONFIG_DIR は古い席）から立てても、新しい席で起動する。
         accounts = {"activeAccountId": "b", "accounts": [{"id": "a", "home": self.cfg}, {"id": "b", "home": "/p/b/home"}]}
-        r = self.run_launch(FAKE_ACCOUNTS=json.dumps(accounts))
+        r = self.run_launch("--agent", "claude", FAKE_ACCOUNTS=json.dumps(accounts))
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         self.assertTrue(create[create.index("--command") + 1].startswith("env CLAUDE_CONFIG_DIR=/p/b/home ORCA_WORKER_SETTINGS=/s/worker.json claude "))
@@ -406,26 +406,26 @@ class LaunchTest(unittest.TestCase):
 
     def test_given_settings_reach_helper_bins_over_the_default(self):
         # claude/bin の入口は denyRead を $ORCA_WORKER_SETTINGS から読むので、選んだ設定を --settings と同じ絶対パスで渡す
-        cmd = self.launch_command("--settings", "~/verify.json")
+        cmd = self.launch_command("--agent", "claude", "--settings", "~/verify.json")
         given = os.path.join(self.tmp, "verify.json")
         self.assertIn("ORCA_WORKER_SETTINGS=%s claude --model opus --settings %s" % (given, given), cmd)
         self.assertNotIn("/s/worker.json", cmd)
 
     def test_given_settings_reach_helper_bins_without_the_default(self):
         env = {k: v for k, v in self.env.items() if k != "ORCA_WORKER_SETTINGS"}
-        cmd = self.launch_command("--settings", "/s/verify.json", env=env)
+        cmd = self.launch_command("--agent", "claude", "--settings", "/s/verify.json", env=env)
         self.assertIn("ORCA_WORKER_SETTINGS=/s/verify.json claude --model opus --settings /s/verify.json", cmd)
 
     def test_seat_switched_while_starting_closes_the_terminal(self):
         a = {"activeAccountId": "a", "accounts": [{"id": "a", "home": "/p/a/home"}, {"id": "b", "home": "/p/b/home"}]}
-        r = self.run_launch(FAKE_ACCOUNTS=json.dumps(a), FAKE_ACCOUNTS_LATER=json.dumps(dict(a, activeAccountId="b")))
+        r = self.run_launch("--agent", "claude", FAKE_ACCOUNTS=json.dumps(a), FAKE_ACCOUNTS_LATER=json.dumps(dict(a, activeAccountId="b")))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("席が切り替わった", r.stderr)
         self.assertTrue(any(x[:2] == ["terminal", "close"] for x in self.calls()))
         self.assertFalse(any(x[:2] == ["orchestration", "worker-start"] for x in self.calls()))
 
     def test_system_default_seat_sets_no_config_dir(self):
-        r = self.run_launch(FAKE_ACCOUNTS=json.dumps({"activeAccountId": None, "accounts": [{"id": "a", "home": self.cfg}]}))
+        r = self.run_launch("--agent", "claude", FAKE_ACCOUNTS=json.dumps({"activeAccountId": None, "accounts": [{"id": "a", "home": self.cfg}]}))
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         cmd = create[create.index("--command") + 1]
@@ -448,7 +448,7 @@ class LaunchTest(unittest.TestCase):
         accounts = {"activeAccountId": "c", "accounts": [{"id": "c", "home": "/p/c/home", "email": "seat-c@example.com"}]}
         screen = ["● 前の会話の続き: Do you trust の話をした", "", "Accessing workspace:", "/w/failover-fix",
                   "Quick safety check: Is this a project you created or one you trust?", "❯ 1. Yes, I trust this folder", "  2. No, exit"]
-        r = self.run_launch(FAKE_ACCOUNTS=json.dumps(accounts), FAKE_BLOCKED="agent-trust-workspace", FAKE_SCREEN=json.dumps(screen))
+        r = self.run_launch("--agent", "claude", FAKE_ACCOUNTS=json.dumps(accounts), FAKE_BLOCKED="agent-trust-workspace", FAKE_SCREEN=json.dumps(screen))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("席 seat-c@example.com の端末 term_x が「フォルダを信頼するかの確認", r.stderr)
         self.assertIn("  | ❯ 1. Yes, I trust this folder", r.stderr)
@@ -465,7 +465,7 @@ class LaunchTest(unittest.TestCase):
         accounts = {"activeAccountId": "c", "accounts": [{"id": "c", "home": "/p/c/home", "email": "seat-c@example.com"}]}
         screen = ["Auto mode lets Claude handle permission prompts automatically.", "❯ Yes, set auto mode as my default permission mode",
                   "  No, keep bypass permissions"]
-        r = self.run_launch(FAKE_ACCOUNTS=json.dumps(accounts), FAKE_SCREEN=json.dumps(screen))
+        r = self.run_launch("--agent", "claude", FAKE_ACCOUNTS=json.dumps(accounts), FAKE_SCREEN=json.dumps(screen))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("席 seat-c@example.com の端末 term_x が「auto mode を既定にするかの確認」で止まっている", r.stderr)
         self.assertFalse(any(x[:2] == ["orchestration", "worker-start"] for x in self.calls()))
@@ -538,6 +538,8 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
         self.assertEqual(start[start.index("--display-name") + 1], "%s｜操縦席の窓" % ol.form_heads()["cowork"])
+        self.assertEqual(start[start.index("--agent") + 1], "antigravity")
+        self.assertEqual(start[start.index("--model") + 1], "gemini-4-carbon-high")
         self.assertEqual(json.loads(r.stdout)["stream"], {"id": "s1", "title": "操縦席の窓", "form": "cowork"})
         r = self.run_lead(os.path.join(self.tmp, "root"), "--replace", "o9")
         self.assertIn("開いた担当 o9 がいない", r.stderr)
@@ -718,17 +720,39 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(start[start.index("--task-title") + 1], name)
         self.assertEqual(start[start.index("--worktree") + 1], "new-child")
         self.assertEqual(start[start.index("--name") + 1], "win-lead")
-        self.assertEqual(start[start.index("--model") + 1], ol.LEAD_MODEL)
+        self.assertEqual(start[start.index("--agent") + 1], "antigravity")
+        self.assertEqual(start[start.index("--model") + 1], "gemini-4-carbon-high")
         self.assertEqual(self.spec_text(), "brief", "担当の brief に worker の決まりを足さない")
-        self.assertEqual(json.loads(r.stdout)["owner"], {"id": "o4", "title": "操縦席の窓", "stream": "s1", "agent": "claude", "session": "sess_new",
+        self.assertEqual(json.loads(r.stdout)["owner"], {"id": "o4", "title": "操縦席の窓", "stream": "s1", "agent": "antigravity", "session": "sess_new",
                                                          "worker": {"run_id": "run_1", "task_id": "task_1"}, "state": "open"})
+
+    def test_delegate_lead_defaults_to_claude(self):
+        r = self.run_lead(self.cockpit([]))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
+        self.assertEqual(start[start.index("--agent") + 1], "claude")
+        self.assertEqual(start[start.index("--model") + 1], "claude-opus-5-5")
+
+    def test_delegate_lead_keeps_neon_for_explicit_antigravity(self):
+        r = self.run_lead(self.cockpit([]), "--agent", "antigravity")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
+        self.assertEqual(start[start.index("--agent") + 1], "antigravity")
+        self.assertEqual(start[start.index("--model") + 1], "gemini-4-neon-high")
+
+    def test_cowork_lead_accepts_explicit_claude(self):
+        r = self.run_lead(self.cockpit([], form="cowork"), "--agent", "claude")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
+        self.assertEqual(start[start.index("--agent") + 1], "claude")
+        self.assertEqual(start[start.index("--model") + 1], ol.LEAD_MODEL)
 
     def test_gemini_lead_starts_in_a_terminal_and_writes_the_terminal(self):
         # Orca が agy を端末で開いたときは、担当の行に session ではなく端末の handle を書く。
         root = self.cockpit([], form="cowork")
         show = {"terminalResource": {"endpointIncarnation": "repo::/lead", "terminalHandle": "term_g"}}
         r = subprocess.run([sys.executable, self.launch, "--lead", "s1", "--name", "win-lead", "--cockpit-root", root, "--spec-file", self.spec,
-                            "--agent", "antigravity"], capture_output=True, text=True, env={**self.env, "FAKE_SHOW": json.dumps(show)}, cwd=self.tmp)
+                            "--model", "gemini-4-neon-high"], capture_output=True, text=True, env={**self.env, "FAKE_SHOW": json.dumps(show)}, cwd=self.tmp)
         self.assertEqual(r.returncode, 0, r.stderr)
         (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
         self.assertEqual(start[start.index("--agent") + 1], "antigravity")
@@ -863,8 +887,7 @@ class LaunchTest(unittest.TestCase):
             argv = argv[next(i for i, x in enumerate(argv[1:], 1) if "=" not in x):]
         return argv[:3], json.loads(r.stdout)["agent"]
 
-    def test_omitted_agent_follows_the_form_of_the_task(self):
-        # R288: 任せる仕事の worker は Astra、一緒に作る仕事の worker は Gemini Carbon。モデルは決まった agent の既定を引く
+    def test_worker_defaults_to_astra_for_both_forms(self):
         r = self.run_cockpit(self.cockpit([]))
         self.assertEqual(self.started_agent(r), (["codex", "--model", "gpt-6.3-astra"], "codex"))
         shutil.rmtree(os.path.join(self.tmp, "root"))
@@ -873,13 +896,16 @@ class LaunchTest(unittest.TestCase):
         r = subprocess.run([sys.executable, self.launch, "--worktree", "path:" + self.wt, "--cockpit-task", "t65", "--cockpit-root", root,
                             "--spec-file", self.spec, "--run", "run_lead"], capture_output=True, text=True,
                            env={**self.env, "ORCA_WORKTREE_ID": "repo::/lead"}, cwd=self.tmp)
-        self.assertEqual(self.started_agent(r), (["agy", "--model", "gemini-4-carbon-high"], "antigravity"))
+        self.assertEqual(self.started_agent(r), (["codex", "--model", "gpt-6.3-astra"], "codex"))
 
-    def test_omitted_agent_without_a_cockpit_task_stays_claude(self):
-        r = self.run_launch()
-        self.assertEqual(self.started_agent(r), (["claude", "--model", "opus"], "claude"))
+    def test_title_worker_defaults_to_astra(self):
+        self.assertEqual(self.started_agent(self.run_launch()), (["codex", "--model", "gpt-6.3-astra"], "codex"))
 
-    def test_given_agent_wins_over_the_form(self):
+    def test_lead_title_worker_defaults_to_astra(self):
+        r = self.run_launch("--run", "run_lead")
+        self.assertEqual(self.started_agent(r), (["codex", "--model", "gpt-6.3-astra"], "codex"))
+
+    def test_given_worker_agent_wins(self):
         for given, head in (("claude", ["claude", "--model", "opus"]), ("antigravity", ["agy", "--model", "gemini-4-carbon-high"])):
             shutil.rmtree(os.path.join(self.tmp, "root"), ignore_errors=True)
             if os.path.exists(self.log):
@@ -898,13 +924,13 @@ class LaunchTest(unittest.TestCase):
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         self.assertIn("--settings /s/verify.json", create[create.index("--command") + 1])
 
-    def test_codex_by_form_on_the_main_worktree_says_why(self):
+    def test_default_codex_on_the_main_worktree_says_why(self):
         main, _, _, _ = self.git_worktree()
         r = subprocess.run([sys.executable, self.launch, "--worktree", "path:" + main, "--cockpit-task", "t65", "--cockpit-root", self.cockpit([]),
                             "--spec-file", self.spec], capture_output=True, text=True, env={**self.env, "FAKE_WT": main}, cwd=self.tmp)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("本線", r.stderr)
-        self.assertIn("任せる仕事の既定の codex にした", r.stderr)
+        self.assertIn("worker は既定で codex", r.stderr)
         self.assertFalse(any(c[:2] in (["terminal", "create"], ["worktree", "set"]) for c in self.calls()))
 
     def test_cockpit_task_unknown(self):
