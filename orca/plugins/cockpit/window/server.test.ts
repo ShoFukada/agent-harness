@@ -1619,7 +1619,7 @@ test('止まった問いを要対応に 1 行で出す: 端末の AskUserQuestio
   assert.doesNotMatch(h, /聞かれていること/)
   // 選択肢のボタンは下の固定の行に置き、開くボタンは枠の補助にする（塗りの主ボタンは 1 画面に 1 つまで）。
   assert.match(h, /答える（聞いた worker に返す）.*選択肢に無い答えを書く/s)
-  assert.match(h, /<div class="dbtn"><div class="acts"><button class="btn" type="button" data-act="answer"[^>]*data-pick="0"[^>]*>配送日の降順にする<\/button><button class="btn" type="button" data-act="answer"[^>]*data-pick="1"[^>]*>登録順のままにする<\/button><button class="btn" type="button" data-act="focus"[^>]*>窓口の端末を開く</)
+  assert.match(h, /<div class="dbtn"><div class="acts"><button class="btn" type="button" data-act="answer"[^>]*data-option="0"[^>]*>配送日の降順にする<\/button><button class="btn" type="button" data-act="answer"[^>]*data-option="1"[^>]*>登録順のままにする<\/button><button class="btn" type="button" data-act="focus"[^>]*>窓口の端末を開く</)
   assert.doesNotMatch(h, /選択肢（窓口に伝える）|答え方/)
   assert.match(h, /<span class="kd">返事待ち<\/span>/)
   const hc = renderWindow(m, { ...newUi(), sel: keyOf(row('キャッシュ')) }, now, (x) => x)
