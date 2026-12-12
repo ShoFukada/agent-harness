@@ -41,6 +41,8 @@ def codex_args(workdir, out_tmp, session):
     args += [
         "--ignore-user-config",
         "-m", MODEL,
+        # --ignore-user-config で config.toml の effort を読まないので、Codex の既定（low）にならないよう同じ値を渡す
+        "-c", 'model_reasoning_effort="high"',
         # ChatGPT のアカウント側の app（サイトの公開・ページの共有・web 検索）は config を読まなくても載るので、機能ごと切る
         *[a for f in DISABLED_FEATURES for a in ("--disable", f)],
         "-c", 'web_search="disabled"',
