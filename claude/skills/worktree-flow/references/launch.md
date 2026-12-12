@@ -9,9 +9,25 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 - worktree の表示名を「作業｜<短い題>」、状態を in-progress にする（呼んだエージェントと同じ worktree に立てるときは変えない）。親は、`--cockpit-task` を指定したときは仕事の担当（いなければ窓口）、それ以外は作成時の記録とし、記録が無ければ立てる人の worktree（`$ORCA_WORKTREE_ID`）にする
 - brief の先頭に references/worker-rules.md を足す（brief に既に入っていれば足さない。ファイルが読めなければ立てずに断る）
 - 入力待ちになるまで待機し、`orca orchestration worker-start --spec-file <brief> --terminal <handle>` で brief を Task として渡す
-- 渡したあと、worker のターンが始まったことを確かめてから受け取りを出す。worker-start の `ready` は送信を確かめていないことがある（受け取りの `turnStart` が `unsupported`。2026-12-06 に 2 本が brief を入力欄に入れたまま 2 時間止まった）。`worker-show` の `liveness` が `live` で `activity` が `working` か `waiting` になるのを 30 秒待ち（`live` だけでは見ない。起動した claude は SessionStart で状態 `done` を送り、Orca はそれを 30 分のあいだ新しい状態と見て `live` にする。2026-12-12 に 2 本が brief を入力欄に入れたまま `live`・`done` で止まり、`turnStarted: true` と出ていた）、ならなければ Enter を 1 回だけ送り直して、もう 30 秒待つ。それでもならなければ、受け取りに `turnStarted: false` を付けて exit 非 0 で止まる。`orca terminal read --terminal <handle> --screen` で入力欄を見て、送るか `orca-launch --stop <Dispatch>` で片付ける。Orca が Enter を控えたとき（画面に確認が出た）は worker-start が `outcome_unknown` で失敗するので、Enter は送らない。codex の worker は確かめない（codex の hook が状態を送るかを確かめていない）
-- 席は`orca account list --agent claude`で読む。システムの既定のログインが選ばれていれば`CLAUDE_CONFIG_DIR`を付けず、Orcaが読めなければ呼んだエージェントの値を使う。入力待ちになった時点で席を読み直し、起動の途中で席が切り替わっていたら、Taskを渡さずに端末を閉じて止まる（その端末はOrca による再起動の対象に入らず、古い席のまま残るため）。その場合は同じ`orca-launch`を打ち直す
+- 渡したあと、worker のターンが始まったことを確かめてから受け取りを出す。worker-start の `ready` は送信を確かめていないことがある（受け取りの `turnStart` が `unsupported`。2026-12-06 に 2 本が brief を入力欄に入れたまま 2 時間止まった）。`worker-show` の `liveness` が `live` で `activity` が `working` か `waiting` になるのを 30 秒待ち（`live` だけでは見ない。起動した claude は SessionStart で状態 `done` を送り、Orca はそれを 30 分のあいだ新しい状態と見て `live` にする。2026-12-12 に 2 本が brief を入力欄に入れたまま `live`・`done` で止まり、`turnStarted: true` と出ていた）、ならなければ Enter を 1 回だけ送り直して、もう 30 秒待つ。それでもならなければ、受け取りに `turnStarted: false` を付けて exit 非 0 で止まる。`orca terminal read --terminal <handle> --screen` で入力欄を見て、送るか `orca-launch --stop <Dispatch>` で片付ける。Orca が Enter を控えたとき（画面に確認が出た）は worker-start が `outcome_unknown` で失敗するので、Enter は送らない。codex と agy の worker も同じに確かめる（どちらも Orca の hook が、起動の直後は `done`、ターンの中で `working` を送る。2026-12-12 に端末で確かめた）
+- 席は claude の worker だけが`orca account list --agent claude`で読む（codex と agy は Orca のシステムの既定のログインで動く）。システムの既定のログインが選ばれていれば`CLAUDE_CONFIG_DIR`を付けず、Orcaが読めなければ呼んだエージェントの値を使う。入力待ちになった時点で席を読み直し、起動の途中で席が切り替わっていたら、Taskを渡さずに端末を閉じて止まる（その端末はOrca による再起動の対象に入らず、古い席のまま残るため）。その場合は同じ`orca-launch`を打ち直す
 - `--cockpit-task <タスクの id>` を指定したときは、ワークスペースの cockpit.json から、そのタスクを `tasks[]` に持つ依頼の完了条件（依頼の id・番号・本文）を brief の末尾に足して渡す。brief に手で書いた完了条件と食い違ったら、cockpit.json 側を正とする
+
+## codex と agy の worker
+- 深田の決定（R288）で、コードを書く worker と任せる仕事の作業は GPT-6.3 Astra（`--agent codex`）、一緒に作る仕事の worker は Gemini（`--agent antigravity`）で立てられる。既定は `claude` のままで、切り替えは窓口が決める
+- codex は `codex --model gpt-6.3-astra --sandbox workspace-write --ask-for-approval never` で起動する
+  - 書けるのは worktree の中と一時フォルダ、commit に要る git の置き場所（worktree の gitdir と共有の `objects`・`refs`・`logs`）だけ。`.git/hooks` と `.git/config` とホーム（`~/.codex/config.toml` が書ける場所にしている `~/.claude` も `writable_roots=[]` で外す）には書けない（2026-12-12 に `Operation not permitted` で断るのを確かめた）
+  - 本線（リポジトリのルートの worktree）には立てない。本線では gitdir が共有の `.git` そのもので、commit を許すと hooks・config ごと書けるため。子の worktree を作って立てる
+  - `--ask-for-approval never` は、sandbox で止まった操作を人に聞かずにモデルへ返す（端末で許可を待って止まらない。worker-rules.md の「sandbox を迂回しない」と同じ形）
+  - ネットワークは開けている（`sandbox_workspace_write.network_access=true`）。worker は `orca` の CLI で Orca の unix socket に話し、codex の sandbox はネットワークを切ると unix socket も断るため。Claude の worker の許可リスト（github・npm・pypi など）より広い
+  - リポジトリのルートの信頼を、起動のたびに `-c projects={...}` で渡す。`--sandbox` を渡しても codex は信頼の画面を出し、答えを `~/.codex/config.toml` に書く。そのファイルは nix の symlink なので、画面で答えると symlink を普通のファイルに置き換えてしまう
+  - モデルは `--model` で替えられる（`-- -m <モデル>` の前の呼び方も通る）。`--` のあとは codex の引数に足す。`--add-dir`・`-c` などを足すと sandbox は広がるので、足すのは呼ぶ人の判断
+- agy は `agy --model gemini-4-neon-high --dangerously-skip-permissions --settings '{"trustedWorkspaces": ["<worktree>"]}'` で起動する
+  - 担当と同じモデル（`agy_launch.DEFAULT_MODEL`）と、Orca が担当を起こすときと同じ許可の扱い（確認を出さず、危険な操作は agy の hook が止める）。sandbox は付かない
+  - agy は worktree ごとに信頼を聞き、答えを `~/.gemini/antigravity-cli/settings.json` に貯める。`--settings` はその起動だけで保存しないので、worktree を消しても記録が残らない
+  - `--model`・`-model`（`--` のあとも含む）に Gemini 以外を渡すと、何も起こさずに断る（R108）
+  - `agy_launch.py` の `neon_home` は通さない。通すと `~/.gemini/config/hooks.json` が隠れ、Orca に状態を送る hook と安全の hook が動かない
+- worker_done の受け取りと `orca-launch --stop` は claude と同じ（端末は orca-launch が作るので、Orca は外の端末と見る）
 
 ## 確認の画面で止まったとき
 - 確認の画面で止まったら、Task を渡さずに exit 非 0 で止め、端末の handle・理由・渡すためのコマンド（呼んだときの `--run` などを含む）を出す。Task も Dispatch もまだ無いので、Orca の escalation は来ない。呼んだエージェントがその場で片付ける（Orca も確認の画面の端末には Task を送らない。送ると指示の文字が「No, exit」を選び、worker が閉じることがある）

@@ -5,7 +5,7 @@ orca orchestration worker-start --agent は起動コマンドを指定できず�
 そこで low-level の形（terminal create → terminal wait → worker-start --terminal）を 1 つにまとめる。
 worker の完了・質問・停止は Orca が呼んだ側（Run の coordinator）に知らせる。
 
-  orca-launch --worktree <selector> --title <短い題> --spec-file <brief> [--keep-open] [--run <run_id>] [-- <追加の引数>]
+  orca-launch --worktree <selector> --title <短い題> --spec-file <brief> [--agent claude|codex|antigravity] [--keep-open] [--run <run_id>] [-- <追加の引数>]
   orca-launch --worktree <selector> --cockpit-task <task id> --spec-file <brief> [--cockpit-root <root>] ...
   orca-launch --lead <仕事の id> --name <slug> --spec-file <brief> [--agent claude|antigravity] [--cockpit-root <root>]
   orca-launch --stop <dispatch_id>
@@ -44,6 +44,12 @@ cockpit.json は読むだけで書かない（受け取りの runId・taskId は
 claude は CLAUDE_CONFIG_DIR（Orca で今選ばれている席。読めなければ呼んだ側の値）・--model opus・--settings $ORCA_WORKER_SETTINGS で起動し
 （選んだ設定の絶対パスを、claude/bin の入口が読む子プロセスの $ORCA_WORKER_SETTINGS にも渡す）。
 呼んだ側の値をそのまま渡さないのは、席を切り替えた直後でまだ古い席で動いている担当から立てたとき、worker が上限の席で起動するのを避けるため。
+codex（--agent codex。R288 の Astra の worker）は --model gpt-6.3-astra・--sandbox workspace-write・--ask-for-approval never で起動し、
+worktree の外には書けない。commit に要る git の置き場所（gitdir と共有の objects・refs・logs。hooks と config は除く）を --add-dir で足し、
+Orca の unix socket に話すためにネットワークを開け、config.toml の書ける場所（~/.claude など）は引き継がず、リポジトリのルートの信頼を -c で渡す
+（config.toml は nix の symlink で、画面で答えると壊す）。本線の worktree には立てない（gitdir が共有の .git そのものになる）。
+agy（--agent antigravity）は担当と同じ Gemini のモデルで、Orca が担当を起こす形（--dangerously-skip-permissions）で起動し、worktree の信頼を
+保存しない --settings で渡す。Gemini 以外のモデルは何も起こさずに断る（R108）。codex と agy は Orca のシステムの既定のログインで動き、席は読まない。
 確認の画面（その席で初めて開く作業場所の「フォルダを信頼するか」・席で一度だけ出る「auto mode を既定にするか」・ログインの画面など）で
 止まったら、Task を渡さずに止め、どの席で何の画面かと画面の最後の行を出す（渡すと指示の文字が「No, exit」を選ぶことがある）。
 信頼を設定ファイル（.claude.json）に先に書くことはしない。
@@ -57,8 +63,8 @@ brief の先頭には、どの worker にも渡す決まり（WORKER_RULES の�
 
 worker-start が ready を返しても、ターンが始まったとは限らない。orca-launch が作った端末の claude を Orca は見分けられないことがあり、
 そのとき受け取りの turnStart は unsupported で、送信を確かめていない（2026-12-06 に 2 本が brief を入力欄に入れたまま 2 時間止まった）。
-turnStart が observed などでなければ、worker-show の liveness が live で activity が working か waiting になる（claude の hook がターンの中で
-状態を送る）のを TURN_WAIT 秒待ち、来なければ Enter を 1 回だけ送り直してもう一度待つ。live だけでは見ない。起動した claude は SessionStart で
+turnStart が observed などでなければ、worker-show の liveness が live で activity が working か waiting になる（claude・codex・agy の
+Orca の hook がターンの中で状態を送る。codex と agy は 2026-12-12 に端末で、ターンの中で working、終わると done になるのを確かめた）のを TURN_WAIT 秒待ち、来なければ Enter を 1 回だけ送り直してもう一度待つ。live だけでは見ない。起動した claude は SessionStart で
 状態 done を送るので、brief が入力欄に残っていても live になる（2026-12-12 に 2 本が live・done のまま 3 時間半止まり、ここが始まったと見ていた）。それでも来なければ、受け取りに turnStarted: false を付けて 1 で終える。
 Orca が Enter を控えた（画面に確認が出た・端末に人が打った）ときは worker-start が outcome_unknown で失敗するので、Enter は送らない。
 worker-start が何もせずに断ったとき（effectsApplied: false）は、起こした端末を閉じる。
@@ -91,6 +97,8 @@ sweep = _load("worktree-sweep")
 
 WAIT_MS = 90000
 LEAD_MODEL = "claude-opus-5-5"
+# worker の既定のモデル。codex は GPT-6.3 Astra、agy は担当と同じ Gemini（R288）
+WORKER_MODEL = {"claude": "opus", "codex": "gpt-6.3-astra", "antigravity": agy_launch.DEFAULT_MODEL}
 ROOT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
 NAMES_TS = os.path.join(ROOT, "orca", "plugins", "cockpit", "src", "names.ts")
 # どの worker にも渡す決まりの文言の置き場所。文言はここだけが持ち、brief に人が手で書かない。
@@ -140,13 +148,14 @@ def seat():
     return hit.get("home"), hit.get("email")
 
 
-def stopped_at(handle, home, email, why):
-    """確認の画面か入力待ちにならずに止まった端末の、席・画面の名前・画面の最後の行。"""
+def stopped_at(handle, home, email, why, agent="claude"):
+    """確認の画面か入力待ちにならずに止まった端末の、席（claude だけ）・画面の名前・画面の最後の行。"""
     lines = sw.screen_tail(handle)
     name = sw.startup_screen(lines) or why
     where = email or (os.path.basename(os.path.dirname(home)) if home else "システムの既定のログイン")
     tail = "\n".join("  | " + l for l in lines[-8:])
-    return "席 %s の端末 %s が「%s」で止まっている%s" % (where, handle, name, "\n" + tail if tail else "")
+    who = "席 %s の端末" % where if agent == "claude" else "%s の端末" % agent
+    return "%s %s が「%s」で止まっている%s" % (who, handle, name, "\n" + tail if tail else "")
 
 
 def worker_settings(a):
@@ -154,9 +163,43 @@ def worker_settings(a):
     return os.path.abspath(os.path.expanduser(settings)) if settings else None
 
 
-def command(a, home):
+def git_place(path):
+    """worktree の (gitdir, 共有の .git)。git の外なら None。"""
+    r = subprocess.run(["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"],
+                       capture_output=True, text=True)
+    lines = r.stdout.splitlines() if r.returncode == 0 else []
+    return tuple(lines) if len(lines) == 2 and all(os.path.isabs(x) for x in lines) else None
+
+
+def codex_model_given(extra):
+    # 前の呼び方（-- -m <モデル>）を残す。codex は --model を 2 回受けると起動せずに落ちる
+    return any(x in ("-m", "--model") or x.startswith(("-m=", "--model=")) for x in extra)
+
+
+def command(a, home, path=None):
     if a.agent == "codex":
-        return shlex.join(["codex", *a.extra])
+        # -a never: sandbox で止まった操作を人に聞かずにモデルへ返す（worker の決まり「sandbox を迂回しない」と同じ形。聞くと端末で止まる）。
+        # network_access: worker は orca の CLI で Orca の unix socket に話す。codex の sandbox はネットワークを切ると unix socket も断る。
+        # writable_roots: ~/.codex/config.toml の書ける場所（~/.claude など）を worker に引き継がない。
+        argv = ["codex", *([] if codex_model_given(a.extra) else ["--model", a.model]), "--sandbox", "workspace-write",
+                "--ask-for-approval", "never", "-c", "sandbox_workspace_write.network_access=true",
+                "-c", "sandbox_workspace_write.writable_roots=[]"]
+        place = git_place(path) if path else None
+        if place:
+            own, common = place
+            # 信頼はリポジトリのルートに付き、codex は信頼の画面の答えを config.toml に書く。config.toml は nix の symlink なので、
+            # 画面で答えると symlink を普通のファイルに置き換える。起動のたびに引数で渡す（2026-12-12、--sandbox を渡しても画面が出た）
+            argv += ["-c", "projects={%s={trust_level=\"trusted\"}}" % json.dumps(os.path.dirname(common))]
+            # codex は worktree の .git と gitdir を読み取り専用にするので、commit に要る置き場所（gitdir と共有の objects・refs・logs）を足す。
+            # hooks と config は足さない（書けると、あとで sandbox の外の git が worker の書いた hook を動かす）。本線は main() が断る
+            for d in [own] + [os.path.join(common, x) for x in ("objects", "refs", "logs")]:
+                argv += ["--add-dir", d]
+        return shlex.join(argv + a.extra)
+    if a.agent == "antigravity":
+        # 担当と同じく、Orca が agy を起こすときの形で起こす（許可の確認は出ず、危険な操作は agy の hook が止める）。モデルは Gemini だけ（R108）。
+        # agy は worktree ごとに「信頼するか」を聞き、答えを settings.json に貯める。--settings はその起動だけで保存しない
+        trust = ["--settings", json.dumps({"trustedWorkspaces": [path]})] if path else []
+        return shlex.join(agy_launch.pin_gemini(["agy", "--model", a.model, "--dangerously-skip-permissions", *trust, *a.extra]))
     argv = ["claude", "--model", a.model]
     settings = worker_settings(a)
     if settings:
@@ -526,8 +569,9 @@ SETTLED = ("succeeded", "failed", "stopped", "abandoned")
 # worker-start の turnStart のうち、ターンが始まったと Orca が見たもの（permission はターンの中で出る確認、queued は Orca が預かって後で渡す）
 TURN_SEEN = ("observed", "permission", "queued")
 TURN_WAIT = int(os.environ.get("ORCA_LAUNCH_TURN_WAIT_S", "30"))
-# worker-show の activity（claude の hook が Orca に送った状態）のうち、ターンの中でしか送られないもの。
+# worker-show の activity（claude・codex・agy の Orca の hook が送った状態）のうち、ターンの中でしか送られないもの。
 # UserPromptSubmit・PostToolUse が working、許可を待つ PreToolUse・PermissionRequest が waiting。done は起動（SessionStart）とターンの終わり（Stop）。
+# agy も起動の直後は done で、ターンの中で working になる（2026-12-12 に端末で確かめた）。
 TURN_ACTIVITY = ("working", "waiting")
 # 担当は新しい worktree に立つので、setup の分だけ長く待つ。待ちきれなければ旧担当を残すだけで、壊れはしない
 LEAD_TURN_WAIT = int(os.environ.get("ORCA_LAUNCH_LEAD_TURN_WAIT_S", "120"))
@@ -598,9 +642,9 @@ def main():
     ap.add_argument("--spec-file", help="brief のファイル（--stop のほかは要る）")
     ap.add_argument("--task-title")
     ap.add_argument("--agent", choices=("claude", "codex", "antigravity"), default="claude",
-                    help="antigravity（Gemini の agy）は --lead だけ。担当は Orca のチャットか端末に立つ")
-    ap.add_argument("--model", help="既定は worker が opus、担当が %s（antigravity は %s。Gemini 以外は断る）"
-                    % (LEAD_MODEL, agy_launch.DEFAULT_MODEL))
+                    help="worker は claude・codex（Astra）・antigravity（Gemini の agy）。--lead は claude か antigravity")
+    ap.add_argument("--model", help="既定は worker が opus（codex は %s）、担当が %s。antigravity は %s で、Gemini 以外は断る"
+                    % (WORKER_MODEL["codex"], LEAD_MODEL, agy_launch.DEFAULT_MODEL))
     ap.add_argument("--settings", help="既定は $ORCA_WORKER_SETTINGS")
     ap.add_argument("--keep-open", action="store_true")
     ap.add_argument("--run")
@@ -615,11 +659,15 @@ def main():
         sys.exit("orca-launch: brief が無い: %s" % a.spec_file)
     if a.lead:
         start_lead(a)
-    if a.agent == "antigravity":
-        sys.exit("orca-launch: --agent antigravity は --lead で担当を立てるときだけ（worker は claude か codex）")
     if not a.worktree:
         sys.exit("orca-launch: --worktree が要る（担当を立てるなら --lead）")
-    a.model = a.model or "opus"
+    a.model = a.model or WORKER_MODEL[a.agent]
+    if a.agent == "antigravity":
+        # Gemini 以外のモデルは、orca に何も頼む前に断る
+        try:
+            agy_launch.pin_gemini(["agy", "--model", a.model, *a.extra])
+        except ValueError as e:
+            sys.exit("orca-launch: %s" % e)
     if not a.cockpit_task and not a.run and own_cockpit():
         sys.exit("orca-launch: 操縦席のある窓口からは --cockpit-task <タスクの id> で立てる（帳簿のタスクに結ばない worker は、帳簿と Orca が食い違う元になる）。"
                  "タスクが無ければ、先に仕事の形を決めてタスクを cockpit-write で書く")
@@ -638,6 +686,10 @@ def main():
     wt = (orca("worktree", "show", "--worktree", a.worktree).get("result") or {}).get("worktree") or {}
     if not wt.get("path"):
         sys.exit("orca-launch: worktree %s が Orca に無い" % a.worktree)
+    place = git_place(wt["path"]) if a.agent == "codex" else None
+    if place and place[0] == place[1]:
+        # 本線では gitdir が共有の .git そのもので、commit を許すと hooks・config ごと書けてしまう
+        sys.exit("orca-launch: codex の worker は本線（%s）には立てない。orca worktree create で子の worktree を作って立てる" % wt["path"])
     caller = os.environ.get("ORCA_WORKTREE_ID")
     if wt.get("id") and wt["id"] != caller:
         # 親は、操縦席のタスクなら仕事の担当（いなければ窓口）。ほかは作ったときの記録を使い、無ければ立てる人の作業場所
@@ -652,7 +704,7 @@ def main():
             sys.stderr.write("orca-launch: worktree %s に親が無く、立てる人の作業場所も分からないので、親を付けていない\n" % a.worktree)
         orca("worktree", "set", "--worktree", a.worktree, "--display-name", name, "--workspace-status", "in-progress", *meta)
     home, email = seat() if a.agent == "claude" else (None, None)
-    created = orca("terminal", "create", "--worktree", a.worktree, "--title", name, "--command", command(a, home))
+    created = orca("terminal", "create", "--worktree", a.worktree, "--title", name, "--command", command(a, home, wt["path"]))
     handle = ((created.get("result") or {}).get("terminal") or {}).get("handle")
     if not handle:
         sys.exit("orca-launch: 端末を作れなかった")
@@ -667,7 +719,7 @@ def main():
         why = wait.get("blockedReason") or "%d 秒で入力待ちにならなかった（%s）" % (WAIT_MS // 1000, wait.get("status"))
         print(json.dumps({"terminal": handle, "blockedReason": wait.get("blockedReason"), "seat": email}, ensure_ascii=False))
         sys.exit("orca-launch: %s ので Task を渡していない。端末で答えてから %s で渡す（渡さないなら orca terminal close --terminal %s で閉じる）"
-                 % (stopped_at(handle, home, email, why), retry, handle))
+                 % (stopped_at(handle, home, email, why, a.agent), retry, handle))
     # 席を読んでから端末ができるまでに席が切り替わると、この端末は古い席で起きている。Task を渡す前に閉じて打ち直させる。
     if a.agent == "claude" and seat()[0] != home:
         orca("terminal", "close", "--terminal", handle)
@@ -683,7 +735,7 @@ def main():
         print(json.dumps(out, ensure_ascii=False))
         sys.exit(1)
     # state starting は、Orca が brief を預かって agent が起きてから渡す（渡せなければ Orca が coordinator に知らせる）ので確かめない
-    if a.agent == "claude" and r.get("state") == "ready" and r.get("dispatchId") and r.get("turnStart") not in TURN_SEEN:
+    if r.get("state") == "ready" and r.get("dispatchId") and r.get("turnStart") not in TURN_SEEN:
         out["turnStarted"] = turn_started(r["dispatchId"])
         if not out["turnStarted"]:
             # 2026-12-06 の 2 本は brief が入力欄に入ったまま送信されず、Enter だけを送ると始まった。送り直すのは 1 回だけ

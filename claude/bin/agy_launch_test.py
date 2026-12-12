@@ -136,7 +136,8 @@ class Run(unittest.TestCase):
     def test_only_gemini_models(self):
         self.assertEqual(agy_launch.pin_gemini(["agy", "--model", "gemini-4-neon", "-p"]), ["agy", "--model", "gemini-4-neon", "-p"])
         self.assertEqual(agy_launch.pin_gemini(["agy", "-p"]), ["agy", "--model", "gemini-4-neon-high", "-p"])
-        for bad in (["agy", "--model", "claude-opus-5-5"], ["agy", "--model=gpt-6.3-astra"], ["agy", "--model"]):
+        for bad in (["agy", "--model", "claude-opus-5-5"], ["agy", "--model=gpt-6.3-astra"], ["agy", "--model"],
+                    ["agy", "-model", "claude-opus-5-5"], ["agy", "--model", "gemini-4-neon-high", "-model=claude-opus-5-5"]):
             with self.assertRaises(ValueError):
                 agy_launch.pin_gemini(bad)
 
