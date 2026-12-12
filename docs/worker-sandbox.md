@@ -7,7 +7,9 @@
 
 **Codex の worker とそこから起動するテストやアプリは、利用者の権限で worktree の外にも書き込める。** ホームや共有の `.git/config`・`.git/hooks` も対象になる。ファイルの読み取りや通信先にも Codex の sandbox による制限はない。子の worktree に立てる決まりは作業場所を分けるために残す。
 
-操作を検査するのは Codex の hook だけ（R288）。nix-darwin の `codex/config.toml` で、破壊的な操作、パッケージ管理（pip・brew）、worker_done での先送り、従量課金の LLM API、操縦席の帳簿の直書きなどを検査する。hook が見るのは対象の道具に渡した入力で、子プロセスの操作までは検査しない。特に `deny-destructive-ops.sh` は入力に `agent_id` がないと検査を省く。
+操作を検査するのは Codex の hook だけ（R288）。nix-darwin の `codex/config.toml` で、破壊的な操作、パッケージ管理（pip・brew）、worker_done での先送り、従量課金の LLM API、操縦席の帳簿の直書きなどを検査する。hook が見るのは対象の道具に渡した入力で、子プロセスの操作までは検査しない。
+
+`deny-destructive-ops.sh` は、環境変数が `ORCA_WORKER=1` の worker と、hook の入力に `agent_id` があるサブエージェントの破壊的なコマンドを止める。Codex と agy の入力には `agent_id` がないので、`orca-launch` が全 agent の worker に `ORCA_WORKER=1` を渡す。担当（`--lead`）には付けない。Claude の席を切り替える `account-failover` も、元の worker の印を引き継ぐ。
 
 - **PostgreSQL** は一時フォルダで `initdb` と `pg_ctl` を直接使う。DB と dev サーバーは `127.0.0.1` の空きポートで待ち受ける
 - **Playwright の E2E** は案件のコマンドをそのまま実行する。Chromium に `--single-process` は不要

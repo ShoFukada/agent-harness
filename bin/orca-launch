@@ -43,6 +43,7 @@ cockpit.json は読むだけで書かない（受け取りの runId・taskId は
 
 worker は仕事の形や --cockpit-task の有無によらず既定で codex（GPT-6.3 Astra）。担当も worker も --agent・--model の指定が優先される（R294）。
 既定のモデルは agent が決まってから引く。DB・dev サーバー・ブラウザ・録画の検証も指定は不要。--settings は Claude Code 専用。
+どの worker にも hook が見分けるための ORCA_WORKER=1 を渡す。担当（--lead）には付けない。
 受け取りの JSON の agent に、立てた agent を出す。
 
 claude は CLAUDE_CONFIG_DIR（Orca で今選ばれている席。読めなければ呼んだ側の値）・--model opus・--settings $ORCA_WORKER_SETTINGS で起動し
@@ -189,6 +190,7 @@ def codex_model_given(extra):
 
 
 def command(a, home, path=None):
+    env = ["env", "ORCA_WORKER=1"]
     if a.agent == "codex":
         argv = ["codex", *([] if codex_model_given(a.extra) else ["--model", a.model]),
                 "--sandbox", "danger-full-access", "--ask-for-approval", "never"]
@@ -201,19 +203,23 @@ def command(a, home, path=None):
         # npx が worktree の .npmrc や node_modules を拾わないよう、起動場所を固定する。
         argv += ["-c", 'mcp_servers.chrome-devtools={command="npx",cwd="/",args=%s,enabled_tools=%s,default_tools_approval_mode="approve"}'
                  % (json.dumps(CHROME_ARGS), json.dumps(CHROME_TOOLS))]
-        return shlex.join(argv + a.extra)
-    if a.agent == "antigravity":
+        argv += a.extra
+    elif a.agent == "antigravity":
         # 担当と同じく、Orca が agy を起こすときの形で起こす（許可の確認は出ず、危険な操作は agy の hook が止める）。モデルは Gemini だけ（R108）。
         # agy は worktree ごとに「信頼するか」を聞き、答えを settings.json に貯める。--settings はその起動だけで保存しない
         trust = ["--settings", json.dumps({"trustedWorkspaces": [path]})] if path else []
-        return shlex.join(agy_launch.pin_gemini(["agy", "--model", a.model, "--dangerously-skip-permissions", *trust, *a.extra]))
-    argv = ["claude", "--model", a.model]
-    settings = worker_settings(a)
-    if settings:
-        argv += ["--settings", settings]
-    # sandbox の外で動く claude/bin の入口は、denyRead を $ORCA_WORKER_SETTINGS から読むので、--settings と同じファイルを渡す
-    env = (["CLAUDE_CONFIG_DIR=" + home] if home else []) + (["ORCA_WORKER_SETTINGS=" + settings] if settings else [])
-    return shlex.join((["env", *env] if env else []) + argv + a.extra)
+        argv = agy_launch.pin_gemini(["agy", "--model", a.model, "--dangerously-skip-permissions", *trust, *a.extra])
+    else:
+        argv = ["claude", "--model", a.model]
+        if home:
+            env.append("CLAUDE_CONFIG_DIR=" + home)
+        settings = worker_settings(a)
+        if settings:
+            argv += ["--settings", settings]
+            # sandbox の外で動く claude/bin の入口は、このファイルから denyRead を読む
+            env.append("ORCA_WORKER_SETTINGS=" + settings)
+        argv += a.extra
+    return shlex.join(env + argv)
 
 
 def own_cockpit():

@@ -45,6 +45,8 @@ elif args[:2] == ["account", "list"] and os.environ.get("FAKE_ACCOUNTS"):
 elif args[:2] == ["terminal", "close"]:
     print(os.environ.get("FAKE_CLOSE") or '{"ok": true, "result": {}}')
 elif args[:2] == ["orchestration", "worker-start"]:
+    if "--terminal" not in args:  # --lead は起動を Orca に任せる
+        assert "ORCA_WORKER" not in os.environ and "ORCA_WORKER=" not in " ".join(args)
     spec = args[args.index("--spec-file") + 1]
     with open(os.environ["FAKE_LOG"] + ".spec", "w") as fh:
         fh.write(open(spec).read())
@@ -114,7 +116,7 @@ class LaunchTest(unittest.TestCase):
         os.makedirs(os.path.dirname(self.rules))
         with open(self.rules, "w") as fh:
             fh.write(RULES + "\n")
-        self.env = {**{k: v for k, v in os.environ.items() if k != "ORCA_WORKTREE_ID"}, "ORCA_CLI_COMMAND": fake, "FAKE_LOG": self.log, "FAKE_WT": self.wt,
+        self.env = {**{k: v for k, v in os.environ.items() if k not in ("ORCA_WORKTREE_ID", "ORCA_WORKER")}, "ORCA_CLI_COMMAND": fake, "FAKE_LOG": self.log, "FAKE_WT": self.wt,
                     "CLAUDE_CONFIG_DIR": self.cfg, "ORCA_WORKER_SETTINGS": "/s/worker.json",
                     "STALLWATCH_HOME": os.path.join(self.tmp, "stallwatch"), "HOME": self.tmp, "ORCA_LAUNCH_LEAD_TURN_WAIT_S": "0"}
 
@@ -395,7 +397,7 @@ class LaunchTest(unittest.TestCase):
         r = self.run_launch("--agent", "claude", FAKE_ACCOUNTS=json.dumps(accounts))
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
-        self.assertTrue(create[create.index("--command") + 1].startswith("env CLAUDE_CONFIG_DIR=/p/b/home ORCA_WORKER_SETTINGS=/s/worker.json claude "))
+        self.assertTrue(create[create.index("--command") + 1].startswith("env ORCA_WORKER=1 CLAUDE_CONFIG_DIR=/p/b/home ORCA_WORKER_SETTINGS=/s/worker.json claude "))
 
     def launch_command(self, *extra, env=None):
         r = subprocess.run([sys.executable, self.launch, "--worktree", "path:" + self.wt, "--title", "t", "--spec-file", self.spec, *extra],
@@ -429,7 +431,7 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         cmd = create[create.index("--command") + 1]
-        self.assertTrue(cmd.startswith("env ORCA_WORKER_SETTINGS=/s/worker.json claude "), cmd)
+        self.assertTrue(cmd.startswith("env ORCA_WORKER=1 ORCA_WORKER_SETTINGS=/s/worker.json claude "), cmd)
         self.assertNotIn("CLAUDE_CONFIG_DIR", cmd)
 
     def test_blocked_prompt_does_not_dispatch(self):
@@ -883,8 +885,8 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         argv = shlex.split(create[create.index("--command") + 1])
-        if argv[0] == "env":
-            argv = argv[next(i for i, x in enumerate(argv[1:], 1) if "=" not in x):]
+        self.assertEqual(argv[:2], ["env", "ORCA_WORKER=1"])
+        argv = argv[next(i for i, x in enumerate(argv[1:], 1) if "=" not in x):]
         return argv[:3], json.loads(r.stdout)["agent"]
 
     def test_worker_defaults_to_astra_for_both_forms(self):
@@ -971,7 +973,9 @@ class LaunchTest(unittest.TestCase):
         r = self.run_launch(*extra, **env)
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
-        return shlex.split(create[create.index("--command") + 1])
+        argv = shlex.split(create[create.index("--command") + 1])
+        self.assertEqual(argv[:2], ["env", "ORCA_WORKER=1"])
+        return argv[2:]
 
     def test_codex_worker_runs_without_sandbox_and_trusts_repo_root(self):
         main, wt = self.git_worktree()

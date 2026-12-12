@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOOK = os.path.join(HERE, "agy-hook.py")
@@ -242,6 +243,14 @@ class PreToolOutput(Base):
         self.reply("a", {"systemMessage": "知らせ", "hookSpecificOutput": {"permissionDecision": "deny",
                                                                         "permissionDecisionReason": "止める"}})
         self.assertEqual(self.run_hook("PreToolUse", self.inp), {"decision": "deny", "reason": "止める"})
+
+    def test_worker_marker_reaches_the_destructive_ops_guard(self):
+        guard = os.path.join(HERE, "deny-destructive-ops.sh")
+        self.settings({"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": guard}]}]})
+        self.inp["toolCall"]["args"]["CommandLine"] = 'psql -c "drop table x"'
+        with patch.dict(os.environ, ORCA_WORKER="1"):
+            out = self.run_hook("PreToolUse", self.inp)
+        self.assertEqual(out["decision"], "deny")
 
     def test_the_real_package_manager_guard_denies_pip(self):
         guard = os.path.join(HERE, "guard-package-manager.sh")
