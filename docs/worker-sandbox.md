@@ -3,15 +3,18 @@
 起動と brief に書くコマンドは worktree-flow の [worker-env.md](../claude/skills/worktree-flow/references/worker-env.md) にある。
 
 ## Codex（既定）
-`orca-launch` は検証も GPT-6.3 Astra で立てる。シェルは `workspace-write`、承認は `never`。書き込み先は worktree・一時領域・commit に必要な gitdir と共有の objects・refs・logs に絞る。Orca のソケットに接続するためネットワークを有効にしている。Claude Code の通信先や読み取りの制限は Codex に引き継がれない。
+`orca-launch` は Codex の worker を `--sandbox danger-full-access --ask-for-approval never` で起動する（R301）。以前の sandbox では Chromium の Mach サービスの登録が `Permission denied (1100)` で止まり、PostgreSQL の `initdb` も共有メモリの確保（`shmget`）で止まったため。
 
-- **dev サーバー** はシェルで loopback に限って待ち受ける。2026-12-12 に `127.0.0.1` の Python HTTP サーバーへ別コマンドから curl で接続し、200 を確認した
-- **画面操作と録画** には `chrome-devtools` MCP を使う。この Mac の Playwright から Chromium を直接起こすと `bootstrap_check_in ... Permission denied (1100)` で落ち、`--single-process` でも起動中に閉じた。既存の MCP には録画の道具があるが、`new_page` で `MCP tool call requires approval, but approval policy is never` になる
+**Codex の worker とそこから起動するテストやアプリは、利用者の権限で worktree の外にも書き込める。** ホームや共有の `.git/config`・`.git/hooks` も対象になる。ファイルの読み取りや通信先にも Codex の sandbox による制限はない。子の worktree に立てる決まりは作業場所を分けるために残す。
+
+操作を検査するのは Codex の hook だけ（R288）。nix-darwin の `codex/config.toml` で、破壊的な操作、パッケージ管理（pip・brew）、worker_done での先送り、従量課金の LLM API、操縦席の帳簿の直書きなどを検査する。hook が見るのは対象の道具に渡した入力で、子プロセスの操作までは検査しない。特に `deny-destructive-ops.sh` は入力に `agent_id` がないと検査を省く。
+
+- **PostgreSQL** は一時フォルダで `initdb` と `pg_ctl` を直接使う。DB と dev サーバーは `127.0.0.1` の空きポートで待ち受ける
+- **Playwright の E2E** は案件のコマンドをそのまま実行する。Chromium に `--single-process` は不要
+- **画面操作と録画** には `chrome-devtools` MCP を使う。MCP の承認はシェルの設定とは別で、`--ask-for-approval never` では事前に許可していない `new_page` が承認待ちで失敗する
   - `orca-launch` は Codex worker の起動時だけ `-c` で MCP の設定を渡す。Chrome は headless でプロファイルを使い捨てにする。起動場所を固定し、案件の node_modules を使わない。ファイル URL への移動と任意の JavaScript の評価を切り、通信の秘密を含むヘッダーを伏せる
   - `enabled_tools` で画面の観察・操作・撮影に使う道具に絞り、このサーバーのその道具だけを事前に許可する。アップロードや通信本文の取得は含めない。道具を増やすときは、この事前許可も広がることに注意する。シェルの sandbox と MCP の承認は別に確認する
-- **PostgreSQL** は `initdb` が `shmget` で止まり、内側から `pg-sandboxed` を起動しても `sandbox-exec: sandbox_apply: Operation not permitted` になる。nix-darwin の `home.nix` が `~/.codex/rules/pg-sandboxed.rules` を実ファイルとして配置する。固定した Python と本線のスクリプトの絶対パスに続く `init`・`start`・`status`・`stop` に限り、外でこの入口を動かす
-  - 入口は `$ORCA_WORKER_SETTINGS` から denyRead を読み、下記の PostgreSQL 用 Seatbelt で子プロセスを囲う。データは `/tmp/claude-<uid>` 配下に限る。Codex には Claude の PreToolUse hook がないので、サブコマンド、引数の数、解決後のパスとポートは入口で確かめる。docker のソケットは許可しない
-- **設定を替えた後の確認** は新しい worker で行う。localhost のページを開いてボタンを押し、画像と操作前後の動画を保存して再生する。DB は一時クラスタで init・start・status・SQL・stop を通す。失敗したコマンドとエラーは報告に残す
+- **設定を替えた後の確認** は新しい worker で行う。Playwright のテストで localhost のページを開いてボタンを押し、結果を検証して画像と動画を確認する。MCP でも画面操作と録画を確かめる。DB は一時クラスタで init・start・status・SQL・stop を通す。失敗したコマンドとエラーは報告に残す
 
 ## Claude Code を明示した場合
 以下は `settings.worker.json` と `settings.worker.verify.json` で動く Claude Code の設定と記録を扱う。

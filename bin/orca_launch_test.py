@@ -915,9 +915,9 @@ class LaunchTest(unittest.TestCase):
 
     def test_verification_uses_default_astra_and_isolated_chrome(self):
         with open(self.spec, "w") as f:
-            f.write("PostgreSQL と dev サーバーを起動し、画面を操作して録画する")
+            f.write("PostgreSQL と dev サーバーを起動し、Playwright の E2E を実行し、画面を操作して録画する")
         argv = self.launched()
-        self.assertEqual(argv[:3], ["codex", "--model", "gpt-6.3-astra"])
+        self.assertEqual(argv[:7], ["codex", "--model", "gpt-6.3-astra", "--sandbox", "danger-full-access", "--ask-for-approval", "never"])
         self.assertNotIn("--settings", argv)
         chrome, = [x for x in argv if x.startswith("mcp_servers.chrome-devtools=")]
         self.assertEqual(argv[argv.index(chrome) - 1], "-c")
@@ -943,7 +943,7 @@ class LaunchTest(unittest.TestCase):
         self.assertNotIn("chrome-devtools", create[create.index("--command") + 1])
 
     def test_default_codex_on_the_main_worktree_says_why(self):
-        main, _, _, _ = self.git_worktree()
+        main, _ = self.git_worktree()
         r = subprocess.run([sys.executable, self.launch, "--worktree", "path:" + main, "--cockpit-task", "t65", "--cockpit-root", self.cockpit([]),
                             "--spec-file", self.spec], capture_output=True, text=True, env={**self.env, "FAKE_WT": main}, cwd=self.tmp)
         self.assertNotEqual(r.returncode, 0)
@@ -959,14 +959,13 @@ class LaunchTest(unittest.TestCase):
         self.assertIn("タスク t99 が無い", r.stderr)
 
     def git_worktree(self):
-        """本物の git の worktree を作り、(本線, worktree, worktree の gitdir, 共有の .git) を返す。"""
+        """本物の git の worktree を作り、(本線, 子の worktree) を返す。"""
         main, wt = os.path.join(self.tmp, "main"), os.path.join(self.tmp, "gitwt")
         git = lambda *a: subprocess.run(["git", *a], check=True, capture_output=True)
         git("init", "-q", main)
         git("-C", main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
         git("-C", main, "worktree", "add", "-q", "-b", "w", wt)
-        real = os.path.realpath
-        return real(main), real(wt), os.path.join(real(main), ".git", "worktrees", "gitwt"), os.path.join(real(main), ".git")
+        return os.path.realpath(main), os.path.realpath(wt)
 
     def launched(self, *extra, **env):
         r = self.run_launch(*extra, **env)
@@ -974,20 +973,13 @@ class LaunchTest(unittest.TestCase):
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         return shlex.split(create[create.index("--command") + 1])
 
-    def test_codex_worker_runs_astra_in_a_sandbox_that_writes_the_worktree(self):
-        main, wt, own, common = self.git_worktree()
+    def test_codex_worker_runs_without_sandbox_and_trusts_repo_root(self):
+        main, wt = self.git_worktree()
         argv = self.launched("--agent", "codex", "--", "--search", FAKE_WT=wt)
-        self.assertEqual(argv[:8], ["codex", "--model", "gpt-6.3-astra", "--sandbox", "workspace-write", "--ask-for-approval", "never", "-c"])
-        # worker は orca の CLI で Orca の unix socket に話す
-        self.assertEqual(argv[8], "sandbox_workspace_write.network_access=true")
-        # ~/.codex/config.toml の書ける場所（~/.claude など）を引き継がない
-        self.assertEqual(argv[9:11], ["-c", "sandbox_workspace_write.writable_roots=[]"])
-        # 信頼はリポジトリのルートに付く。nix の config.toml に書かせない
-        self.assertEqual(argv[11:13], ["-c", 'projects={"%s"={trust_level="trusted"}}' % main])
-        added = [argv[i + 1] for i, x in enumerate(argv) if x == "--add-dir"]
-        self.assertEqual(added, [own] + [os.path.join(common, d) for d in ("objects", "refs", "logs")])
-        self.assertEqual(argv[-1], "--search")
-        self.assertNotIn("CLAUDE_CONFIG_DIR", " ".join(argv))
+        chrome, = [x for x in argv if x.startswith("mcp_servers.chrome-devtools=")]
+        self.assertEqual(argv, ["codex", "--model", "gpt-6.3-astra", "--sandbox", "danger-full-access",
+                                "--ask-for-approval", "never", "-c", 'projects={"%s"={trust_level="trusted"}}' % main,
+                                "-c", chrome, "--search"])
         self.assertEqual([c for c in self.calls() if c[:2] == ["account", "list"]], [], "codex は Claude の席を読まない")
 
     def test_codex_model_given_after_the_dashes_is_not_doubled(self):
@@ -997,7 +989,7 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(argv[-2:], ["-m", "gpt-x"])
 
     def test_codex_worker_is_refused_on_the_main_worktree(self):
-        main, _, _, _ = self.git_worktree()
+        main, _ = self.git_worktree()
         r = self.run_launch("--agent", "codex", FAKE_WT=main)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("本線", r.stderr)

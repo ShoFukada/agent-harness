@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Orca の worker を既定で codex で立て、brief を Orca の Task として渡す。
 
-orca orchestration worker-start --agent は起動コマンドを指定できず、worker 用の設定（sandbox）を付けられない。
+orca orchestration worker-start --agent は起動コマンドを指定できず、worker 用の設定を付けられない。
 そこで low-level の形（terminal create → terminal wait → worker-start --terminal）を 1 つにまとめる。
 worker の完了・質問・停止は Orca が呼んだ側（Run の coordinator）に知らせる。
 
@@ -48,10 +48,9 @@ worker は仕事の形や --cockpit-task の有無によらず既定で codex（
 claude は CLAUDE_CONFIG_DIR（Orca で今選ばれている席。読めなければ呼んだ側の値）・--model opus・--settings $ORCA_WORKER_SETTINGS で起動し
 （選んだ設定の絶対パスを、claude/bin の入口が読む子プロセスの $ORCA_WORKER_SETTINGS にも渡す）。
 呼んだ側の値をそのまま渡さないのは、席を切り替えた直後でまだ古い席で動いている担当から立てたとき、worker が上限の席で起動するのを避けるため。
-codex（worker の既定）は --model gpt-6.3-astra・--sandbox workspace-write・--ask-for-approval never で起動し、
-worktree の外には書けない。commit に要る git の置き場所（gitdir と共有の objects・refs・logs。hooks と config は除く）を --add-dir で足し、
-Orca の unix socket に話すためにネットワークを開け、config.toml の書ける場所（~/.claude など）は引き継がず、リポジトリのルートの信頼を -c で渡す
-（config.toml は nix の symlink で、画面で答えると壊す）。本線の worktree には立てない（gitdir が共有の .git そのものになる）。
+codex（worker の既定）は --model gpt-6.3-astra --sandbox danger-full-access --ask-for-approval never で起動する。
+Playwright と PostgreSQL を直接起動できるよう sandbox を外し（R301）、操作の検査は Codex の hook に任せる（R288）。
+リポジトリのルートの信頼と chrome-devtools MCP の設定を -c で渡す。本線の worktree には立てない。
 agy（--agent antigravity）は担当と同じ Gemini のモデルで、Orca が担当を起こす形（--dangerously-skip-permissions）で起動し、worktree の信頼を
 保存しない --settings で渡す。Gemini 以外のモデルは何も起こさずに断る（R108）。codex と agy は Orca のシステムの既定のログインで動き、席は読まない。
 確認の画面（その席で初めて開く作業場所の「フォルダを信頼するか」・席で一度だけ出る「auto mode を既定にするか」・ログインの画面など）で
@@ -191,22 +190,14 @@ def codex_model_given(extra):
 
 def command(a, home, path=None):
     if a.agent == "codex":
-        # -a never: sandbox で止まった操作を人に聞かずにモデルへ返す（worker の決まり「sandbox を迂回しない」と同じ形。聞くと端末で止まる）。
-        # network_access: worker は orca の CLI で Orca の unix socket に話す。codex の sandbox はネットワークを切ると unix socket も断る。
-        # writable_roots: ~/.codex/config.toml の書ける場所（~/.claude など）を worker に引き継がない。
-        argv = ["codex", *([] if codex_model_given(a.extra) else ["--model", a.model]), "--sandbox", "workspace-write",
-                "--ask-for-approval", "never", "-c", "sandbox_workspace_write.network_access=true",
-                "-c", "sandbox_workspace_write.writable_roots=[]"]
+        argv = ["codex", *([] if codex_model_given(a.extra) else ["--model", a.model]),
+                "--sandbox", "danger-full-access", "--ask-for-approval", "never"]
         place = git_place(path) if path else None
         if place:
-            own, common = place
+            _, common = place
             # 信頼はリポジトリのルートに付き、codex は信頼の画面の答えを config.toml に書く。config.toml は nix の symlink なので、
             # 画面で答えると symlink を普通のファイルに置き換える。起動のたびに引数で渡す（2026-12-12、--sandbox を渡しても画面が出た）
             argv += ["-c", "projects={%s={trust_level=\"trusted\"}}" % json.dumps(os.path.dirname(common))]
-            # codex は worktree の .git と gitdir を読み取り専用にするので、commit に要る置き場所（gitdir と共有の objects・refs・logs）を足す。
-            # hooks と config は足さない（書けると、あとで sandbox の外の git が worker の書いた hook を動かす）。本線は main() が断る
-            for d in [own] + [os.path.join(common, x) for x in ("objects", "refs", "logs")]:
-                argv += ["--add-dir", d]
         # npx が worktree の .npmrc や node_modules を拾わないよう、起動場所を固定する。
         argv += ["-c", 'mcp_servers.chrome-devtools={command="npx",cwd="/",args=%s,enabled_tools=%s,default_tools_approval_mode="approve"}'
                  % (json.dumps(CHROME_ARGS), json.dumps(CHROME_TOOLS))]
@@ -712,7 +703,7 @@ def main():
         sys.exit("orca-launch: worktree %s が Orca に無い" % a.worktree)
     place = git_place(wt["path"]) if a.agent == "codex" else None
     if place and place[0] == place[1]:
-        # 本線では gitdir が共有の .git そのもので、commit を許すと hooks・config ごと書けてしまう
+        # gitdir が共有の .git と同じなら本線。worker の作業場所は子の worktree に分ける。
         sys.exit("orca-launch: codex の worker は本線（%s）には立てない。orca worktree create で子の worktree を作って立てる%s"
                  % (wt["path"], "（--agent を省くと worker は既定で codex）" if default_agent else ""))
     caller = os.environ.get("ORCA_WORKTREE_ID")

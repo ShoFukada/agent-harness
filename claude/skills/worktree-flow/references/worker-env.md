@@ -1,37 +1,44 @@
 # worker の設定と sandbox
 
-worktree-flow skill の SKILL.md から分けた細部。worker の作業が sandbox で止まったとき、worker に Codex・顧客の SharePoint・Neon を使わせる brief を書くとき、DB・dev サーバー・ブラウザ・録画で確かめる worker を立てるときに読む。sandbox が何をなぜ止めるかと、settings.worker.json を直すときの内容は agent-harness の docs/worker-sandbox.md にある。
+検証を頼むときに brief に書く手順をまとめた。Codex の hook と Claude Code の sandbox の仕組みは agent-harness の `docs/worker-sandbox.md` にある。
 
 ## Codex で検証する（既定）
-DB・dev サーバー・画面操作・録画も、通常の `orca-launch` に brief を渡す。`--agent` と `--settings` は省く。worker はこの文書を読まないので、次のうち使う手順と、対象の環境・URL・ポート・証跡の置き場所を brief に書く。並列なら worker ごとにポート・データのフォルダ・ファイル名を分ける。sandbox や MCP の承認で止まったら、コマンド・道具名とエラー原文を報告する（references/worker-rules.md）。
+通常の `orca-launch` に brief を渡し、`--agent` と `--settings` は省く。Codex の worker は sandbox なし、承認なしで動き（R301）、操作を検査するのは Codex の hook だけ（R288）。テストや dev サーバーも worktree の外に書き込める。
+
+worker はこの文書を読まないので、使う手順と対象の環境・URL・ポート・証跡の置き場所を brief に書く。並列なら worker ごとにポート・データのフォルダ・ファイル名を分ける。hook や MCP の承認で止まったら、コマンド・道具名とエラー原文を報告する。
 
 ### PostgreSQL
-nix-darwin の `pg-sandboxed.rules` が入った新しい Codex で使う。次はポート 54329 の例。`mktemp` の出力で下の `/tmp/claude-501/pg.XXXXXX` を置き換える。`/usr/bin/python3` で始まる 4 行は、規則が照合できるように、変数・連結・リダイレクトのない独立したコマンドとして 1 行ずつ呼ぶ。
+`initdb` と `pg_ctl` を直接使う。`127.0.0.1` の空きポートを選ぶ（例は 54329）。同じ Mac のほかの利用者が接続できないよう、検証ごとにパスワードを作る。データ・Unix ソケット・パスワードは同じ一時フォルダに置く。
 
 ```bash
-mkdir -p -m 700 /tmp/claude-501
-mktemp -d /tmp/claude-501/pg.XXXXXX
-/usr/bin/python3 -I -B /Users/fukadasho/.config/agent-harness/claude/bin/pg-sandboxed init /tmp/claude-501/pg.XXXXXX
-/usr/bin/python3 -I -B /Users/fukadasho/.config/agent-harness/claude/bin/pg-sandboxed start /tmp/claude-501/pg.XXXXXX 54329
-/usr/bin/python3 -I -B /Users/fukadasho/.config/agent-harness/claude/bin/pg-sandboxed status /tmp/claude-501/pg.XXXXXX
-psql -X -h 127.0.0.1 -p 54329 -U postgres -c 'select 1'
+set -e
+pgdir=$(mktemp -d /tmp/orca-pg.XXXXXX)
+echo "$pgdir"
+openssl rand -hex 16 > "$pgdir/password"
+initdb -D "$pgdir/data" -U postgres -A scram-sha-256 --pwfile="$pgdir/password" -E UTF8 --no-locale
+pg_ctl -D "$pgdir/data" -l "$pgdir/server.log" -o "-h 127.0.0.1 -p 54329 -k $pgdir" -w start
+pg_ctl -D "$pgdir/data" status
+PGPASSWORD="$(cat "$pgdir/password")" psql -X -h 127.0.0.1 -p 54329 -U postgres -c 'select 1'
 ```
 
-アプリの接続先は `postgres://postgres@127.0.0.1:54329/postgres`。認証は trust なので手元のテストデータだけを入れる。確認後はアプリを止めてから次を実行し、停止を確認して自分のデータのフォルダを消す。docker のソケットは使わない。
+以下の `/tmp/orca-pg.XXXXXX` は上で出力したパスに置き換える。アプリの起動時に `DATABASE_URL="postgres://postgres:$(cat /tmp/orca-pg.XXXXXX/password)@127.0.0.1:54329/postgres"` を渡す。検証に失敗したときもアプリを止めてから次を実行し、停止を確認して自分が作った一時フォルダを消す。
 
 ```bash
-/usr/bin/python3 -I -B /Users/fukadasho/.config/agent-harness/claude/bin/pg-sandboxed stop /tmp/claude-501/pg.XXXXXX
+pg_ctl -D /tmp/orca-pg.XXXXXX/data -m fast -w stop
 ```
 
 ### dev サーバー
 - 案件の起動コマンドで `127.0.0.1` の空きポートに限定して待ち受ける。LLM を呼ぶアプリは stub（`LLM_BACKEND=stub`）か記録済みの応答にする
 - 例として、公開してよいファイルだけを置いた `public` を `python3 -m http.server 52341 --bind 127.0.0.1 --directory public` で配る。Codex の端末セッション（`exec_command` の `tty=true`、短い `yield_time_ms`）に残し、別のコマンドで `curl -fsS http://127.0.0.1:52341/` を確かめる。終わったら元のセッションに Ctrl-C を送り、終了を確かめる
 
-### ブラウザと録画
+### Playwright の E2E
+案件のテストコマンド（例は `npx playwright test`）をそのまま実行する。Chromium に `--single-process` を足す必要はない。テストがアプリを起動する場合も、LLM は stub（`LLM_BACKEND=stub`）か記録済みの応答を使う。実行したコマンドと成否、失敗したテスト名、案件の設定で保存した画像や動画のパスを報告する。
+
+### 画面操作と録画
 1. 画面の検証には Codex の `chrome-devtools` MCP を指定する。Claude のプラグインの `.mcp.json` は読まない。普段のブラウザや `ui-login` の専用 Chrome とはセッションが別になる。ログインが必要で検証用 Chrome に入れないときは、秘密を入力したり Cookie を移したりせずに報告する
 2. `new_page(url=対象の URL)` を呼び、返った `pageId` を使う。`resize_page` で利用者の画面サイズに合わせ、`take_snapshot` の uid を使って `click` や `fill` で操作する。画面が変わったら snapshot を取り直す
 3. 引数なしの `mktemp -d` で証跡用のフォルダを作る（`$TMPDIR` の下）。chrome-devtools MCP が書けるのは `$TMPDIR` の下だけで、`/tmp/claude-501` や worktree の中を指すと `is not within any of the configured workspace roots` で断る。録画は操作前に `screencast_start(pageId, filePath=絶対パスの.mp4)`、各手順の画像は `take_screenshot(pageId, filePath=絶対パスの.png)`。途中で失敗しても同じページで `screencast_stop(pageId)` を呼んでから `close_page` で閉じる。別タブは同じ録画に入らない
-4. `ffprobe -v error -show_entries stream=codec_name,width,height:format=duration -of json <動画のパス>` で映像と長さを確かめ、証跡を指定先に移す。画面操作の QA と、Playwright の E2E を走らせる作業は区別する。後者が起動できなければ未実施と報告する
+4. `ffprobe -v error -show_entries stream=codec_name,width,height:format=duration -of json <動画のパス>` で映像と長さを確かめ、証跡を指定先に移す。画面操作の結果は Playwright の E2E と分けて報告する
 
 ## Claude Code を明示したときの設定
 以下は `--agent claude` の場合だけに適用する。`--settings` を省くと `$ORCA_WORKER_SETTINGS` を使う。PostgreSQL を許した設定も選べる。

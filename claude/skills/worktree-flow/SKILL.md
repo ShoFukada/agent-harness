@@ -13,7 +13,7 @@ description: Orca の worktree でコードを書く作業の進め方。コー�
 | 知らせを送る、coordinator として知らせを受けた・読み逃した | [references/notify.md](references/notify.md) |
 | 差分を見せる、完了を報告する、マージ・片付けをする | [references/merge.md](references/merge.md) |
 | どの worker にも渡す決まり（brief の先頭に orca-launch が足す文）を直す | [references/worker-rules.md](references/worker-rules.md) |
-| worker の作業が sandbox で止まった、worker に Codex・顧客の SharePoint・Neon を使わせる、DB・dev サーバー・ブラウザ・録画で確かめる worker を立てる、settings.worker.json を直す | [references/worker-env.md](references/worker-env.md) |
+| DB・dev サーバー・Playwright の E2E・画面操作・録画で検証する、Claude の worker に Codex・顧客の SharePoint・Neon を使わせる、sandbox で止まった、settings.worker.json を直す | [references/worker-env.md](references/worker-env.md) |
 | サイドバーの表示名・題・状態をそろえる | [references/sidebar.md](references/sidebar.md) |
 | 依存する複数の PR を stack に積む | [references/stack.md](references/stack.md) |
 
@@ -60,7 +60,8 @@ orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief
 - 担当が立てるときは、`orca-launch` に `--run <担当の Run>`（担当が仕事を始めたときに作った Run。roles/lead.md）を付ける。表示名は `--title "<タスクの題>"` で付ける。worker の worktree の親は、作ったときの記録を使い、無ければ `orca-launch` が立てる人の worktree（`$ORCA_WORKTREE_ID`）にする（`orca worktree create` は、Orca の環境変数か cwd から立てる人の worktree を親に推定する。別のリポジトリでも付く）
 - 操縦席のあるワークスペースの窓口は `--cockpit-task` で立てる。表示名・comment・親の worktree を操縦席のタスクと仕事からそろえる（references/sidebar.md）
 - worker は仕事の形や `--cockpit-task` の有無によらず、既定で `codex`（GPT-6.3 Astra）で立てる（R294）。`--agent`・`--model` を指定したときはその指定が優先される。受け取りの JSON の `agent` に、立てた agent が出る
-- codex は本線（リポジトリのルートの worktree）には立てられないので、worker は子の worktree に立てる。DB・dev サーバー・ブラウザ・録画での検証も上のコマンドで立てる（`--agent`・`--settings` は不要）。brief には [references/worker-env.md](references/worker-env.md) の Codex の手順と対象の URL・ポートを入れる
+- codex の worker は sandbox なしで動き、端末で承認を求めない（R301）。操作を検査するのは Codex の hook だけ（R288）。worktree の外にも書き込める
+- codex は本線（リポジトリのルートの worktree）には立てられないので、worker は子の worktree に立てる。DB・dev サーバー・Playwright の E2E・画面操作・録画での検証も上のコマンドで立てる（`--agent`・`--settings` は不要）。brief には [references/worker-env.md](references/worker-env.md) の Codex の手順と対象の URL・ポートを入れる
 - 起動の形・sandbox・信頼の渡し方は references/launch.md の「codex と agy の worker」。ほかの組み合わせ（`--cockpit-task`・`--run`・`--keep-open`）は agent によらず同じに使える
 - `orca-launch` は、worker 用の設定で codex（または claude・agy）を起動した端末を作り、表示名・状態・親をそろえ、入力待ちになってから brief を Task として渡す。表示名が上限（references/sidebar.md）を超えるときは何も起動せずに断るので、題を短くして打ち直す（中でしていることと出力は references/launch.md の「orca-launch がすること」）
 - どの worker にも渡す決まり（操縦席を書かない・sandbox で止まったら・途中経過を送らない・従量課金の LLM の許可）については、`orca-launch` が references/worker-rules.md を brief の先頭に足す。brief に手で書かない（文言を直すときは worker-rules.md だけを直す）
