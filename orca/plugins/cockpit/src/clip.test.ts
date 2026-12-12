@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, test } from 'node:test'
 import { DRAFTS, REVIEW_SAMPLE } from '../fixtures/drafts.ts'
-import { copyTarget } from './controller.ts'
+import { copyTarget } from './controller-copy.ts'
 import { clipDraft } from './clip.ts'
 import { draftFormat, type DraftFormat } from './model.ts'
 

@@ -282,7 +282,9 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
 | `src/write.ts`・`window/write.ts`・`bin/cockpit-write` | 帳簿を書く道具と、版 3 への移し替え（migrate-v3） |
 | `src/lint.ts` | 送る文面の書式の検査（dev-standards の `draft-format-lint` を呼ぶ）。書く道具・窓の常駐プロセス・パネルの worker が使う |
 | `src/style.ts` | CSS（明暗のトークン、container query で 1440・760 未満・520 未満を切り替える） |
-| `src/controller.ts` | クリックやキーボード入力を操作につなぐ。パネルと窓のページが共有する |
+| `src/controller.ts` | クリックやキーボード入力を操作につなぐ。パネルと窓のページが共有する。画面の組み立てとイベントの結線だけを持つ |
+| `src/controller-*.ts` | 操作の中身。`-acts`（票の返答のボタンの表）・`-nav`（選ぶ・タブ・移る）・`-asks`（窓から質問する）・`-tidy`（整理・棚卸し）・`-copy`（送る文面のコピー）・`-ctx`（共有する文脈 `Ctx`）。窓で使うので `window/server.ts` の `SERVED` にも載せる |
+| `src/controller.test.ts` | 偽のDOM（happy-dom、`pnpm install` で入る）で窓とパネルを押し、送る操作・選ぶ行・知らせを確かめる |
 | `src/worker.ts` | パネルの worker。前面のワークスペースのファイルを見張ってパネルに送り、下の帯を更新し、前面が変わるたびに `focus.json` を書く |
 | `src/panel.ts` | パネル（controller の送り先を worker にする） |
 | `window/server.ts` | 窓の常駐プロセス（launchd） |
@@ -403,6 +405,7 @@ IBM Plex Sans JP（Mac に入れておく）を第一に、無ければヒラギ
 ### 開発
 
 ```sh
+pnpm install                # テストが使う偽の DOM（happy-dom）を入れる
 orca plugin test .          # model・migrate・state・view・worker と、窓の常駐のプロセスのテスト
 orca plugin check . && orca plugin validate .
 COCKPIT_PORT=47299 node --disable-warning=ExperimentalWarning fixtures/demo.ts $TMPDIR/ckdemo   # 架空の 4 案件で窓を手元で動かす

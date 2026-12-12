@@ -4,7 +4,8 @@ import { Window } from 'happy-dom'
 import { sample } from '../fixtures/sample.ts'
 import { parseCockpit } from './model.ts'
 import type { CockpitView } from './protocol.ts'
-import { mount, type Feed, type Transport } from './controller.ts'
+import { mount } from './controller.ts'
+import type { Feed, Transport } from './controller-ctx.ts'
 
 const NOW = Date.parse('2026-11-21T10:00:00+09:00')
 const R = '/ws/aoba'
@@ -58,7 +59,7 @@ function setup(views: CockpitView[] = [view()], opts: { panel?: boolean; window?
     clip: async (...a) => (calls.push(['clip', ...a]), { copied: true }),
     ask: async (input) => (calls.push(['ask', input]), { opened: true, ask: 'q9' }),
     askLookup: async (...a) => (calls.push(['askLookup', ...a]), { hits: [] }),
-    askDecide: async (...a) => (calls.push(['askDecide', ...a]), { sent: true }),
+    askDecide: async (...a) => (calls.push(['askDecide', ...a]), { op: 1, sent: true }),
     askTab: async (...a) => (calls.push(['askTab', ...a]), { opened: true }),
     answer: async (input) => (calls.push(['answer', input]), { sent: true, how: '端末' })
   }
@@ -71,7 +72,7 @@ function setup(views: CockpitView[] = [view()], opts: { panel?: boolean; window?
   const click = (sel: string) => {
     const el = $(sel)
     assert.ok(el, `${sel} が無い`)
-    el.click()
+    el!.click()
   }
   const key = (k: string) => doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }) as never)
   const flush = async () => {
