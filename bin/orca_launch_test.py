@@ -854,6 +854,59 @@ class LaunchTest(unittest.TestCase):
         (setw,) = [x for x in self.calls() if x[:2] == ["worktree", "set"]]
         self.assertEqual(setw[setw.index("--parent-worktree") + 1], "path:" + root)
 
+    def started_agent(self, r):
+        """立てた端末の起動コマンドの先頭（env を除く）と、受け取りの agent。"""
+        self.assertEqual(r.returncode, 0, r.stderr)
+        create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
+        argv = shlex.split(create[create.index("--command") + 1])
+        if argv[0] == "env":
+            argv = argv[next(i for i, x in enumerate(argv[1:], 1) if "=" not in x):]
+        return argv[:3], json.loads(r.stdout)["agent"]
+
+    def test_omitted_agent_follows_the_form_of_the_task(self):
+        # R288: 任せる仕事の worker は Astra、一緒に作る仕事の worker は Gemini Carbon。モデルは決まった agent の既定を引く
+        r = self.run_cockpit(self.cockpit([]))
+        self.assertEqual(self.started_agent(r), (["codex", "--model", "gpt-6.3-astra"], "codex"))
+        shutil.rmtree(os.path.join(self.tmp, "root"))
+        os.remove(self.log)
+        root = self.cockpit([{"id": "o1", "title": "窓", "stream": "s1", "session": "sess_lead", "state": "open"}], form="cowork")
+        r = subprocess.run([sys.executable, self.launch, "--worktree", "path:" + self.wt, "--cockpit-task", "t65", "--cockpit-root", root,
+                            "--spec-file", self.spec, "--run", "run_lead"], capture_output=True, text=True,
+                           env={**self.env, "ORCA_WORKTREE_ID": "repo::/lead"}, cwd=self.tmp)
+        self.assertEqual(self.started_agent(r), (["agy", "--model", "gemini-4-carbon-high"], "antigravity"))
+
+    def test_omitted_agent_without_a_cockpit_task_stays_claude(self):
+        r = self.run_launch()
+        self.assertEqual(self.started_agent(r), (["claude", "--model", "opus"], "claude"))
+
+    def test_given_agent_wins_over_the_form(self):
+        for given, head in (("claude", ["claude", "--model", "opus"]), ("antigravity", ["agy", "--model", "gemini-4-carbon-high"])):
+            shutil.rmtree(os.path.join(self.tmp, "root"), ignore_errors=True)
+            if os.path.exists(self.log):
+                os.remove(self.log)
+            r = self.run_cockpit(self.cockpit([]), "--agent", given)
+            self.assertEqual(self.started_agent(r), (head, given))
+
+    def test_settings_are_refused_for_agents_that_do_not_read_them(self):
+        # --settings は claude の設定。codex に渡すと検証用の設定が黙って落ちるので、何も起こさずに断る
+        r = self.run_cockpit(self.cockpit([]), "--settings", "/s/verify.json")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--agent claude を付ける", r.stderr)
+        self.assertFalse(os.path.exists(self.log), "orca を 1 回も呼ばない")
+        r = self.run_cockpit(os.path.join(self.tmp, "root"), "--settings", "/s/verify.json", "--agent", "claude")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
+        self.assertIn("--settings /s/verify.json", create[create.index("--command") + 1])
+
+    def test_codex_by_form_on_the_main_worktree_says_why(self):
+        main, _, _, _ = self.git_worktree()
+        r = subprocess.run([sys.executable, self.launch, "--worktree", "path:" + main, "--cockpit-task", "t65", "--cockpit-root", self.cockpit([]),
+                            "--spec-file", self.spec], capture_output=True, text=True, env={**self.env, "FAKE_WT": main}, cwd=self.tmp)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("本線", r.stderr)
+        self.assertIn("任せる仕事の既定の codex にした", r.stderr)
+        self.assertFalse(any(c[:2] in (["terminal", "create"], ["worktree", "set"]) for c in self.calls()))
+
     def test_cockpit_task_unknown(self):
         root = self.cockpit([])
         r = subprocess.run([sys.executable, self.launch, "--worktree", "path:" + self.wt, "--cockpit-task", "t99", "--cockpit-root", root,
