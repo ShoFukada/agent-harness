@@ -914,7 +914,7 @@ class LaunchTest(unittest.TestCase):
 
     def test_agy_worker_runs_gemini_and_trusts_only_this_worktree(self):
         argv = self.launched("--agent", "antigravity")
-        self.assertEqual(argv[:4], ["agy", "--model", ol.agy_launch.DEFAULT_MODEL, "--dangerously-skip-permissions"])
+        self.assertEqual(argv[:4], ["agy", "--model", "gemini-4-carbon-high", "--dangerously-skip-permissions"])
         # agy は worktree ごとに信頼を聞く。--settings はその起動だけで、settings.json に貯めない
         self.assertEqual(argv[4:], ["--settings", json.dumps({"trustedWorkspaces": [self.wt]})])
         self.assertEqual([c for c in self.calls() if c[:2] == ["account", "list"]], [], "agy は Claude の席を読まない")

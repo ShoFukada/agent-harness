@@ -98,7 +98,7 @@ sweep = _load("worktree-sweep")
 WAIT_MS = 90000
 LEAD_MODEL = "claude-opus-5-5"
 # worker の既定のモデル。codex は GPT-6.3 Astra、agy は担当と同じ Gemini（R288）
-WORKER_MODEL = {"claude": "opus", "codex": "gpt-6.3-astra", "antigravity": agy_launch.DEFAULT_MODEL}
+WORKER_MODEL = {"claude": "opus", "codex": "gpt-6.3-astra", "antigravity": "gemini-4-carbon-high"}
 ROOT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
 NAMES_TS = os.path.join(ROOT, "orca", "plugins", "cockpit", "src", "names.ts")
 # どの worker にも渡す決まりの文言の置き場所。文言はここだけが持ち、brief に人が手で書かない。
