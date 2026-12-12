@@ -1,11 +1,11 @@
 ---
 name: codex-review
-description: Codex（GPT-6.2 Astra）にレビュー・相談・独立した設計案を頼むときに使う。CLAUDE.mdのCodexの条件に当たったとき、行き詰まったバグや設計を相談したいとき、設計の選択肢をユーザーに出す前、「Codexに見せて」「Astraに聞いて」「別の目で見て」で発動する。日本語の文面と見た目には使わない（Neon）。
+description: Codex（GPT-6.3 Astra）にレビュー・相談・独立した設計案を頼むときに使う。CLAUDE.mdのCodexの条件に当たったとき、行き詰まったバグや設計を相談したいとき、設計の選択肢をユーザーに出す前、「Codexに見せて」「Astraに聞いて」「別の目で見て」で発動する。日本語の文面と見た目には使わない（Neon）。
 ---
 
-# Codex（GPT-6.2 Astra）へのレビューと相談
+# Codex（GPT-6.3 Astra）へのレビューと相談
 
-学習系統の違うGPT-6.2 Astraにコード・設計・原因の反証を見せる（日本語の文面や画面の見た目は対象にしない）。
+学習系統の違うGPT-6.3 Astraにコード・設計・原因の反証を見せる（日本語の文面や画面の見た目は対象にしない）。
 
 ## 呼ぶ条件（ユーザーが急ぐと言ったときだけ省いてよく、省いた旨を報告に書く）
 
@@ -25,10 +25,10 @@ worker（sandbox内）からは素の`codex exec`が動かないため、`/tmp/c
 
 窓口・担当（sandbox外）からは`-o`のファイルだけを読む（stdout/stderrは会話に入れない）。`resume`は`-C`と`-s`を受け付けないため対象リポジトリ内で`-c`を使う。
 ```bash
-codex exec -m gpt-6.2-astra -s read-only -C <リポジトリの絶対パス> -o <scratchpad>/codex-out.md - < <scratchpad>/codex-prompt.md 2> <scratchpad>/codex-err.txt
+codex exec -m gpt-6.3-astra -s read-only -C <リポジトリの絶対パス> -o <scratchpad>/codex-out.md - < <scratchpad>/codex-prompt.md 2> <scratchpad>/codex-err.txt
 grep -m1 "session id:" <scratchpad>/codex-err.txt
 
-cd <リポジトリ> && codex exec resume <session id> -m gpt-6.2-astra -c sandbox_mode='"read-only"' -o <scratchpad>/codex-out.md - < <scratchpad>/codex-prompt.md
+cd <リポジトリ> && codex exec resume <session id> -m gpt-6.3-astra -c sandbox_mode='"read-only"' -o <scratchpad>/codex-out.md - < <scratchpad>/codex-prompt.md
 ```
 
 - promptの先頭に「Claude Codeから起動されたレビュー/相談。サブエージェントの起動も`claude -p`での呼び返しもしない」と書く

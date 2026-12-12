@@ -24,7 +24,7 @@ S=<scratchpad>/relay
 # 1巡目: Neon → Astra（head.md + neon-out-1.md + ask-astra.md を連結）
 /Users/fukadasho/.config/agent-harness/claude/bin/neon-ro <リポジトリの絶対パス> $S/neon-prompt-1.md $S/neon-out-1.md
 cat $S/head-1.md $S/neon-out-1.md $S/ask-astra-1.md > $S/astra-prompt-1.md
-codex exec -m gpt-6.2-astra -s read-only -C <リポジトリの絶対パス> -o $S/astra-out-1.md - < $S/astra-prompt-1.md 2> $S/astra-err-1.txt
+codex exec -m gpt-6.3-astra -s read-only -C <リポジトリの絶対パス> -o $S/astra-out-1.md - < $S/astra-prompt-1.md 2> $S/astra-err-1.txt
 ```
 （git管理外の案件フォルダを対象にするときは`codex exec`に`--skip-git-repo-check`を足す。利用枠の上限やtimeoutで止まったらやり直さず、途中までの出力パスを添えて「往復は未完了」と戻す）
 

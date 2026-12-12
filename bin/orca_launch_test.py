@@ -546,7 +546,7 @@ class LaunchTest(unittest.TestCase):
 
     def test_gemini_lead_refuses_other_models_and_workers(self):
         root = self.cockpit([], form="cowork")
-        for model in ("claude-opus-5-5", "gpt-6.2-astra"):
+        for model in ("claude-opus-5-5", "gpt-6.3-astra"):
             r = self.run_lead(root, "--agent", "antigravity", "--model", model)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("R108", r.stderr)
