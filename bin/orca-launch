@@ -100,7 +100,7 @@ sw = _load("stallwatch")
 sweep = _load("worktree-sweep")
 
 WAIT_MS = 90000
-LEAD_MODEL = "claude-opus-5-5"
+LEAD_MODEL = "claude-opus-5-6"
 CARBON_MODEL = "gemini-4-carbon-high"
 WORKER_MODEL = {"claude": "opus", "codex": "gpt-6.3-astra", "antigravity": CARBON_MODEL}
 # -a never では画面を開くところで MCP の承認が止まる。worker の Chrome だけを使い捨てにし、

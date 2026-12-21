@@ -733,7 +733,7 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
         self.assertEqual(start[start.index("--agent") + 1], "claude")
-        self.assertEqual(start[start.index("--model") + 1], "claude-opus-5-5")
+        self.assertEqual(start[start.index("--model") + 1], "claude-opus-5-6")
 
     def test_delegate_lead_keeps_neon_for_explicit_antigravity(self):
         r = self.run_lead(self.cockpit([]), "--agent", "antigravity")
@@ -764,7 +764,7 @@ class LaunchTest(unittest.TestCase):
 
     def test_gemini_lead_refuses_other_models_and_workers(self):
         root = self.cockpit([], form="cowork")
-        for model in ("claude-opus-5-5", "gpt-6.3-astra"):
+        for model in ("claude-opus-5-6", "gpt-6.3-astra"):
             r = self.run_lead(root, "--agent", "antigravity", "--model", model)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("R108", r.stderr)
@@ -772,7 +772,7 @@ class LaunchTest(unittest.TestCase):
         r = self.run_lead(root, "--agent", "codex")
         self.assertIn("claude か antigravity", r.stderr)
         # worker も Gemini 以外は、orca に何も頼まずに断る（-- のあとの --model も見る）
-        for extra in (("--model", "gpt-6.3-astra"), ("--", "--model", "claude-opus-5-5")):
+        for extra in (("--model", "gpt-6.3-astra"), ("--", "--model", "claude-opus-5-6")):
             r = self.run_launch("--agent", "antigravity", "--run", "run_lead", *extra)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("R108", r.stderr)

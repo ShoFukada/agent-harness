@@ -193,7 +193,7 @@ cat "$f"
 
         def reply(ms, body, err=None):
             e = {"type": "assistant", "sessionId": "61503ca7", "message": {
-                "model": "<synthetic>" if err else "claude-opus-5-5", "role": "assistant", "content": [{"type": "text", "text": body}]},
+                "model": "<synthetic>" if err else "claude-opus-5-6", "role": "assistant", "content": [{"type": "text", "text": body}]},
                 "timestamp": datetime.fromtimestamp(ms / 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (ms % 1000)}
             if err:
                 e.update(isApiErrorMessage=True, error=err)

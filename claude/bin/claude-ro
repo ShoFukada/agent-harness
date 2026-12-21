@@ -26,7 +26,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from sandbox_tmp import open_dir_nofollow, read_file as read_prompt, worker_denied_paths, write_file  # noqa: E402
 
-MODEL = "claude-opus-5-5"
+MODEL = "claude-opus-5-6"
 TOOLS = "Read,Grep,Glob"
 KILL_AFTER = 16 * 60
 # claude が動くのに要るものだけ。認証は席（CLAUDE_CONFIG_DIR）のログインを使う

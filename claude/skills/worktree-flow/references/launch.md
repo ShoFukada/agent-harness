@@ -43,7 +43,7 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
   orca-launch --lead <仕事の id> --name <slug>-lead --spec-file <brief>
   ```
   - 道具が、窓口の子の worktree（new-child）に担当を立て、表示名とチャットの題を「<形>｜<仕事の題>」にする（頭は仕事の形から。references/sidebar.md の仕事の行）。形を手で打たない。形の無い仕事・見張る仕事には立てない。担当の立て直し（`--replace`）と、形を変えながら立てる（`--form`）ときの書き方は cockpit skill の references/workers.md
-  - 一緒に作る仕事の担当は `antigravity`（agy の `gemini-4-carbon-high`）、任せる仕事の担当は `claude`（`claude-opus-5-5`）で立てる。`--form` を付けたときは変更後の形で選ぶ。`--agent`・`--model` の指定が優先される。任せる仕事で `--agent antigravity` だけを指定すると従来どおり `gemini-4-neon-high` になる。agy では Gemini 以外を断る（R108）。担当は Orca が選んだチャットか端末のタブで深田と話す
+  - 一緒に作る仕事の担当は `antigravity`（agy の `gemini-4-carbon-high`）、任せる仕事の担当は `claude`（`claude-opus-5-6`）で立てる。`--form` を付けたときは変更後の形で選ぶ。`--agent`・`--model` の指定が優先される。任せる仕事で `--agent antigravity` だけを指定すると従来どおり `gemini-4-neon-high` になる。agy では Gemini 以外を断る（R108）。担当は Orca が選んだチャットか端末のタブで深田と話す
   - 道具が出した担当の行（`owner`。チャットなら `session`、端末なら `terminal` と、受け取りの `worker` を持つ）を、立てた直後に 1 回の書き込みでそのまま操縦席の `owners[]` に書く。タスクの `worker` には書かない（書く欄は cockpit skill の references/workers.md）
   - チャットの題をあとで変えるときは `orca chat rename --session <id> --name "<題>"`。id は `orca worktree ps --json` の、そのチャットの `agents[].orcaSessionId`
 - 担当は窓口の子の worktree（担当の居場所。commit はしない）に立つ。窓口と同じ worktree に立てると、操縦席を見つけた窓口用の hook（periodic-reminder・compaction-keep）が担当をメインと見なし、操縦席の更新を求め、圧縮のあとに担当の送信を止めてしまう。Orca の worker-start には環境変数を渡す手段が無いので、居場所で分ける（操縦席は git に入れないため、子の worktree には無い）
@@ -58,7 +58,7 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
   ```
   - prompt と答えは `/tmp/claude-<uid>`（`/tmp/claude-501`）の中に置く。答えの本文は答えのファイル、エラーと失敗したときの出力は `<答えのファイル>.log` に出る
   - Claude はリポジトリを読むだけで、書く・コマンドを実行する・Web を見る・MCP を使うことはできない。調べものや書かせる作業は頼まない
-  - サブスクリプションの `claude -p`（モデル `claude-opus-5-5`）で動き、API キーの環境変数は渡さない（従量課金にしない）。Orca で選ばれている Claude の席が claude.ai のログインでなければ、呼ばずに止まる
+  - サブスクリプションの `claude -p`（モデル `claude-opus-5-6`）で動き、API キーの環境変数は渡さない（従量課金にしない）。Orca で選ばれている Claude の席が claude.ai のログインでなければ、呼ばずに止まる
   - 渡すのはリポジトリ。ホームとその上は断る
 
 ## brief の書き方
