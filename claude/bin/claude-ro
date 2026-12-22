@@ -62,7 +62,8 @@ def settings(repo):
 
 
 def claude_args(repo):
-    return ["claude", "-p", "--model", MODEL, "--restricted", "--tools", TOOLS,
+    # --restricted は settings.json の modelSettings を読まないので、Opus の既定（medium）にならないよう同じ値を渡す
+    return ["claude", "-p", "--model", MODEL, "--effort", "high", "--restricted", "--tools", TOOLS,
             "--strict-mcp-config", "--permission-mode", "dontAsk", "--permission-prompts", "none",
             "--no-session-persistence", "--disable-slash-commands", "--no-chrome",
             "--add-dir", repo, "--settings", json.dumps(settings(repo)), "--output-format", "json"]

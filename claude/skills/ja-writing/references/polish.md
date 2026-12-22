@@ -18,4 +18,4 @@
 ## 保守メモ
 
 - `polish.py`は実行時に`SKILL.md`の`# 書き方の規則`節と`~/.local/share/yomiyasu`（1章「基本原則」と`doc-type` / `audience: client`に応じた参照）を読み込んで`gemini-4-neon-high`に渡す
-- `yomiyasu`を上げるときは`nix flake update yomiyasu`のあと`JA_YOMIYASU_DIR=$(nix flake archive --json | jq -r .inputs.yomiyasu.path) python3 claude/hooks/ja-review_test.py`を通し、`darwin-rebuild switch`で反映する
+- `yomiyasu`を上げるときは`nix flake update yomiyasu`のあと`JA_YOMIYASU_DIR=$(nix flake archive --json | jq -r .inputs.yomiyasu.path) python3 ~/.config/agent-harness/claude/hooks/ja-review_test.py`を通し、`darwin-rebuild switch`で反映する

@@ -63,7 +63,7 @@ metadata:
    python3 -I ~/.config/agent-harness/claude/bin/agy_launch.py agy --model gemini-4-neon-high --print-timeout 120s --add-dir <画像のフォルダ> -p "<画像の絶対パス> を開き、重なり・はみ出し・読めない文字・色で区別できない所だけを、場所を添えて挙げて。無ければ「なし」"
    ```
    agy は agy_launch.py から起こす（環境変数を絞り、Claude Code から起動された文脈を渡さない、R29。Gemini 以外のモデルは断る、R108）。agy は Google に通信するので、Claude の sandbox の中（worker など）では動かない。そのときは窓口に頼む。agy が `--add-dir` の画像を読めるかは確かめていない
-10. artifact・HTML のページに置く図は、見出し・文章・表と同じ 1 つの列に、列の幅いっぱいに置く。図だけを狭い max-width の枠に入れない。決まりは ja-writing の references/pages.md の「ページの幅」
+10. artifact・HTML のページに置く図は、見出し・文章・表と同じ 1 つの列に、列の幅いっぱいに置く。図だけを狭い max-width の枠に入れない。決まりは ja-writing の references/pages.md の「ページの幅と一覧の形」
 
 ## 見た目の決まり
 少ない決まりでそろえると、図が資料の中で 1 つの系統に見える。色を塗る範囲を絞り、主役を 1 つに決めてから描く。
@@ -90,7 +90,7 @@ metadata:
 - 矢じりの marker は全見本で同じ定義の `id="dg-tip"` を使い、ページに直に書くと、最初の定義が使われる。矢じりの色は線の色に付いてくる（`context-stroke`）ので、線の色を変えても marker を分けなくてよい
 
 ## 動かすとき
-ユーザーが動きを求めたときに、順番が読み手に要る図だけを動かす。決まりは ja-writing の references/pages.md「順序や流れが読み手に要る図」に従う（止まった状態で読めること、`prefers-reduced-motion` で止めること）。見本では `flow/steps`・`flow/sequence`・`flow/data-flow` が動く。
+ユーザーが動きを求めたときに、順番が読み手に要る図だけを動かす。決まりは ja-writing の references/pages.md「図とアニメーション」に従う（止まった状態で読めること、`prefers-reduced-motion` で止めること）。見本では `flow/steps`・`flow/sequence`・`flow/data-flow` が動く。
 
 `animation` の一括指定は、あとから足す `animation-delay` を打ち消すことがある。見本のように `animation-name` と `animation-duration` を分けて書き、箱や矢印ごとに `animation-delay` だけをずらす。確かめるときは `document.getAnimations()`（直に書いた SVG）か `要素.shadowRoot.getAnimations()`（catalog.html）で時刻を止め、箱や矢印が 1 つずつ順に光るかを見る。
 

@@ -105,6 +105,7 @@ class ClaudeRo(unittest.TestCase):
         (c,) = self.calls()
         argv = c["argv"]
         self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-6")
+        self.assertEqual(argv[argv.index("--effort") + 1], "high")
         self.assertEqual(argv[argv.index("--tools") + 1], "Read,Grep,Glob")
         for flag in ("-p", "--restricted", "--strict-mcp-config", "--no-session-persistence"):
             self.assertIn(flag, argv)
