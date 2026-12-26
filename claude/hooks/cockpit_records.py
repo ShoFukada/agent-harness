@@ -217,10 +217,16 @@ def add_ruling(root, r, session=""):
 
 # ---------- ② 発言の記録 ----------
 
-# Orca は worker・担当の知らせ（worker_done・question など）を、深田さんの発言ではないのにユーザーの入力として coordinator に差し込む。その見出し（送り手・種類・罫線）と続く Subject: の行。
-# 本人が「──── From: 」で書き始めただけの発言を落とさないよう、見出しの形全体で見る。
-# 送り手と種類の間には、優先度の印（[URGENT]・[HIGH]）と古い形の印（[LEGACY READ-ONLY] など）が入る（Orca の orcad-server.js の見出しの組み立て）
-RELAY_HEAD = re.compile(r"──── From: \S+ \([^)\s]+\)(?: \[(?:URGENT|HIGH)\])?(?: \[LEGACY [^\]\n]*\])? \([a-z_]+\) ─+\nSubject: ")
+# Orca は担当や worker の知らせもユーザー入力として渡す。引用を落とさないよう、先頭から Subject 行まで確かめる。
+# Orca 1.4.322 の A2a は handle 単独、表示名 (handle)、別の端末の「Bot 名 on 端末名」（T2a。空白と括弧も入る）を使う。
+# 複数通では q2a の前置きに続く最初の見出しまで見る。
+RELAY_HEAD = re.compile(
+    r"(?:\[Orca: \d+ messages, oldest first; a later message from the same sender may supersede an earlier one\.\]\n\n)?"
+    r"──── From: (?:\S+(?: \([^)\s]+\))?|[^\r\n]+ on [^\r\n]+)"
+    r"(?: \[(?:URGENT|HIGH)\])?(?: \[LEGACY [^\]\n]*\])? \([a-z_]+\) ─+\nSubject: "
+)
+# 知らせの末尾まで貼ってから自分の文を足した場合は発言として残す。Orca 自身は送信先の注記を末尾に足すことがある。
+MAIL_FOOTER = re.compile(r"(?:\[Agent mail\. [^\n]*\](?:\n|$))?(?:\[Orca: [^\n]*\])?")
 # 操縦席の窓・パネルが、深田さんの操作のあとに窓口の端末へ打つ合図（agent-harness の orca/plugins/cockpit/src/store.ts の SIGNAL）。
 # 入力の全体が合図の形のときだけ除く（括弧の中には深田さんの書いた直しの文の頭 60 字が入り、改行も含みうる）
 PANEL_SIGNAL = re.compile(r"【操縦席】未反映の操作があります(?:（.*）)?", re.S)
@@ -236,13 +242,44 @@ TASK_NOTICE = re.compile(r"<task-notification>\n.*</task-notification>", re.S)
 # Orca の「上限が解けたらチャットを自動で続ける」と Claude Code の再開が、人の入力として差し込む 1 文（R114 で設定をオンにした）
 AUTO_CONTINUE = re.compile(r"Continue where you left off\.?")
 # Orca が端末で動く coordinator（相談のタブなど）に、受信箱の知らせとして差し込む 1 文
-ORCA_INBOX = re.compile(r"You have \d+ orchestration messages?\. Run `orca orchestration check[^`]*`\.?")
+INBOX_COUNT = r"messages?(?: \(msg_[\w-]+(?:, msg_[\w-]+)*\))?"
+INBOX_CHECK = r"orca orchestration check(?: --(?:run|dispatch|terminal) [^\s`]+)*"
+ORCA_INBOX = re.compile(rf"You have \d+ orchestration {INBOX_COUNT}\. Run `{INBOX_CHECK}`\.?")
+ORCA_PENDING = re.compile(
+    rf"You have \d+ new orchestration {INBOX_COUNT} after delivery (\S+), which you have not acknowledged\. "
+    rf"If you no longer have it, run `({INBOX_CHECK})` to see it again; once it is handled, run `\2 --ack \1`, "
+    r"then `\2` for the new mail\."
+)
+
+
+def orca_mail(prompt):
+    # Orca が付ける履歴やアプリの文の中にも以前の知らせがある。
+    p = (prompt or "").strip()
+    if p.startswith("The saved chat history below provides context for the new user message that follows it.\n"):
+        p = p.partition("\nUse the current user message for instructions.\n\n")[2]
+    elif p.startswith("[Conversation context carried over from an earlier agent in this chat."):
+        p = p.partition("\n[End of prior conversation context. Respond to the user’s message below.]\n\n")[2]
+    while p.startswith('<mcp-app-context id="'):
+        p = p.partition("\n</mcp-app-context>\n\n")[2]
+    if not RELAY_HEAD.match(p):
+        return None
+    # A2a の末尾の罫線。束の途中の罫線では切らない。
+    _, rule, tail = p.rpartition("\n" + "─" * 60)
+    if rule:
+        return p if MAIL_FOOTER.fullmatch(tail.strip()) else None
+    _, marker, tail = p.rpartition("\n[Agent mail. ")
+    return p if not marker or MAIL_FOOTER.fullmatch(marker.lstrip() + tail) else None
 
 
 def is_relay(prompt):
     p = (prompt or "").strip()
-    return bool(RELAY_HEAD.match(p) or PANEL_SIGNAL.fullmatch(p) or CONSULT_NOTICE.match(p) or TASK_NOTICE.fullmatch(p)
-                or AUTO_CONTINUE.fullmatch(p) or ORCA_INBOX.fullmatch(p))
+    # 質問のタブで受信箱の通知と相談の知らせが同じ入力になる。本人の追記を含む入力は残す。
+    if p.startswith("You have "):
+        line, sep, tail = p.partition("\n")
+        if ORCA_INBOX.fullmatch(line) or ORCA_PENDING.fullmatch(line):
+            return not sep or ("\n" not in tail and bool(CONSULT_NOTICE.match(tail)))
+    return bool(orca_mail(p) or PANEL_SIGNAL.fullmatch(p) or CONSULT_NOTICE.match(p) or TASK_NOTICE.fullmatch(p)
+                or AUTO_CONTINUE.fullmatch(p))
 
 
 def utterances(root):

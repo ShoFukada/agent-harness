@@ -265,9 +265,12 @@ const releaseHint = (d: string | undefined, w: TaskWorker | undefined) =>
       : '担当のチャットか端末を閉じて片付け'
 
 /** 片付けの根拠は同じ案件の記録で照合する。担当の行からの操作は、別の担当に流用できない。 */
-function closeEvidence(input: Input, owner: Owner, by?: string): boolean {
+function closeEvidence(input: Input, owner: Owner, by?: string): boolean | 'relay' {
   if (!by) return false
-  if (by.startsWith('u-')) return input.utterances.some((x) => x.id === by)
+  if (by.startsWith('u-')) {
+    const row = input.utterances.find((x) => x.id === by)
+    return row?.relay ? 'relay' : !!row
+  }
   if (/^R[0-9]+$/.test(by)) return input.rulings.some((x) => x.id === by)
   const op = input.log.ops.find((x) => `op:${x.op_id}` === by)
   if (!op || op.type === 'undo' || input.log.ops.some((x) => x.type === 'undo' && x.undo_of === op.op_id)) return false
@@ -301,7 +304,10 @@ function closeErrors(c: Cockpit, next: Cockpit, ch: Change, input: Input, after:
       (n.session || n.terminal) !== (old.session || old.terminal) && !c.owners?.some((x) => x.id === n.id))
     if (replaced) continue
     const by = o.closed_by
-    if (!closeEvidence(input, old ?? o, by)) errors.push(`担当${o.id}「${o.title}」: 一緒に作る担当を片付けるには、深田さんの指示の根拠をclosed_byに書く（発言u-…・取り消していない操作op:…・判断R…）。${by ? `「${by}」は根拠に使えない` : '完了報告だけでは片付けない'}`)
+    const evidence = closeEvidence(input, old ?? o, by)
+    if (evidence === 'relay')
+      errors.push(`担当${o.id}「${o.title}」の closed_by「${by}」: 担当や worker の知らせは根拠に使えない`)
+    else if (!evidence) errors.push(`担当${o.id}「${o.title}」: 一緒に作る担当を片付けるには、深田さんの指示の根拠をclosed_byに書く（発言u-…・取り消していない操作op:…・判断R…）。${by ? `「${by}」は根拠に使えない` : '完了報告だけでは片付けない'}`)
   }
   const look = (w: TaskWorker, what: string): { dispatch?: string; fact: DispatchFact | null } | string => {
     const x = checks[workerKey(w)]
@@ -401,7 +407,7 @@ function taskErrors(t: Task, c: Cockpit, rows: Rows, x: Input): string[] {
     const by = (w.met ?? []).map((m) => m.by)
     if (new Set(by).size !== by.length) out.push(`タスク ${t.id}.wait.met: 同じ証拠を 2 回書かない（届いた件数は証拠の数で数える）`)
     for (const m of w.met ?? []) {
-      const ok = /^u-/.test(m.by) ? x.utterances.some((u) => u.id === m.by) : /^n-/.test(m.by) ? x.notices.some((u) => u.id === m.by)
+      const ok = /^u-/.test(m.by) ? x.utterances.some((u) => u.id === m.by && !u.relay) : /^n-/.test(m.by) ? x.notices.some((u) => u.id === m.by)
         : /^op:/.test(m.by) ? x.log.ops.some((o) => `op:${o.op_id}` === m.by) : true
       if (!ok) out.push(`タスク ${t.id}.wait.met: ${m.by} が発言・知らせ・操作の記録に無い`)
     }
@@ -534,7 +540,7 @@ function waitSortErrors(c: Cockpit, next: Cockpit, utterances: Utterance[], noti
   const from = Math.min(...waits.map((w) => w.from))
   const crossed = (list: Utterance[], was: string | undefined, now: string | undefined) => {
     const at = (id: string | undefined) => (id ? list.findIndex((u) => u.id === id) : -1)
-    return at(now) > at(was) ? list.slice(at(was) + 1, at(now) + 1).filter((u) => u.id && timeOf(u.at) >= from) : []
+    return at(now) > at(was) ? list.slice(at(was) + 1, at(now) + 1).filter((u) => u.id && !u.relay && timeOf(u.at) >= from) : []
   }
   const seen = sortedForWaits(next)
   const loose = [...crossed(utterances, c.intake?.through, next.intake?.through), ...crossed(notices, c.intake?.notices_through, next.intake?.notices_through)].filter((u) => !seen.has(u.id!))
@@ -714,8 +720,12 @@ function requestErrors(r: Request, c: Cockpit, rows: Rows, x: Input): string[] {
   if (!r.done_when?.length) out.push(`依頼 ${r.id}: done_when（済の条件 1〜3）が無い`)
   else if (r.done_when.length > 3) out.push(`依頼 ${r.id}: done_when は 3 つまで`)
   if (!r.kind) out.push(`依頼 ${r.id}: kind（work・question・decide・send）が無い`)
-  const ids = utteranceIds(x.utterances)
-  for (const u of r.utterances ?? []) if (ids.length && !ids.includes(u.id)) out.push(`依頼 ${r.id}: 発言 ${u.id} が発言の記録に無い`)
+  for (const u of r.utterances ?? []) {
+    const row = x.utterances.find((x) => x.id === u.id)
+    if (x.utterances.length && !row) out.push(`依頼 ${r.id}: 発言 ${u.id} が発言の記録に無い`)
+    // 修正前からの引用をそのまま残している依頼は、別の欄の更新を妨げない。
+    if (row?.relay && !old?.utterances?.some((v) => same(u, v))) out.push(`依頼 ${r.id}: 知らせ ${u.id} は深田さんの発言に結べない`)
+  }
   for (const e of r.evidence ?? []) {
     if (e.when < 1 || e.when > (r.done_when?.length ?? 0)) out.push(`依頼 ${r.id}: 証拠の when ${e.when} に当たる済の条件が無い（番号は 1 から）`)
     if (e.kind === 'op') {
@@ -865,6 +875,7 @@ function intakeOf(c: Cockpit, ch: Change, rows: Rows, x: Input): { intake: Intak
   const bound = new Set([...(intake.none ?? []), ...rows.requests.flatMap((r) => (r.utterances ?? []).map((u) => u.id))])
   const at = (id: string | undefined) => (id ? ids.indexOf(id) : -1)
   if (intake.through && at(intake.through) < 0) return { intake, errors: [`intake.through ${intake.through} が発言の記録に無い`] }
+  for (const u of x.utterances) if (u.id && u.relay) bound.add(u.id)
   const skipped = ids.slice(at(c.intake?.through) + 1, at(intake.through) + 1).filter((id) => !bound.has(id))
   return { intake, errors: skipped.length ? [`intake.through を進める前に、発言 ${skipped.join('・')} を依頼か none に結ぶ`] : [] }
 }
@@ -1025,7 +1036,7 @@ export function migrateV3(raw: Cockpit, log: UserLog, utterances: Utterance[], n
   }
   summary.push(`依頼 ${(c.requests ?? []).length} 件に legacy を付けた。タスクとカードが全部済で深田さんの返答が残るので済にした: ${closedNow.join('・') || 'なし'}。窓口が仕分ける: ${sort.length} 件`)
 
-  const ids = utterances.map((u) => u.id).filter((x): x is string => !!x)
+  const ids = utteranceIds(utterances.filter((u) => !u.relay))
   c.intake = { through: ids.at(-1) ?? '', none: [] }
   summary.push(ids.length ? `仕分けの位置: ${ids.at(-1)}（それまでの発言は仕分け済みとする）` : '発言の記録に id が無いので、仕分けの位置は空（id の付いた発言から検査する）')
   if (!RUN_ID(c.main?.run_id)) summary.push('main.run_id が無い。窓口の Run を cockpit-write の { "main": { "run_id": "run_…" } } で書く（Run が無いと窓の合図が届かず、cockpit-write はほかの書き込みも断る）')

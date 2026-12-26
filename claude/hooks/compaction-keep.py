@@ -24,6 +24,7 @@ hook（標準入力に Claude Code の hook の JSON）:
   compaction-keep.py rule [root] < 判断の JSON      ① 1 行足して ID を出す（同じ返しの同じ判断は足さずに既にある行を出す）
   compaction-keep.py rulings [root] [kind]           有効な判断を原文で出す（kind で constraint などに絞る）
   compaction-keep.py slots [root]                    空き枠と待ちのタスク（開始・再開のときに hook が出す）
+  compaction-keep.py relay --batch < 発言の配列   知らせなら true、発言なら false の配列を同じ順で返す（操縦席の仕分けと書き込み用）
   compaction-keep.py relay < hook の入力の JSON      prompt が Orca・窓・背景の作業の知らせなら exit 0、深田さんの発言なら exit 1（periodic-reminder.sh が使う）
   compaction-keep.py ledger-guard root               仕分けの検査が効くとき exit 0、効かないとき exit 1
   compaction-keep.py start-context [--memo PATH LABEL] [--root ROOT]  periodic-reminder.sh が渡す冒頭にメモと制約などを足す
@@ -75,8 +76,8 @@ import time
 # nix-darwin は ~/.claude/hooks にこの clone の hooks のフォルダを張る。同じフォルダのモジュールを読む
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from cockpit_records import (  # noqa: E402
-    ASK_ID, BINDING, CARD_ID, KEEPER, NOTICE_PREFIX, RELAY_HEAD, RETURN_ID, active_rulings, add_ruling, append_jsonl, append_notice, append_utterance,
-    cockpit, cockpit_root_at, cockpit_state_path, is_relay, iso, ledger_guard, load_keep, locked, mtime, norm, now,
+    ASK_ID, BINDING, CARD_ID, KEEPER, NOTICE_PREFIX, RETURN_ID, active_rulings, add_ruling, append_jsonl, append_notice, append_utterance,
+    cockpit, cockpit_root_at, cockpit_state_path, is_relay, iso, ledger_guard, load_keep, locked, mtime, norm, now, orca_mail,
     open_lines, orca, orca_result, out, path_of, read_json, read_jsonl, ruling_line, rulings, run_orca, save_keep, state_report, ts, utterances,
     write_json
 )
@@ -370,8 +371,9 @@ def on_prompt(root, inp):
             keep.pop(old, None)
         if is_relay(prompt):
             # Orca の知らせだけを記録する（窓の合図・相談の知らせ・背景の作業の知らせは、待ちを解く出来事ではない）
-            if RELAY_HEAD.match(prompt.strip()):
-                append_notice(root, {"at": iso(), "session": session, "prompt": prompt.strip()})
+            mail = orca_mail(prompt)
+            if mail:
+                append_notice(root, {"at": iso(), "session": session, "prompt": mail})
             save_keep(root, keep)
             bind_main(root, inp, False, takeover_text)
             # 知らせが続く離席中も順番を見失わないよう、ID と理由だけを流す（R186。件数・念押し・checks は流さない）
@@ -710,6 +712,13 @@ def cmd_consult_marks(args):
 
 
 def cmd_relay(args):
+    # 操縦席が古い行をまとめて判定する。1 行ごとに Python を起こさず、短縮前の全文を使う。
+    if args.batch:
+        prompts = read_input()
+        if not isinstance(prompts, list) or not all(isinstance(p, str) for p in prompts):
+            sys.exit("compaction-keep: relay --batch < 発言の配列")
+        out([is_relay(p) for p in prompts])
+        return
     try:
         inp = json.loads(sys.stdin.read() or "{}")
     except ValueError:
@@ -894,7 +903,7 @@ def tool_parser():
         cmd.set_defaults(cockpit=True, main_only=main_only)
         return cmd
 
-    command("relay", cmd_relay)
+    command("relay", cmd_relay).add_argument("--batch", action="store_true")
     command("consult-marks", cmd_consult_marks)
     command("ledger-guard", cmd_ledger_guard).add_argument("root")
     start = command("start-context", cmd_start_context)

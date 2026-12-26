@@ -2,10 +2,10 @@ import { constants as fsConstants, promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { parseArchive, parseCockpit, parseUserLog, RUN_ID, VERSION, type Card, type Cockpit, type UserLog } from '../src/model.ts'
 import { workspaceNameCheck } from '../src/names.ts'
-import { lockCockpit, parseRulings, parseUtterances, readInOrca, writeAtomic } from '../src/store.ts'
+import { checkedUtterances, lockCockpit, parseRulings, parseUtterances, readInOrca, writeAtomic } from '../src/store.ts'
 import { checkDrafts, type LintOpts } from '../src/lint.ts'
 import { checkDefer, type DeferOpts } from '../src/defer.ts'
-import { applyChange, closeTargets, deferToCheck, draftsToLint, migrateFacts, migrateV3, withBasis, type CloseCheck, type CloseTarget, type MigrateFacts, type MigrateV3, type WriteResult } from '../src/write.ts'
+import { applyChange, closeTargets, deferToCheck, draftsToLint, migrateFacts, migrateV3, withBasis, type Change, type CloseCheck, type CloseTarget, type MigrateFacts, type MigrateV3, type WriteResult } from '../src/write.ts'
 import { currentDispatches, dispatchFact } from './orca-state.ts'
 import { orcaCli, type Orca } from './orca-cli.ts'
 
@@ -31,20 +31,22 @@ export async function closeChecks(targets: CloseTarget[], orca: CloseOrca): Prom
 }
 
 type Utterances = ReturnType<typeof parseUtterances>
-async function readLedger(root: string): Promise<{ raw: Cockpit; log: UserLog; utterances: Utterances; notices: Utterances; archive: Card[] }> {
+async function readLedger(root: string): Promise<{ raw: Cockpit; log: UserLog; notices: Utterances; archive: Card[] }> {
   const text = await readInOrca(root, '.orca/cockpit.json')
   if (text === undefined) throw new Error(`${root}/.orca/cockpit.json がない`)
   // 書き戻すのは読み込み（parseCockpit）を通す前の中身。読み込みは形の誤りのカードを外すので、通した中身を書くと消える。
   const raw = JSON.parse(text) as Cockpit
   if (raw.version !== VERSION) throw new Error(`cockpit.json の version が ${String(raw.version)}。版 ${VERSION} の cards が必要です。items は読めません`)
   const logText = await readInOrca(root, '.orca/cockpit.user.json')
-  const uText = await readInOrca(root, '.orca/cockpit/utterances.jsonl')
   // 知らせ（hook が Orca の知らせを書く）と片付けたカード（承認で済になったタスクの判定に要る）も、窓と同じ判定のために読む。
   const nText = await readInOrca(root, '.orca/cockpit/notices.jsonl')
   const aText = await readInOrca(root, '.orca/cockpit.archive.json')
   const archive = aText ? parseArchive(aText).cards : []
-  return { raw, log: logText ? parseUserLog(logText) : { ops: [] }, utterances: uText ? parseUtterances(uText) : [], notices: nText ? parseUtterances(nText) : [], archive }
+  return { raw, log: logText ? parseUserLog(logText) : { ops: [] }, notices: nText ? parseUtterances(nText) : [], archive }
 }
+
+// 発言の記録は追記式。ロック中に外の道具を待たず、検査した時点までの発言だけを根拠に使う。
+const readUtterances = async (root: string) => checkedUtterances(await readInOrca(root, '.orca/cockpit/utterances.jsonl') ?? '')
 
 const save = (root: string, c: Cockpit) => writeAtomic(path.join(root, '.orca', 'cockpit.json'), JSON.stringify(c, null, 2) + '\n')
 
@@ -57,6 +59,16 @@ export async function write(root: string, change: unknown, check = false, lintOp
   // ロックは 10 秒で外れるので、中で CLI を待つと並んだ書き込みを古い中身で上書きしうる。済にする対象はロックの外で読んだ帳簿で決め、足りなければ書くときに断る。
   // タスクも担当も書かない変更は帳簿を先に読まない（済にする・受け取りを外す行はそこにしか無い）。
   const rowsOf = (k: string) => (typeof change === 'object' && change !== null && Array.isArray((change as Record<string, unknown>)[k]) ? ((change as Record<string, unknown[]>)[k]!).length : 0)
+  const ch = change as Change | null
+  let utterances: Utterances = []
+  if (ch?.intake || rowsOf('requests') || (rowsOf('tasks') && ch?.tasks?.some((t) => t?.wait?.met?.length)) ||
+      (rowsOf('owners') && ch?.owners?.some((o) => typeof o?.closed_by === 'string' && o.closed_by.startsWith('u-')))) {
+    try {
+      utterances = await readUtterances(root)
+    } catch (e) {
+      return { errors: [(e as Error).message], warnings: [] }
+    }
+  }
   const ledger = rowsOf('tasks') || rowsOf('owners') ? await readInOrca(root, '.orca/cockpit.json') : undefined
   const targets = ledger ? closeTargets(JSON.parse(ledger) as Cockpit, change) : []
   const [lint, defer, close] = await Promise.all([
@@ -66,7 +78,7 @@ export async function write(root: string, change: unknown, check = false, lintOp
   // 検査だけ（--dry-run）はロックファイルも作らない（実データの .orca に何も書かずに通せるように）。
   const release = check ? async () => {} : await lockCockpit(root)
   try {
-    const { raw, log, utterances, notices, archive } = await readLedger(root)
+    const { raw, log, notices, archive } = await readLedger(root)
     const before: string[] = []
     parseCockpit(JSON.stringify(raw), before)
     const rulings = rowsOf('owners') ? parseRulings(await readInOrca(root, '.orca/cockpit/rulings.jsonl') ?? '') : []
@@ -87,9 +99,10 @@ export async function write(root: string, change: unknown, check = false, lintOp
  * 版 3 へ移す。write なら元を cockpit.v2.json に控えて書く（控えが既にあれば上書きしない）。書かないときはロックも取らない。
  */
 export async function migrate(root: string, doWrite = false, now = Date.now()): Promise<MigrateV3> {
+  const utterances = await readUtterances(root)
   const release = doWrite ? await lockCockpit(root) : async () => {}
   try {
-    const { raw, log, utterances } = await readLedger(root)
+    const { raw, log } = await readLedger(root)
     if (raw.intake) throw new Error('すでに版 3 の形（intake がある）')
     const name = workspaceNameCheck(raw.workspace?.name)
     if (name && doWrite) throw new Error(`移し替えていない: ${name.message}`)

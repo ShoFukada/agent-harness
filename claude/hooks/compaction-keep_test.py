@@ -193,6 +193,48 @@ class Utterances(Base):
             self.hook("UserPromptSubmit", prompt=p)
         self.assertEqual([(u["id"], u["prompt"]) for u in self.jsonl("utterances.jsonl")], [("u-1", mixed)])
 
+    def test_orca_mail_and_batches_are_not_speech_but_quotes_are(self):
+        first = "──── From: structworker_123 (status) ────\nSubject: 進み具合\nOK"
+        second = "──── From: term_456 (worker_done) ────\nSubject: 完了\n任せる"
+        intro = "[Orca: 2 messages, oldest first; a later message from the same sender may supersede an earlier one.]"
+        footer = "\n\n[Agent mail. Reply to the sender.]"
+        batch = intro + "\n\n" + first + "\n\n" + second + footer
+        mail = [first + footer, second, batch, "──── From: structworker_123 [HIGH] (escalation) ────\nSubject: 確認",
+                "──── From: Build Bot (担当) on Mac (検証) [URGENT] [LEGACY COMPATIBILITY] (question) ────\nSubject: 確認"]
+        for text in mail:
+            self.hook("UserPromptSubmit", prompt=text)
+        self.assertEqual([u["prompt"] for u in self.jsonl("notices.jsonl")], mail)
+        kept = ["この文は何？\n" + first, "> " + second, intro + "\n\nこれ何？", first + footer + "\nこの意味は？",
+                "[Conversation context carried over from an earlier agent in this chat.]\n" + batch +
+                "\n[End of prior conversation context. Respond to the user’s message below.]\n続けて"]
+        for text in kept:
+            self.hook("UserPromptSubmit", prompt=text)
+        self.assertEqual([u["prompt"] for u in self.jsonl("utterances.jsonl")], kept)
+
+    def test_only_current_mail_after_orca_context_is_a_notice(self):
+        mail = "──── From: term_1 (status) ────\nSubject: 経過\nOK\n" + "─" * 60 + "\n\n[Agent mail. Reply to the sender.]"
+        prefixes = ["The saved chat history below provides context for the new user message that follows it.\n" +
+                    mail + "\n\nUse the current user message for instructions.\n\n",
+                    '<mcp-app-context id="orca:example">\n' + mail + "\n</mcp-app-context>\n\n"]
+        for prefix in prefixes:
+            self.hook("UserPromptSubmit", prompt=prefix + mail)
+            self.hook("UserPromptSubmit", prompt=prefix + "続けて")
+        self.assertEqual([u["prompt"] for u in self.jsonl("notices.jsonl")], [mail, mail])
+        self.assertEqual([u["prompt"] for u in self.jsonl("utterances.jsonl")], [p + "続けて" for p in prefixes])
+
+    def test_orca_inbox_ids_and_follow_up(self):
+        line = "You have 1 orchestration message (msg_123). Run `orca orchestration check --run run_123`."
+        check = "orca orchestration check --terminal term_1"
+        pending = (f"You have 2 new orchestration messages (msg_a, msg_b) after delivery del_1, which you have not acknowledged. "
+                   f"If you no longer have it, run `{check}` to see it again; once it is handled, run `{check} --ack del_1`, "
+                   f"then `{check}` for the new mail.")
+        kept = ["You have 1 orchestration message って何？", line + "\nこちらもお願い"]
+        combined = "You have 1 orchestration message. Run `orca orchestration check --terminal term_1`.\n【相談の知らせ】反映済み ask1-1"
+        kept.append(combined + "\nところでこの件を確認して")
+        for text in [line, pending, combined, *kept]:
+            self.hook("UserPromptSubmit", prompt=text)
+        self.assertEqual([u["prompt"] for u in self.jsonl("utterances.jsonl")], kept)
+
     def test_a_notice_recorded_before_the_fix_is_skipped_but_keeps_its_line_number(self):
         p = os.path.join(self.root, ".orca", "cockpit", "utterances.jsonl")
         with open(p, "w", encoding="utf-8") as fh:
@@ -740,6 +782,12 @@ class Handoff(Base):
         with open(self.orca_log) as fh:
             return fh.read()
 
+    def test_mail_does_not_use_the_first_prompt_of_the_day(self):
+        self.press_repeat(2)
+        self.say("2026-11-21T08:00:00+09:00", "──── From: term_1 (status) ────\nSubject: 経過\nOK")
+        self.assertFalse(self.launched())
+        self.assertIn("新しいチャットに引き継ぎました", self.say("2026-11-21T09:00:00+09:00"))
+
     def test_two_failures_hand_off_before_the_first_prompt_of_the_next_day(self):
         self.say("2026-11-20T17:00:00+09:00", "昨日の最後の発言")
         self.now = "2026-11-20T17:30:00+09:00"
@@ -901,6 +949,10 @@ class StopNudges(Base):
         self.turn("──── From: TERM_0D76 (term_0d76) (worker_done) ────\nSubject: t66\n新しい入力を待っている形にした。OK")
         self.assertEqual(self.hook("Stop", last_assistant_message="取り込みました"), "")
         self.assertEqual([u["prompt"] for u in self.jsonl("utterances.jsonl")], ["状況を教えて"])
+
+    def test_status_is_not_permission(self):
+        self.turn("──── From: structworker_123 (status) ────\nSubject: 経過\nOK、任せる、進めてよい")
+        self.assertEqual(self.hook("Stop", last_assistant_message="確認しました"), "")
 
     def test_an_urgent_relay_with_a_priority_tag_is_not_her_utterance(self):
         # 2026-11-22 に、[HIGH] の付いた escalation が発言として記録され、本文の「待って」で Stop が止めた。

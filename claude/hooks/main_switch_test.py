@@ -204,6 +204,9 @@ class Switch(Base):
         self.hook("UserPromptSubmit", env=self.claude_env(CLAUDE_CONFIG_DIR="/seatA"), prompt="──── From: term_w (claude) (worker_done) ────\nSubject: 済んだ\n本文",
                   session_id="c-old", transcript_path="/c/old.jsonl")
         self.assertEqual(self.session(), before)
+        self.hook("UserPromptSubmit", env=self.claude_env(CLAUDE_CONFIG_DIR="/seatA"), prompt="──── From: term_w (worker_done) ────\nSubject: 済んだ\n本文",
+                  session_id="c-old", transcript_path="/c/old.jsonl")
+        self.assertEqual(self.session(), before)
         # 新しい窓口の発言は、種類を保ったまま会話のファイルを書き直す（Claude の席は書かない）
         self.hook("UserPromptSubmit", env=self.agy_env(CLAUDE_CONFIG_DIR="/seatA"), prompt="続けて", session_id="g-1", transcript_path="/agy/brain/g-1/t2.jsonl")
         got = self.session()

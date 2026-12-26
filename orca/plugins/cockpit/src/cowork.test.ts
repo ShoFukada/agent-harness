@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { sample } from '../fixtures/sample.ts'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { appendOp, notifyMain, signalPlan } from './store.ts'
+import { appendOp, emptyFiles, loadFiles, notifyMain, signalPlan } from './store.ts'
 import { write } from '../window/write.ts'
 import { forBoard } from './delivery.ts'
 import { cleanupText, type Cockpit, type UserLog } from './model.ts'
-import { derive, type OrcaFacts } from './state.ts'
+import { derive, unsortedOf, type OrcaFacts } from './state.ts'
 import { applyChange } from './write.ts'
 import { DAY } from './dates.ts'
 
@@ -128,6 +128,78 @@ test('立て直しは同じ仕事の新しい受け取りと居場所を伴う�
   assert.deepEqual(run(lead), [])
   for (const patch of [{ worker: undefined }, { worker: old.worker }, { session: old.session }, { state: 'done' }])
     assert.match(run({ ...lead, ...patch }).join(), /closed_by/)
+})
+
+function useKeeper(t: import('node:test').TestContext, bin: string) {
+  const previous = process.env.COCKPIT_KEEPER
+  t.after(() => {
+    if (previous === undefined) delete process.env.COCKPIT_KEEPER
+    else process.env.COCKPIT_KEEPER = previous
+  })
+  process.env.COCKPIT_KEEPER = bin
+}
+
+test('同じ発言の記録の判定は再利用し、追記と失敗の後だけやり直す', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'relay-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(path.join(dir, '.orca/cockpit'), { recursive: true })
+  const file = path.join(dir, '.orca/cockpit/utterances.jsonl')
+  const bin = path.join(dir, 'keeper')
+  const calls = () => readFileSync(bin + '.calls', 'utf8').length
+  writeFileSync(bin, `#!/bin/sh
+printf . >> "$0.calls"
+cat >/dev/null
+cat "$0.flags"
+`, { mode: 0o755 })
+  useKeeper(t, bin)
+  writeFileSync(file, '{"id":"u-1","at":"a","prompt":"発言"}\n')
+  writeFileSync(bin + '.flags', '[false]')
+  let files = await loadFiles(dir, emptyFiles())
+  files = await loadFiles(dir, files)
+  assert.equal(calls(), 1)
+  appendFileSync(file, '{"id":"u-2","at":"b","prompt":"知らせ"}\n')
+  writeFileSync(bin + '.flags', '[false,true]')
+  files = await loadFiles(dir, files)
+  files = await loadFiles(dir, files)
+  assert.equal(calls(), 2)
+  assert.equal(files.utterances[1]?.relay, true)
+  writeFileSync(file, '{"id":"u-1","at":"a","prompt":"別の文"}\n')
+  files = await loadFiles(dir, files)
+  assert.match(files.errors.join(), /知らせの判定/)
+  writeFileSync(bin + '.flags', '[false]')
+  files = await loadFiles(dir, files)
+  assert.equal(files.utterances[0]?.prompt, '別の文')
+  assert.equal(calls(), 4)
+})
+
+test('古い知らせを片付けの根拠や仕分けに使わず、知らせを指す through の位置は保つ', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'cowork-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  useKeeper(t, path.resolve(import.meta.dirname, '../../../../claude/hooks/compaction-keep.py'))
+  mkdirSync(path.join(dir, '.orca/cockpit'), { recursive: true })
+  const c = example()
+  c.tasks = []
+  c.intake = { through: 'u-2', checked_through: 'u-2', none: [] }
+  writeFileSync(path.join(dir, '.orca/cockpit.json'), JSON.stringify(c))
+  const long = '<task-notification>\n' + '完了'.repeat(150) + '\n</task-notification>'
+  const prompts = ['前の発言', '──── From: structworker_1 (status) ────\nSubject: 途中\nOK', long, long + '\n担当を閉じて']
+  writeFileSync(path.join(dir, '.orca/cockpit/utterances.jsonl'), prompts.map((prompt, i) =>
+    JSON.stringify({ id: 'u-' + (i + 1), at: new Date(now).toISOString(), prompt })).join('\n'))
+  const run = (closed_by: string) => write(dir, { owners: [{ ...closing(c), closed_by }] }, true)
+  for (const id of ['u-2', 'u-3']) assert.match((await run(id)).errors.join(), /担当や worker の知らせは根拠に使えない/)
+  assert.deepEqual((await run('u-4')).errors, [])
+  const files = await loadFiles(dir, emptyFiles())
+  assert.deepEqual(files.errors, [])
+  assert.deepEqual(unsortedOf(c, files.utterances).map((x) => x.id), ['u-4'])
+  assert.deepEqual((await write(dir, { intake: { through: 'u-4', none: ['u-4'] } }, true)).errors, [])
+  const request = { id: 'r99', at: new Date(now).toISOString(), title: '確認', kind: 'question' as const,
+    done_when: ['回答する'], utterances: [{ id: 'u-2', quote: '途中' }, { id: 'u-4', quote: '担当を閉じて' }] }
+  const change = { requests: [{ ...request, title: '追加の確認' }] }
+  assert.match((await write(dir, change, true)).errors.join(), /知らせ u-2/)
+  assert.deepEqual(applyChange({ ...c, requests: [request] }, change, { utterances: files.utterances }).errors, [])
+  process.env.COCKPIT_KEEPER = path.join(dir, 'missing')
+  assert.match((await run('R9')).errors.join(), /closed_by/)
+  assert.match((await run('u-4')).errors.join(), /知らせの判定/)
 })
 
 test('書く道具は同じ案件のrulings.jsonlから片付けの根拠を読む', async (t) => {

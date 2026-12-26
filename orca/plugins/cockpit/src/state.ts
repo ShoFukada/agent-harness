@@ -516,7 +516,7 @@ export function unsortedOf(c: Cockpit, utterances: Utterance[], returned: Readon
   const checked = at(c.intake.checked_through)
   const bound = new Set([...(c.intake.none ?? []), ...(c.requests ?? []).flatMap((r) => (r.utterances ?? []).map((u) => u.id))])
   return ids
-    .filter((u, i) => !returned.has(u.id) && (i > through || (i > checked && !bound.has(u.id))))
+    .filter((u, i) => !u.relay && !returned.has(u.id) && (i > through || (i > checked && !bound.has(u.id))))
     .map((u) => ({ kind: 'utterance', id: u.id, title: (u.prompt ?? '').replace(/\s+/g, ' ').slice(0, 60), missing: ['仕分け'], since: u.at }))
 }
 

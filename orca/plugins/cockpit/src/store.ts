@@ -1,6 +1,9 @@
 // パネルの worker と窓の常駐のプロセス（window/server.ts）が同じ関数を使う。
+import { createHash } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { runBin } from './clip.ts'
 import {
   dismissable, isSynthetic, KIND_LABEL, OTHER, TIDY_KINDS, TIDY_LABEL, type TidyKind, nextOp, overlay, parseHandoff, textError, parseArchive, parseCockpit, parseUserLog, unappliedOps, UNDO_GRACE_MS, openTidyOps, sameTidy,
   ANSWER_VIA, ASK_ID, isAnswerItem, isAskItem, latestAnswer, latestChoices, RETURN_ID, taskSig, type TaskSeen, type AskAnswer, type AskEntry, type AskMark, type AskReturn, type AskThread, type ReturnMark, type Card, type Cockpit, type ConsultMemo, type ConsultReturn, type Handoff, type Op, type Ruling, type UserLog, type Utterance
@@ -34,6 +37,8 @@ export type Files = {
   handoff?: Handoff
   /** 発言の記録（.orca/cockpit/utterances.jsonl）のうち id のある行。仕分けの検査に使うので、本文は頭だけ持つ。 */
   utterances: Utterance[]
+  /** 判定に成功した発言の記録のハッシュ。全文を保持せず、ほかのファイルだけが変わったときは Python を起こさない。 */
+  utteranceDigest?: string
   /** Orca の知らせの記録（.orca/cockpit/notices.jsonl、hook が書く n-…）。開いた待ちと照らしていない知らせの検査に使う（R204）。 */
   notices: Utterance[]
   /** at の無い開いたカードを、窓の常駐のプロセスが最初に見つけた時刻（.orca/cockpit/firstseen.json）。抜けの 30 分を数える。 */
@@ -227,18 +232,43 @@ export function parseRulings(text: string): Ruling[] {
 }
 
 /** 発言の記録の 1 行ずつ。壊れた行は飛ばす（hook が追記の途中で落ちても、ほかの行の仕分けは見る）。 */
-export function parseUtterances(text: string): Utterance[] {
+export function parseUtterances(text: string, prompts?: string[]): Utterance[] {
   const out: Utterance[] = []
   for (const line of text.split('\n')) {
     if (!line.trim()) continue
     try {
       const v = JSON.parse(line) as Partial<Utterance>
-      if (typeof v.id === 'string' && v.id && typeof v.at === 'string') out.push({ id: v.id, at: v.at, prompt: typeof v.prompt === 'string' ? v.prompt.slice(0, 200) : undefined })
+      if (typeof v.id !== 'string' || !v.id || typeof v.at !== 'string') continue
+      const prompt = typeof v.prompt === 'string' ? v.prompt : undefined
+      prompts?.push(prompt ?? '')
+      out.push({ id: v.id, at: v.at, prompt: prompt?.slice(0, 200) })
     } catch {
       // 書きかけの最後の行など。次に読むときに拾う。
     }
   }
   return out
+}
+
+/** 全文をまとめて hook に渡す。古い知らせにも through・checked_through が指す id があるので、位置を残して印を付ける。 */
+export async function checkedUtterances(text: string): Promise<Utterance[]> {
+  const prompts: string[] = []
+  const rows = parseUtterances(text, prompts)
+  if (!prompts.some(Boolean)) return rows
+  const bin = process.env.COCKPIT_KEEPER ?? path.join(os.homedir(), '.claude/hooks/compaction-keep.py')
+  const result = await runBin(bin, ['relay', '--batch'], { input: JSON.stringify(prompts), timeoutMs: 10_000 })
+  if (result.timedOut || result.error || result.code !== 0) {
+    const why = result.timedOut ? '時間切れ' : result.error?.message ?? `終了コード ${result.code}`
+    throw new Error(`知らせの判定（${bin}）に失敗した（${why}）`)
+  }
+  let flags: unknown
+  try {
+    flags = JSON.parse(result.stdout)
+  } catch {
+    throw new Error('知らせの判定結果を読めない')
+  }
+  if (!Array.isArray(flags) || flags.length !== rows.length || !flags.every((x) => typeof x === 'boolean'))
+    throw new Error('知らせの判定結果が発言の記録と合わない')
+  return rows.map((u, i) => flags[i] ? { ...u, relay: true } : u)
 }
 
 const conflict = (msg: string) => Object.assign(new Error(msg), { code: 'conflict' })
@@ -277,9 +307,9 @@ export async function loadFiles(root: string, prev: Files): Promise<Files> {
   const asked: AskMark[][] = [[], []]
   const marks: ReturnMark[][] = [[], []]
   /** 読めない・形が違うファイルは、エラーを 1 行残して前回の中身のままにする。 */
-  async function one(name: string, label: string, apply: (text: string | undefined) => void): Promise<void> {
+  async function one(name: string, label: string, apply: (text: string | undefined) => void | Promise<void>): Promise<void> {
     try {
-      apply(await readInOrca(root, `.orca/${name}`))
+      await apply(await readInOrca(root, `.orca/${name}`))
     } catch (e) {
       next.errors.push(`${name} を読めません${label}: ${(e as Error).message}`)
     }
@@ -301,8 +331,11 @@ export async function loadFiles(root: string, prev: Files): Promise<Files> {
   await one('cockpit/handoff.json', '', (text) => {
     next.handoff = text === undefined ? undefined : parseHandoff(text)
   })
-  await one('cockpit/utterances.jsonl', '', (text) => {
-    next.utterances = text === undefined ? [] : parseUtterances(text)
+  await one('cockpit/utterances.jsonl', '', async (text) => {
+    const digest = text === undefined ? undefined : createHash('sha256').update(text).digest('hex')
+    if (text === undefined) next.utterances = []
+    else if (digest !== prev.utteranceDigest) next.utterances = await checkedUtterances(text)
+    next.utteranceDigest = digest
   })
   await one('cockpit/notices.jsonl', '', (text) => {
     next.notices = text === undefined ? [] : parseUtterances(text)

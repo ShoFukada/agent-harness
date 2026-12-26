@@ -455,7 +455,7 @@ export const unanswered = (entries: AskEntry[]) => entries.filter((e) => e.kind 
 /** 窓から送る質問の中の、控えの節の見出しと同じ形の行（貼ったログの例など）を 1 字下げる。hook は本文をそのまま控えに書くため（Codex 2 回目 重大 1）。 */
 export const escapeAskSections = (q: string) => q.replace(/^(?=### (?:質問|答え|知らせ) \d{1,2}:\d{2})/gm, ' ')
 /** .orca/cockpit/utterances.jsonl の 1 行（hook が書く）。id の無い古い行は仕分けの検査に入れない。 */
-export type Utterance = { id?: string; at: string; prompt?: string }
+export type Utterance = { id?: string; at: string; prompt?: string; relay?: boolean }
 
 export type Cockpit = {
   version: 2
