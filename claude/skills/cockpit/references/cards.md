@@ -34,7 +34,7 @@
 | 種類 | 状況（なぜ今あなたか） | 真ん中 | 待っている間・押したあと |
 |---|---|---|---|
 | 判断`decide` | `situation`の`prior`（前の決定。無ければ省く）・`problem`（起きた問題と件数）・`ask`（決めること） | `options[]`を2つ以上。各案に`what_happens`（選ぶとどうなるか）・`pros`（良い点）・`risk_and_effort`（リスクと深田の手間）。おすすめ1つに`recommended` | `fallback`に、返事まで何を続け何を止めるかを1行 |
-| 許可`permit` | `situation`の`problem`（何の作業中か）・`ask`（許可が要る理由） | `target`（実行すること）・`effect`（影響範囲と、前回から増える権限。増えなければ「増える権限：なし」）・`undo`（戻し方）。「今やるか次とまとめるか」のように分かれるなら`options`を付ける | `fallback` |
+| 許可`permit` | `situation`の`problem`（何の作業中か）・`ask`（許可が要る理由） | `target`（実行すること）・`effect`（影響範囲と、前回から増える権限。増えなければ「増える権限：なし」）・`undo`（戻し方）。本番に出す許可は、`problem`に試験の結果（どの環境で・何を確認し・何件通ったか）と対象のリビジョンを書く。確認していなければ「未確認」と書く。「今やるか次とまとめるか」のように分かれるなら`options`を付ける | `fallback` |
 | 手作業`permit`＋`manual` | `manual.why_human`（代われない理由）・`time`（所要時間）・`hold`（押したあと触れない時間。無ければ省く） | `purpose`（終わると何が進むか）・`where`・`command`か`steps`。紛らわしい対象は`targets`の表（触る／触らない・使うアカウント） | `check`（済んだあと窓口が確かめることと、終わりをどこで知らせるか）・`fallback` |
 | 確認`review` | `purpose`（元の依頼の目的）・`next`（承認のあと進む工程） | `href`・`diff`・`look_for`を1〜3（どこの何を、どうなっていれば合格か） | `fallback`。`evidence`と`request`は畳まれる |
 | 送信前`send` | 返信なら`quote`（相手の発言の原文）、新規なら`purpose` | `draft`の宛先・経路・本文の全文。添付は`draft.attachments`（宛先の文に混ぜない） | `fallback` |
