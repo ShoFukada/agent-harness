@@ -99,7 +99,7 @@ const REQUEST_KEYS: Keys = {
   top: ['id', 'deliverables', ...Object.keys(REQUEST_SHAPE)],
   nested: { utterances: ['id', 'quote'], evidence: ['when', 'kind', 'ref', 'card', 'rev'], source: ['session', 'at', 'quote'] }
 }
-const STREAM_KEYS: Keys = { top: ['id', 'title', 'summary', 'status', 'status_basis', 'sources', 'form', 'watch'], nested: { watch: ['automation', 'targets', 'to'] } }
+const STREAM_KEYS: Keys = { top: ['id', 'title', 'summary', 'status', 'status_basis', 'lead_basis', 'sources', 'form', 'watch'], nested: { watch: ['automation', 'targets', 'to'] } }
 const OWNER_KEYS: Keys = { top: ['id', 'title', 'stream', 'agent', 'session', 'terminal', 'worker', 'state', 'closed_by'], nested: { worker: ['task_id', 'run_id'] } }
 const INTAKE_KEYS: Keys = { top: ['through', 'none', 'checked_through', 'notices_through', 'no_wait'], nested: {} }
 const ASK_KEYS: Keys = { top: ['id', 'card', 'task', 'stream', 'memo', 'from_returns', 'held_returns', 'notify'], nested: { notify: ['return_id', 'task', 'message_id'] } }
@@ -495,7 +495,7 @@ function formErrors(before: Cockpit, next: Cockpit, ch: Change, after: () => Jud
  *   after・next・goal で済になったタスクを指す開いたタスクを、この書き込みで直すか unaffected に並べる（Astra 3 の重大 2・小 3）
  * 書いたあとの帳簿に、控えを書き直した status_basis を返す。facts_since の無い帳簿（移し替えの前）は何もしない。
  */
-function basisErrors(c: Cockpit, next: Cockpit, ch: Change, after: () => Judged): { errors: string[]; streams: Stream[] } {
+function basisErrors(c: Cockpit, next: Cockpit, ch: Change, after: () => Judged, warnings: string[]): { errors: string[]; streams: Stream[] } {
   if (!next.facts_since) return { errors: [], streams: next.streams }
   const { read, views, judged } = after()
   const errors: string[] = []
@@ -510,6 +510,10 @@ function basisErrors(c: Cockpit, next: Cockpit, ch: Change, after: () => Judged)
     const basis = streamBasis(read, judged, views, s.id)
     const was = c.streams.find((x) => x.id === s.id)
     const stored = was?.status_basis
+    if (s.lead_basis) {
+      s = { ...s }
+      delete s.lead_basis
+    }
     // 控えを省いて渡した行（題だけの直しなど）でも、保存済みの控えを戻す（行の置き換えで控えが消えると、次の書き込みが初回扱いになる。Astra 4 の重大 3）。
     if (stored && stored.length === basis.length && stored.every((x, i) => x === basis[i])) return { ...s, status_basis: stored }
     // 新しく済になったタスク。控えの無い仕事は、どれが新しいか分からないので見ない（移し替えのあとの最初の書き直しで控える）。
@@ -523,6 +527,10 @@ function basisErrors(c: Cockpit, next: Cockpit, ch: Change, after: () => Judged)
       if (missed.length) errors.push(`${id}「${judged.get(id)?.task.title ?? ''}」が済になった。前提が変わったかを見直す: ${missed.map((t) => `${t.task.id}「${t.task.title}」（次: ${t.task.next?.trim() || '—'}）`).join('・')}。直すなら行を渡して next などを書き換え、関係ないなら unaffected に id を並べる（R204）`)
     }
     if (s.form === 'watch') return { ...s, status_basis: basis }
+    if (same(was?.lead_basis, basis) && was && was.status === s.status) {
+      warnings.push(`仕事 ${s.id}「${s.title}」の担当がカードを変更しました。status を見直してください`)
+      return { ...s, status_basis: stored, lead_basis: basis }
+    }
     const changes = basisChanges(stored, basis, judged).join('／')
     if (!passed.has(s.id)) {
       errors.push(`仕事 ${s.id}「${s.title}」の状況の文が古くなった（${changes}）。この書き込みで仕事の行を渡し、status を今の事実に合わせて書き直す（R204）`)
@@ -790,6 +798,7 @@ function contentChanged(card: Card, raw: Card): boolean {
 }
 
 function revError(card: Card, old: Card | undefined): string | undefined {
+  if (card.write_seq !== old?.write_seq) return `カード ${card.id}: 書き込みの版が違います。最新のカードを読み直してください`
   if (!old) return card.rev < 1 ? `カード ${card.id}: rev は 1 から` : undefined
   const changed = contentChanged(card, old)
   if (card.rev < old.rev) return `カード ${card.id}: rev を下げない（今 ${old.rev}）`
@@ -880,7 +889,11 @@ function cardErrors(x: Card, c: Cockpit, rows: Rows, input: Input): { errors: st
   const bad = [...badFields(card), ...(['from_returns', 'held_returns'] as const).filter((k) => Array.isArray(card[k]) && !card[k]!.every(returnId))]
   if (bad.length) out.push(`カード ${card.id}: ${bad.join('・')} の形が違う${CARDS_GUIDE}`)
   if (!has(rows.streams, card.stream)) out.push(`カード ${card.id}: 仕事 ${card.stream} が無い`)
-  for (const t of card.tasks ?? []) if (!has(rows.tasks, t)) out.push(`カード ${card.id}: タスク ${t} が無い`)
+  for (const t of card.tasks ?? []) {
+    if (!has(rows.tasks, t)) out.push(`カード ${card.id}: タスク ${t} が無い`)
+    else if (input.lead && rows.tasks.find((row) => row.id === t)?.stream !== input.lead.stream)
+      out.push(`カード ${card.id}: タスク ${t} は仕事 ${input.lead.stream} のタスクではありません`)
+  }
   if (!has(rows.owners, card.owner)) out.push(`カード ${card.id}: 担当 ${card.owner} が無い`)
   if (!has(rows.requests, card.request_id)) out.push(`カード ${card.id}: 依頼 ${card.request_id} が無い`)
   // 前の形（tidy_op）は、帳簿にある値のまま書き戻すときだけ受ける（閉じる・既読にする）。新しく書くなら tidy_ops に並べる。
@@ -953,7 +966,7 @@ function intakeOf(c: Cockpit, ch: Change, rows: Rows, x: Input): { intake: Intak
 }
 
 /** 書いたあとの帳簿全体の断り: 仕分けと待ち・仕事の形と担当・済んだ仕事の worker と担当・状況の文の古さ。返す streams は控え（status_basis）を押し直した仕事。 */
-function ledgerErrors(c: Cockpit, next: Cockpit, ch: Change, x: Input): { errors: string[]; streams: Stream[] } {
+function ledgerErrors(c: Cockpit, next: Cockpit, ch: Change, x: Input, warnings: string[]): { errors: string[]; streams: Stream[] } {
   const before = judge(c, x.log, x.archive, x.now)
   // カードの承認で済になったタスクの待ちは、もう仕分けを求めない（窓と同じ判定。Astra 4 の中 2）。
   const doneBefore = new Set([...before.judged.values()].filter((t) => t.state === 'ok').map((t) => t.task.id))
@@ -966,7 +979,19 @@ function ledgerErrors(c: Cockpit, next: Cockpit, ch: Change, x: Input): { errors
     ...closeErrors(c, next, ch, x, after)
   ]
   // 相談役は状況の文を書けない。元の控えを残し、窓口が見直すまで古さの判定を保つ。
-  const basis = x.lead ? { errors: [], streams: next.streams } : basisErrors(c, next, ch, after)
+  // status を書いた時点の控えとは別に、担当だけが変えた直後の事実を記録する。
+  if (x.lead && next.facts_since) {
+    const result = after()
+    const streams = next.streams.map((s) => {
+      if (s.id !== x.lead?.stream) return s
+      const prior = streamBasis(before.read, before.judged, before.views, s.id)
+      const current = streamBasis(result.read, result.judged, result.views, s.id)
+      if (same(prior, current) || !(same(prior, s.status_basis) || same(prior, s.lead_basis))) return s
+      return { ...s, lead_basis: current }
+    })
+    return { errors, streams }
+  }
+  const basis = basisErrors(c, next, ch, after, warnings)
   return { errors: [...errors, ...basis.errors], streams: basis.streams }
 }
 
@@ -1023,7 +1048,10 @@ export function applyChange(c: Cockpit, change: unknown, input: ApplyInput = {})
   const warnings = cards.flatMap((y) => (y.warning ? [y.warning] : []))
   for (const card of ch.cards ?? []) {
     const old = c.cards.find((y) => y.id === card.id)
-    if (!old || contentChanged(card, old)) {
+    // 承認に使う rev を保った変更でも、古い写しでの上書きは止める。
+    const changed = !old || contentChanged(card, old)
+    if (old && old.rev === card.rev && !same(upgradeCard({ ...old }), card)) card.write_seq = (old.write_seq ?? 0) + 1
+    if (changed) {
       if (x.lead) card.by = x.lead.id
       else delete card.by
     }
@@ -1053,7 +1081,7 @@ export function applyChange(c: Cockpit, change: unknown, input: ApplyInput = {})
   }
   // Run だけの main を消したら、空の main を残さない（main の無い帳簿に戻す）。
   if (next.main && !Object.keys(next.main).length) delete next.main
-  const ledger = ledgerErrors(c, next, ch, x)
+  const ledger = ledgerErrors(c, next, ch, x, warnings)
   if (ledger.errors.length) return { errors: ledger.errors, warnings }
   next.streams = ledger.streams
   // 窓の合図は窓口の Run にだけ送る（R191）。Run の無い帳簿は、窓で押しても窓口に届かない。

@@ -288,7 +288,7 @@ export function createApi(ctx: ApiCtx): Api {
     openurl: (b) => open(b, true),
     async polish(b) {
       if (typeof b.text !== 'string') throw new HttpError(400, '本文の形が違います')
-      return polish(b.text)
+      return polish(b.text, { format: isDraftFormat(b.format) ? b.format : undefined })
     },
     async clip(b): Promise<ClipResult> {
       if (typeof b.text !== 'string' || !isDraftFormat(b.format)) throw new HttpError(400, '本文か書式の形が違います')

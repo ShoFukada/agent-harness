@@ -307,7 +307,7 @@ test('相談の返し: カードの from_returns・held_returns は rev を上�
   const held = applyChange(c, { cards: [{ ...d21, held_returns: ['d21-2'] }] })
   assert.deepEqual(held.errors, [])
   assert.equal(held.next!.cards.find((x) => x.id === 'd21')!.rev, d21.rev)
-  const closed = applyChange(held.next!, { cards: [{ ...d21, held_returns: [], from_returns: ['d21-2'], state: 'done', resolved_by: 'user', resolved_option: d21.options![0]!.id, resolved_at: '2026-11-21T10:00:00+09:00' }] })
+  const closed = applyChange(held.next!, { cards: [{ ...card(held.next!, 'd21'), held_returns: [], from_returns: ['d21-2'], state: 'done', resolved_by: 'user', resolved_option: d21.options![0]!.id, resolved_at: '2026-11-21T10:00:00+09:00' }] })
   assert.deepEqual(closed.errors, [])
   assert.deepEqual(closed.next!.cards.find((x) => x.id === 'd21')!.from_returns, ['d21-2'])
   assert.match(applyChange(c, { cards: [{ ...d21, from_returns: ['d21'] }] }).errors.join(), /from_returns の形が違う/)

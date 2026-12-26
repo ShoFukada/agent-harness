@@ -380,7 +380,7 @@ test('c 古い要約より最後の問いを優先し、壊れたときは状況
   stream.status = '内容を確認中'
   const live = { decided: '<tag>', now: '予定の相談', at: new Date(NOW - 1000).toISOString(), ball: 'you' as const }
   v.live = { s2: live }
-  v.owners = [{ session: 'sess-aws', kind: 'chat', state: 'done', updatedAt: NOW, last: '### 次は ' + String.fromCharCode(96) + '何時' + String.fromCharCode(96) + '？' }]
+  v.owners = [{ session: 'sess-aws', kind: 'chat', state: 'done', updatedAt: NOW, turnStartedAt: NOW - 500, last: '### 次は ' + String.fromCharCode(96) + '何時' + String.fromCharCode(96) + '？' }]
   const draw = () => html(model({ panel: true }, [v])).split('class="cowork-list"')[1]!.split('</section>')[0]!
   assert.match(text(draw()), /返事待ち 1 .*決定済み &#60;tag&#62; 今の話 次は 何時 ？ .*の要約/)
   assert.doesNotMatch(draw(), /予定の相談|<tag>|###/)
@@ -392,4 +392,47 @@ test('c 古い要約より最後の問いを優先し、壊れたときは状況
   assert.match(text(draw()), /今の話 内容を確認中 .*要約を読めません/)
   delete v.live.s2
   assert.doesNotMatch(draw(), /決定済み|読めません/)
+})
+
+test('5 直近ターンの要約は終了より前でも新しい', () => {
+  const v = views()[0]!
+  v.cockpit!.streams.find(s => s.id === 's2')!.form = 'cowork'
+  v.live = { s2: { decided: '合意', now: '最新の要約', at: new Date(NOW-1000).toISOString(), ball: 'you' } }
+  v.owners = [{ session: 'sess-aws', kind: 'chat', state: 'done', updatedAt: NOW, turnStartedAt: NOW-2000, last: '何時？' }]
+  assert.match(text(html(model({ panel: true }, [v]))), /今の話 最新の要約/)
+  delete v.owners[0]!.turnStartedAt
+  assert.match(text(html(model({ panel: true }, [v]))), /今の話 最新の要約/)
+})
+
+test('11 読み込み中と失敗は案件の件数を出さない', () => {
+  for (const reading of ['読み込み中', '読み込み失敗'] as const) {
+    const h = text(html(model({ panel: true, reading, focused: '/w' }, []))).split('ほかの案件の私の番')[0]!
+    assert.match(h, new RegExp(reading))
+    assert.doesNotMatch(h, /操縦席なし|私の番 0|今・待ち 0|一緒に進めている仕事 0/)
+  }
+})
+
+test('12 一覧の失敗時は前の問いを残し、初回は状況不明', () => {
+  const v = views()[0]!
+  v.cockpit!.streams.find(s => s.id === 's2')!.form = 'cowork'
+  v.ownersStale = true
+  v.owners = [{ session: 'sess-aws', kind: 'chat', state: 'done', updatedAt: NOW, last: '何時にしますか？' }]
+  const draw = () => text(html(model({ panel: true }, [v])).split('class="cowork-list"')[1]!.split('</section>')[0]!)
+  assert.match(draw(), /返事待ち 1 .*何時にしますか？/)
+  v.owners = []
+  assert.match(draw(), /状況不明/)
+})
+
+test('14 壊れた他案件は0件に入れず理由を出す', () => {
+  const summaries = [{ root: '/bad', name: '資料', state: 'ok' as const, errors: ['JSONの破損'], total: 0, counts: {}, replies: 0, unreadable: true }]
+  const h = text(html(model({ panel: true, summaries })))
+  assert.match(h, /資料 .*読めません.*JSONの破損/)
+  assert.match(h, /私の番が無い案件 0/)
+})
+
+test('15 仕事を特定できない場所は作業場所名を出す', () => {
+  const v = { ...views()[0]!, here: [], worktreeName: '調査用' }
+  const h = text(html(model({ panel: true }, [v])))
+  assert.match(h, /調査用/)
+  assert.doesNotMatch(h, /窓口の作業場所/)
 })

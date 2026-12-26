@@ -10,6 +10,7 @@ export function summaryOf(ws: Ws, facts: OrcaFacts, now: number): BoardSummary {
   const d = cockpit && derive(cockpit, log, archive, ws.root, { ...facts, live: ws.files.live }, now)
   return {
     root: ws.root, name: cockpit?.workspace.name ?? ws.root.split('/').at(-1) ?? ws.root,
+    ...(!missing && !cockpit && { unreadable: true }),
     state: missing ? 'missing' : 'ok', total: d?.total ?? 0, replies: d?.replies ?? 0, counts: d?.counts ?? {}, errors
   }
 }
@@ -72,7 +73,7 @@ export function forBoard(v: CockpitView, now: number): CockpitView {
   const pending = new Set(openTidyOps(cockpit, log).filter(isCleanupOp))
   const ops = log.ops.filter((o, i) => i === log.ops.length - 1 || ids.has(o.item_id) || pending.has(o) || o.type === 'undo' || o.type === 'dismiss')
   return {
-    root, state, live: v.live, here: v.here, noBrowserProfile: v.noBrowserProfile, cockpit, archive, errors, notifiedOp, handoff, figures, drafts, log: { ops },
+    root, state, live: v.live, here: v.here, worktreeName: v.worktreeName, noBrowserProfile: v.noBrowserProfile, cockpit, archive, errors, notifiedOp, handoff, figures, drafts, log: { ops },
     ...related(cockpit, log, { workers, owners, ownersStale, current, dispatches, questions, coordinating, terminals, terminalsPartial })
   }
 }

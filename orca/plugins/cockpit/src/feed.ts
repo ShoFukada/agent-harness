@@ -1,7 +1,7 @@
 // 画面が使う案件だけを読む。要求中の変更はまとめて取り直し、前面や内容が古くなった返事は描かない。
 import type { Changed, CockpitView, Summary } from './protocol.ts'
 
-export function subscribe(load: (root: string) => Promise<CockpitView>, show: (view: CockpitView | undefined, errors: string[], allTotal: number, boards: Summary['boards'], root?: string) => void) {
+export function subscribe(load: (root: string) => Promise<CockpitView>, show: (view: CockpitView | undefined, errors: string[], allTotal: number, boards: Summary['boards'], root?: string, reading?: '読み込み中' | '読み込み失敗') => void) {
   let root: string | undefined
   let current: CockpitView | undefined
   let boards: Summary['boards'] = []
@@ -9,7 +9,8 @@ export function subscribe(load: (root: string) => Promise<CockpitView>, show: (v
   let errors: string[] = []
   let notes: string[] = []
   let readErrors: string[] = []
-  const draw = () => show(current, [...notes, ...errors, ...readErrors], allTotal, boards, root)
+  const draw = () => show(current, [...notes, ...errors, ...readErrors], allTotal, boards, root,
+    (current?.state === 'ok' && !current.cockpit) || readErrors.length ? '読み込み失敗' : root && !current ? '読み込み中' : undefined)
   let generation = 0
   let moved = false
   let reading = false

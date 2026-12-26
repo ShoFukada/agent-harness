@@ -16,7 +16,7 @@ export type Transport = {
   /** 素の文字列をクリップボードに入れる。Orca のパネルは navigator.clipboard を断られるので、画面ごとに入れ方を渡す。 */
   copy(text: string): Promise<void>
   /** 送る文面を宛先の書式でクリップボードに入れる（clip-draft を呼ぶ）。 */
-  polish?(text: string): Promise<import('./protocol.ts').PolishResult>
+  polish?(text: string, key: string, format?: DraftFormat): Promise<import('./protocol.ts').PolishResult>
   clip(text: string, format: DraftFormat): Promise<ClipResult>
   /** 窓から質問する（consult --ask）・質問の前に判断の記録を引く・「これで決める」・質問のタブを開く。窓だけが持つ。 */
   ask?(input: AskInput): Promise<AskResult>
@@ -25,7 +25,7 @@ export type Transport = {
   askTab?(root: string, ask: string): Promise<OpenResult>
   answer?(input: AnswerInput): Promise<AnswerResult>
 }
-export type Feed = { summaries?: import('./protocol.ts').BoardSummary[]; views: CockpitView[]; allTotal?: number; focused?: string; unseen?: Model['unseen']; live?: number; errors?: string[] }
+export type Feed = { reading?: Model['reading']; summaries?: import('./protocol.ts').BoardSummary[]; views: CockpitView[]; allTotal?: number; focused?: string; unseen?: Model['unseen']; live?: number; errors?: string[] }
 
 /**
  * mount が 1 つ作り、操作のまとまりに渡す。feed・rows・order・shownRoot は描くたびに mount が差し替えるので、使うときに読む（控えて持たない）。

@@ -90,6 +90,14 @@ export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, pre
   try {
     const [rowsNow, tl, plugins, ags, repos] = await Promise.all([orca.ps(), orca.terminals(), orca.plugins().catch(() => undefined), orca.agents().catch(() => undefined), orca.repos().catch(() => undefined)])
     const terms = new Map(tl.map((t) => [`${t.tabId}:${t.leafId}`, t.handle]))
+    // done の stateStartedAt は終了時刻。作業中に観測した開始を同じターンの間だけ保つ。
+    const previous = new Map(prev.ps.flatMap((r) => r.agents.map((a) => [a.orcaSessionId || a.paneKey, a] as const)))
+    for (const a of rowsNow.flatMap((r) => r.agents)) {
+      const old = previous.get(a.orcaSessionId || a.paneKey)
+      if (a.state === 'working') a.turnStartedAt ??= a.stateStartedAt
+      else if (old && (old.state === 'working' || (old.state === a.state && old.stateStartedAt === a.stateStartedAt)))
+        a.turnStartedAt ??= old.turnStartedAt
+    }
     const chats = new Set(await liveChats([...new Set([...prev.chats, ...chatHandles([...d.workspaces()].flatMap((ws) => ws.files.log.ops))])], orca.chatOpen, cache.closedChats))
     // 失敗の理由と答えの無い question は inbox にしかない。読めなければ前のまま（失敗の理由は文から推す）。
     const inbox = await orca.inbox?.().catch((e: Error) => void console.error(`inbox: ${e.message}`))

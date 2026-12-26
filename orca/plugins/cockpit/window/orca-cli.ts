@@ -25,6 +25,7 @@ export type Orca = {
   agents(): Promise<OwnerLive[]>
   /** orchestration worker-show --full。Dispatch が Orca に無ければ null。 */
   show(dispatch: string): Promise<WorkerShow | null>
+  currentRun?(): Promise<string | undefined>
   /** orchestration task-list --run。Run のタスクと状態。 */
   runTasks(run: string): Promise<RunTask[]>
   /** orchestration dispatch-show --task。タスクの Dispatch と、それが何の続きか。 */
@@ -79,6 +80,7 @@ export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
       const env = { ...process.env }
       if (browser) delete env.ORCA_TAB_ID
       const child = execFile(bin, [...args, '--json'], { signal, env, timeout: browser ? 60_000 : 15_000, maxBuffer: 64 << 20 }, (err, out) => {
+        if (err?.killed) return reject(Object.assign(err, { code: 'ETIMEDOUT' }))
         let json: { ok?: boolean; result?: Record<string, unknown>; error?: { message?: string; code?: string } } | undefined
         try {
           json = JSON.parse(out)
@@ -117,18 +119,18 @@ export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
         displayName: r.displayName, comment: r.comment,
         agents: r.agents.map((a) => ({
           paneKey: a.paneKey, state: a.state, agentType: a.agentType, conversationName: a.conversationName,
-          displayName: a.displayName, taskTitle: a.taskTitle, stateStartedAt: a.stateStartedAt, interrupted: a.interrupted,
+          displayName: a.displayName, taskTitle: a.taskTitle, stateStartedAt: a.stateStartedAt, ...(a.turnStartedAt && { turnStartedAt: a.turnStartedAt }), interrupted: a.interrupted,
           hasLivePty: a.hasLivePty, mainAgent: a.mainAgent ? { outcome: a.mainAgent.outcome } : null, orcaSessionId: a.orcaSessionId ?? null,
           toolName: a.toolName ?? null, toolInput: a.toolInput ? a.toolInput.slice(0, SHORT) : null,
           lastAssistantMessage: (a.lastAssistantMessage ?? '').length <= SHORT ? a.lastAssistantMessage : null
         }))
       })),
     agents: async () => {
-      type Listed = { orcaSessionId: string; kind: string; state: OwnerLive['state']; title?: string | null; worktreeId?: string; updatedAt?: number }
+      type Listed = { orcaSessionId: string; kind: string; state: OwnerLive['state']; title?: string | null; worktreeId?: string; updatedAt?: number; turnStartedAt?: number }
       return ((await run(['agent', 'list'])).agents as Listed[]).map((a) => ({
         session: a.orcaSessionId, kind: a.kind === 'chat' ? 'chat' : 'terminal', state: a.state, title: a.title ?? undefined,
         // worktreeId は「リポジトリの id::パス」の形。開くのはパス。
-        worktree: a.worktreeId?.split('::').slice(1).join('::') || undefined, updatedAt: a.updatedAt
+        worktree: a.worktreeId?.split('::').slice(1).join('::') || undefined, updatedAt: a.updatedAt, ...(a.turnStartedAt && { turnStartedAt: a.turnStartedAt })
       }))
     },
     automations: async () =>
@@ -159,6 +161,7 @@ export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
           throw e
         }
       ),
+    currentRun: async () => (await run(['orchestration', 'run-current'])).runId as string | undefined,
     runTasks: async (runId) => ((await run(['orchestration', 'task-list', '--run', runId])).tasks as RunTask[]).map(({ id, status, dispatchId }) => ({ id, status, dispatchId })),
     taskLink: async (task) => {
       const d = (await run(['orchestration', 'dispatch-show', '--task', task])).dispatch as { id?: string; follow_up_of_dispatch_id?: string | null; retry_of_dispatch_id?: string | null } | null

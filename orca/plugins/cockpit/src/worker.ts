@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { polish } from './polish.ts'
+import { polishJobs } from './polish.ts'
 import { clipDraft, clipText, isDraftFormat } from './clip.ts'
 import { COUNTED, overlay, type UserLog } from './model.ts'
 import type { AgentRow, CockpitView, TalkResult } from './protocol.ts'
@@ -94,7 +94,8 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     if (!boards.snap.at) return { live: files.live, workers: workers ?? [], owners: undefined }
     const f = boards.facts(ws)
     // 直近の Host の知らせは、次の CLI の読み直しよりも新しい。子の worktree の行は残す。
-    if (workers) f.workers = [...workers, ...f.workers.filter((a) => a.worktree && a.worktree !== root)]
+    // Host の一覧にはチャットの session と許可の問いが無い。共同作業では窓と同じ読み取りを使う。
+    if (workers && !files.cockpit?.streams.some((s) => s.form === 'cowork')) f.workers = [...workers, ...f.workers.filter((a) => a.worktree && a.worktree !== root)]
     return related(files.cockpit, files.log, f)
   }
 
@@ -105,7 +106,8 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     const v = await boards.cockpitView(root)
     const here = root === focused && active && active !== root && v.cockpit
       ? workspaceStreams(v.cockpit, root, active, worktrees, boards.snap.terms, f, boards.snap.ownerPaths.get(root)) : undefined
-    return { ...v, ...f, here, log: log ?? v.log }
+    const worktreeName = here && active ? worktrees.find((r) => r.path === active)?.displayName || path.basename(active) : undefined
+    return { ...v, ...f, here, worktreeName, log: log ?? v.log }
   }
 
   const missing = () => !focused || !!boards.wss.get(focused)?.files.missing
@@ -228,7 +230,13 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
   orca.events.on('agent.status.changed', async (event) => {
     await ensure()
     const root = [...ids].find(([, id]) => id === event.workspaceId)?.[0]
-    if (root && boards.wss.has(root)) {
+    const board = root && boards.followRoot(root, worktrees)
+    if (board && boards.wss.get(board)?.files.cockpit?.streams.some((s) => s.form === 'cowork')) {
+      await boards.refreshing
+      await boards.refreshOrca({ ...source(), plugins: async () => [], runInbox: undefined, automations: undefined })
+      announce(board)
+      if (board === focused || missing()) await status()
+    } else if (root && boards.wss.has(root)) {
       await refreshAgents(root)
       announce(root)
       if (root === focused || missing()) await status()
@@ -364,8 +372,7 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     }
     return { focused: await openWorkspace(worktree), how: '作業場所' }
   })
-  orca.panels.handle('cockpit.polish', async ({ text }) =>
-    typeof text === 'string' ? polish(text) : { reason: '本文の形が違います' })
+  orca.panels.handle('cockpit.polish', polishJobs())
   orca.panels.handle('cockpit.copy', async ({ text }) =>
     typeof text === 'string' ? clipText(text) : { copied: false, reason: '本文の形が違います' })
   orca.panels.handle('cockpit.clip', async ({ text, format }) =>

@@ -2,7 +2,7 @@
 import { draftFormat, FORMAT_LABEL, type Draft, type DraftCheck, type DraftFormat } from './model.ts'
 import type { ClipResult, OpenResult } from './protocol.ts'
 import type { Ctx, Transport } from './controller-ctx.ts'
-import { adminLink, selectedDraft, keyOf, SENT_LABEL, type VRow } from './view.ts'
+import { adminLink, selectedCheck, selectedDraft, keyOf, SENT_LABEL, type VRow } from './view.ts'
 
 /**
  * 本文をコピーしたあとの知らせ。宛先の書式で入れたときはその書式とメールの件名を添える。スレッドを開けたら、今あるボタンの名前で次の操作を案内する。
@@ -75,7 +75,7 @@ export function copier(c: Ctx): (r: VRow, format?: DraftFormat, external?: boole
   const plainNext = new Set<string>()
   return async (r, format, external = false) => {
     if (copying) return c.toast('前のコピーが終わるまで待ってから押してください')
-    const blocked = copyBlock(r.card.draft, r.v?.drafts?.[r.card.id])
+    const blocked = copyBlock(selectedDraft(r, c.ui), selectedCheck(r, c.ui))
     if (blocked) return c.toast(blocked)
     copying = true
     const k = format ? `${keyOf(r)}:${format}` : keyOf(r)

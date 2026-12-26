@@ -4,7 +4,7 @@ cockpit skill の SKILL.md から分けた詳細。`【操縦席】未反映の�
 
 `cockpit.user.json` は `{ "ops": [...] }`。各操作の項目は `op_id`（連番）・`at`・`item_id`（カードの id）・`item_rev`・`type`・`option_id`・`undo_of`・`target`・`text`・`terminal`（`talk` で窓が相談のタブを立てたときの端末の handle）・`answer` と `choice`（`ask_decide` のときだけ。下の 4）・`via`・`to`・`key`（type が `answer` のときだけ）。`type` は `decide`・`accept`・`sent`・`skip`・`delegate`・`talk`・`ack`・`revert`・`undo`・`repeat`・`dismiss`・`ask_decide`・`answer`・`tidy`。値は画面のボタンの名前を変えても変わらない（R84）。
 
-操作の知らせは、カードの `by` の相談役がまだ担当していればそのチャットか端末に届く。`by` が無い、担当が済んだ、届かなかった場合は窓口の Run に届く。相談役は知らせの対象の自分のカードだけを扱う。仕事やタスクの更新は窓口に頼む。窓口は `window/state.ts` の `checks.lead_ops` にある操作を除く。相談役に届いてから 10 分たっても反映されなければ、この一覧から消えて `checks.pending_ops` に戻るので窓口が拾う。担当の問いへの答えは従来どおり問いの主に届く。
+操作の知らせは、カードの `by` の相談役がまだ担当していればそのチャットか端末に届く。`by` が無い、担当が済んだ、届かなかった場合は窓口の Run に届く。相談役は知らせの対象の自分のカードだけを扱う。仕事やタスクの更新は窓口に頼む。窓口は `window/state.ts` の `checks.lead_ops` にある操作を除く。送信が時間切れになった場合は届いたか分からないので、すぐには窓口に送らない。配達または時間切れから 10 分たっても反映されなければ、`checks.pending_ops` に戻し、窓口の Run に一度知らせる。担当の問いへの答えは従来どおり問いの主に届く。
 
 1. 処理を始める時点の `applied_ops` に無い op を集める（`dismiss` と、それを指す `undo` は窓口が反映する op ではないので除く）。実行する前に、その中の `undo` が指す op を先に外す: 指す先が同じ未反映の中にあれば、両方とも実行せず反映済みにする（取り消した決定を一度実行してから戻す、を起こさない）
 2. 残った op を op_id の順に処理する

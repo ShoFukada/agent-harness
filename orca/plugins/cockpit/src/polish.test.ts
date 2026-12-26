@@ -21,3 +21,26 @@ test('Neon の偽物に stdin で渡し、意味の警告・失敗理由を返�
   const bad = await polish('失敗', { script, env })
   assert.ok('reason' in bad && bad.reason.includes('失敗'))
 })
+
+test('9 121秒の処理を短い要求で受け取り、同じ版を重ねない', async (t) => {
+  const { polishJobs } = await import('./polish.ts')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let calls = 0
+  const request = polishJobs(async () => {
+    calls++
+    await new Promise(resolve => setTimeout(resolve, 121000))
+    return { text: '完成' }
+  })
+  const input = { key: 'a#d1:1', text: '原文' }
+  const first = await request(input)
+  assert.ok('job' in first)
+  assert.deepEqual(await request(input), first)
+  for (let i = 0; i < 4; i++) {
+    t.mock.timers.tick(30000)
+    assert.deepEqual(await request(first), first)
+  }
+  t.mock.timers.tick(1000)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(await request(first), { text: '完成' })
+  assert.equal(calls, 1)
+})

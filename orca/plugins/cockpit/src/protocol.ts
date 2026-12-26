@@ -42,6 +42,7 @@ export type AgentRow = {
   agent: string | null
   state: 'working' | 'blocked' | 'waiting' | 'done'
   since: number
+  turnStartedAt?: number
   stop?: StopReason
   /** その worker の worktree のパス。端末が無いときに worktree を開くのに使う。 */
   worktree?: string
@@ -83,6 +84,7 @@ export type DispatchFact = {
 
 /** 担当（Orca のチャットか端末のエージェント）の今。orca agent list から取る。 */
 export type OwnerLive = {
+  turnStartedAt?: number
   session: string; kind: 'chat' | 'terminal'; state: AgentRow['state']; title?: string; worktree?: string; updatedAt?: number
   /** 一緒に作る仕事の担当がターンを終えたときの、最後の返事の全文（orca agent show の lastAssistantMessage）。読めなければ無い。 */
   last?: string
@@ -93,6 +95,7 @@ export type CockpitView = {
   live?: import('./model.ts').Live
   /** パネルで別の作業場所から見ているとき、その場所の仕事の id。特定できなければ空。 */
   here?: string[]
+  worktreeName?: string
   noBrowserProfile?: boolean
   /** no-workspace: どのワークスペースも開いていない。missing: cockpit.json が無い。 */
   state: 'no-workspace' | 'missing' | 'ok'
@@ -187,7 +190,9 @@ export type OpenInput = OpenOptions & { root: string; path?: string; url?: strin
 /** 失敗時は reason、開いた後の案内や配色の変更に失敗した理由は note に入れる。 */
 export type OpenResult = { opened: boolean; how?: string; reason?: string; note?: string }
 /** 送る文面を宛先の書式でクリップボードに入れた結果。subject はメールの先頭の「件名:」行（本文からは外す）。 */
-export type PolishResult = { text: string; warning?: string } | { reason: string }
+export type PolishRequest = { key: string; text: string; format?: DraftFormat } | { job: number }
+export type PolishReply = PolishResult | { job: number }
+export type PolishResult = { text: string; check?: DraftCheck; warning?: string } | { reason: string }
 export type ClipResult = { copied: boolean; subject?: string; reason?: string }
 /** 帯の印・「端末を開く」の結果。how は前に出したもの（端末かワークスペース）。 */
 /** how は前に出したもの。worktree を前に出したときは「作業場所」（ワークスペースの名前は利用者の語でないので出さない）。 */
@@ -208,6 +213,7 @@ export type WindowView = {
 }
 
 export type BoardSummary = {
+  unreadable?: boolean
   root: string
   name: string
   state: CockpitView['state']
@@ -233,8 +239,8 @@ declare module 'orca' {
     'cockpit.focus': { input: { terminalId?: string; worktree?: string }; output: FocusResult }
     /** 素の文字列をクリップボードに入れる。 */
     'cockpit.copy': { input: { text: string }; output: ClipResult }
+    'cockpit.polish': { input: PolishRequest; output: PolishReply }
     /** 送る文面を clip-draft に渡し、宛先の書式でクリップボードに入れる。 */
-    'cockpit.polish': { input: { text: string }; output: PolishResult }
     'cockpit.answer': { input: AnswerInput; output: AnswerResult }
     'cockpit.clip': { input: { text: string; format: DraftFormat }; output: ClipResult }
     /** カードの担当を開く（担当の端末を前に出す。チャットの担当はワークスペースを開く）。 */

@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { Cockpit, Card, Op } from '../src/model.ts'
+import { applyChange, withBasis } from '../src/write.ts'
 import { emptyFiles, loadFiles } from '../src/store.ts'
 import { orcaCli } from './orca-cli.ts'
 import { signals } from './notify.ts'
@@ -157,4 +158,90 @@ test('d 端末と、不在・済・配達失敗の窓口への振替', async (t)
   c.owners![0]!.state = 'done'
   await notify(4)
   assert.deepEqual(sent, ['main', 'term_1', 'main', 'main'])
+})
+
+test('1 窓口は Dispatch 不明でも修復できる', async (t) => {
+  const { root, c, run, save } = setup(t)
+  c.owners![0] = { id: 'o1', stream: 's1', title: '相談役', terminal: 'structworker_1' }
+  c.main!.terminal = 'term_main'
+  save()
+  assert.equal(await run({}, { ORCA_TERMINAL_HANDLE: 'term_main' }), 'ok')
+  c.main = { run_id: 'run_main', session: 'chat_main' }
+  save()
+  assert.equal(await run({}, { ORCA_AGENT_SESSION_ID: 'chat_main' }), 'ok')
+  assert.match(await run({}, lead), /Dispatch/)
+  c.main = { run_id: 'run_main' }
+  save()
+  writeFileSync(root + '/fake', `#!/bin/sh
+[ "$2" = run-current ] || exit 1
+echo '{"result":{"runId":"run_main"}}'
+`, { mode: 0o755 })
+  assert.equal(await run({}, { ORCA_AGENT_SESSION_ID: 'chat_main' }), 'ok')
+})
+
+test('2 担当のカードは同じ仕事のタスクだけ', (t) => {
+  const { c } = setup(t)
+  c.tasks = ['s1', 's2'].map((stream, i) => ({ id: 't'+i, title: '確認', phase: '準備', state: 'open', stream }))
+  const write = (id: string) => applyChange(c, { cards: [{ ...card('r1'), tasks: [id] }] }, { lead: c.owners![0] })
+  assert.deepEqual(write('t0').errors, [])
+  assert.match(write('t1').errors.join(), /t1/)
+})
+
+test('3 担当の変更だけなら status は警告、窓口の変更なら拒否', (t) => {
+  const { c } = setup(t)
+  c.facts_since = at
+  const base = withBasis(c, { ops: [] }, [], Date.now())
+  const next = applyChange(base, { cards: [card('r1')] }, { lead: c.owners![0] }).next!
+  const res = applyChange(next, { main: { run_id: 'run_next' } })
+  assert.deepEqual(res.errors, [])
+  assert.match(res.warnings.join(), /s1.*status/)
+  assert.match(applyChange(next, { cards: [card('r2')] }).errors.join(), /status/)
+})
+
+test('4 同じ rev の片付け・返しも古い写しを拒否', (t) => {
+  const { c } = setup(t)
+  const original = card('r1')
+  c.cards = [original]
+  for (const change of [{ state: 'waiting', awaiting: { who: '先方', what: '確認', since: at } }, { from_returns: ['r1-1'] }, { state: 'done' }]) {
+    const first = applyChange(c, { cards: [{ ...original, ...change }] }, { lead: c.owners![0] })
+    assert.deepEqual(first.errors, [])
+    const close = { state: change.state === 'done' ? 'waiting' : 'done' }
+    assert.match(applyChange(first.next!, { cards: [{ ...original, ...close }] }).errors.join(), /版/)
+    assert.deepEqual(applyChange(first.next!, { cards: [{ ...first.next!.cards[0], ...close }] }).errors, [])
+  }
+})
+
+async function delivery(t: TestContext) {
+  const { root, c, save } = setup(t)
+  c.cards = [{ ...card('r1'), by: 'o1' }, card('r2')]
+  save([op(1, 'r1'), op(2, 'r2')])
+  const orca = orcaCli(root + '/fake')
+  const sent: string[] = []
+  orca.agents = async () => [{ session: 'chat1', state: 'done', kind: 'chat' }]
+  orca.terminals = async () => []
+  orca.mailbox = async () => 'term_box'
+  orca.notifyRun = async () => { sent.push('main'); return [] }
+  orca.sendTo = async () => { sent.push('lead'); return [] }
+  const ws = { root, files: await loadFiles(root, emptyFiles()) }
+  return { ws, sent, orca, ...signals({ dir: root, orca, broadcast() {} }) }
+}
+
+test('6 後続の通知済み番号を越えて10分後に一度だけ窓口へ', async (t) => {
+  const { ws, sent, notify } = await delivery(t)
+  await notify(ws)
+  await notify(ws)
+  assert.deepEqual(sent, ['lead', 'main'])
+  await notify(ws, Date.now() + 600001)
+  await notify(ws, Date.now() + 600002)
+  assert.deepEqual(sent, ['lead', 'main', 'main'])
+})
+
+test('7 送信の時間切れは10分待つ', async (t) => {
+  const { ws, sent, orca, notify } = await delivery(t)
+  ws.files.log.ops.pop()
+  orca.sendTo = async () => { throw Object.assign(Error('時間切れ'), { code: 'ETIMEDOUT' }) }
+  await notify(ws)
+  assert.deepEqual(sent, [])
+  await notify(ws, Date.now() + 600001)
+  assert.deepEqual(sent, ['main'])
 })

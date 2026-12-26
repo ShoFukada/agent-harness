@@ -532,7 +532,7 @@ function check(cockpit: Cockpit, log: UserLog, input: Omit<OpInput, 'root'>): vo
   // 片付いた・顧客待ち・決めて受け取り待ちのカードに、もう一度片付ける操作を重ねない（ログと状態が食い違うため）。
   const status = overlay(cockpit, log).find((v) => v.card.id === card.id)?.status
   if (CLOSING.has(input.type) && (status === 'closed' || status === 'waiting')) throw conflict(`「${card.title}」はもう片付いています`)
-  const bad = input.type === 'sent' && card.draft && typeof input.text === 'string' ? undefined : textError(input.text)
+  const bad = (input.type === 'sent' || (input.type === 'decide' && input.option_id !== OTHER)) && card.draft && typeof input.text === 'string' ? undefined : textError(input.text)
   if (bad) throw invalid(bad)
   if (card.kind === 'permit' && card.manual && (input.type === 'decide' || input.type === 'accept' || input.type === 'delegate')) throw invalid(`「${card.title}」は手作業の頼みです。済ませたら「済ませた」を押してください`)
   if (input.type === 'decide' && input.option_id === OTHER && !input.text?.trim()) throw invalid('別の答えを書いてください')
@@ -619,7 +619,15 @@ export function signalPlan(c: Cockpit, log: UserLog, notified: number | Receipts
   let held = Infinity
   for (const o of un) {
     // 「これで決める」は返しが届いてから窓口が反映するので、窓口の本線に合図を送らない（返しは hook が窓口の Run に知らせる。R105）。
-    if (o.op_id <= main || sent[o.op_id] || cancelled.has(o.op_id) || o.type === 'ask_decide' || (o.type === 'undo' && un.some((x) => x.op_id === o.undo_of && x.type === 'ask_decide'))) continue
+    if (cancelled.has(o.op_id) || o.type === 'ask_decide' || (o.type === 'undo' && un.some((x) => x.op_id === o.undo_of && x.type === 'ask_decide'))) continue
+    if (sent[o.op_id] !== undefined) {
+      // 手動の送り直し（Infinity）でも担当の10分は短縮しない。
+      const deadline = sent[o.op_id]! + 600_000
+      if (deadline <= (now === Infinity ? Date.now() : now)) due.push(o)
+      else nextAt = Math.min(nextAt ?? Infinity, deadline)
+      continue
+    }
+    if (o.op_id <= main) continue
     const at = Date.parse(o.at) + UNDO_GRACE_MS
     if (at <= now) due.push(o)
     else {
@@ -653,7 +661,7 @@ export async function readReceipts(dir: string, root: string): Promise<Receipts>
   }
 }
 
-export async function writeNotified(dir: string, root: string, op: number, lead?: { to: string; ops: Op[]; applied?: number[] }): Promise<void> {
+export async function writeNotified(dir: string, root: string, op: number, lead?: { to: string; ops: Op[]; applied?: number[] }, forwarded: Op[] = []): Promise<void> {
   const file = path.join(dir, 'notified.json')
   // 案件ごとの位置を 1 つのファイルに持つので、窓の案件どうしが同時に書くと先の書き込みが消える。
   const release = await lock(`${file}.lock`)
@@ -672,7 +680,11 @@ export async function writeNotified(dir: string, root: string, op: number, lead?
         for (const id of applied) delete times[id]
       const times = r.leads[lead.to] ??= {}
       for (const o of lead.ops) times[o.op_id] = Date.now()
-    } else r.main = Math.max(r.main, op)
+    } else {
+      r.main = Math.max(r.main, op)
+      for (const times of Object.values(r.leads))
+        for (const o of forwarded) delete times[o.op_id]
+    }
     v[root] = Object.keys(r.leads).length ? r : r.main
     await writeAtomic(file, JSON.stringify(v) + '\n')
   } finally {

@@ -2,7 +2,7 @@
 import { CHAT_HANDLE, type Cockpit, type Op, type Owner } from '../src/model.ts'
 import { endpoint } from './lead.ts'
 import type { CockpitView, NotifyResult } from '../src/protocol.ts'
-import { notifyMain, readReceipts, runSignalBody, SIGNAL, signalPlan, writeNotified, type Files, type SendRun } from '../src/store.ts'
+import { leadTimes, notifyMain, readReceipts, runSignalBody, SIGNAL, signalPlan, writeNotified, type Files, type SendRun } from '../src/store.ts'
 import { mailboxOf, sendFromMailbox, type MailOrca } from './mail.ts'
 import type { Orca } from './orca-cli.ts'
 
@@ -36,11 +36,13 @@ export function signals(d: SignalDeps) {
       if (!batch.length) continue
       const to = await address(c, owner).catch(() => undefined)
       if (!to) continue
+      const from = await mailboxOf(orca as MailOrca, dir, ws.root).catch(() => undefined)
+      if (!from) continue
       try {
-        const from = await mailboxOf(orca as MailOrca, dir, ws.root)
         await orca.sendTo(from, to, SIGNAL, runSignalBody(c, batch) + '\n対象の操作（op_id）: ' + batch.map((op) => op.op_id).join('、'))
-      } catch {
-        continue
+      } catch (e) {
+        // 送信後に応答だけ失われた可能性がある。未反映なら10分後に窓口へ回す。
+        if ((e as NodeJS.ErrnoException).code !== 'ETIMEDOUT') continue
       }
       await writeNotified(dir, ws.root, 0, { to, ops: batch, applied: c.applied_ops })
       for (const op of batch) remaining.delete(op)
@@ -62,21 +64,36 @@ export function signals(d: SignalDeps) {
     const run = async (): Promise<NotifyResult> => {
       const c = ws.files.cockpit
       if (!c) return { sent: false, reason: 'cockpit.json に main がありません' }
-      const { due: planned } = signalPlan(c, ws.files.log, await readReceipts(dir, ws.root), now)
-      const due = await deliver(ws, c, planned)
+      const receipts = await readReceipts(dir, ws.root)
+      const { due: planned } = signalPlan(c, ws.files.log, receipts, now)
+      const times = leadTimes(receipts)
+      const due = await deliver(ws, c, planned.filter((o) => times[o.op_id] === undefined))
+      due.push(...planned.filter((o) => times[o.op_id] !== undefined))
       if (!due.length) return { sent: true }
       // run_id の無い帳簿は notifyMain が理由を返す（窓の上の帯に出し、押した操作が黙って届かないままにしない）。
       const r = await notifyMain(c, due, sendRun(ws.root) ?? (async () => ({ sent: false, reason: 'Orca に送る口がありません' })))
-      if (r.lastOp !== undefined) await writeNotified(dir, ws.root, r.lastOp)
+      if (r.lastOp !== undefined) await writeNotified(dir, ws.root, r.lastOp, undefined, due)
       if (r.sent) {
         ws.warnings = r.warnings ?? []
         if (ws.warnings.length) console.error(`窓口への合図に Orca の注意（${ws.root}）: ${ws.warnings.join(' / ')}`)
       }
       return r.sent ? { sent: true } : { sent: false, reason: r.reason }
     }
-    const p = (ws.sending ?? Promise.resolve()).then(run, run)
+    const p = (ws.sending ?? Promise.resolve()).then(run, run).then(async (result) => {
+      const c = ws.files.cockpit
+      if (c) schedule(ws, signalPlan(c, ws.files.log, await readReceipts(dir, ws.root), Date.now()).nextAt)
+      return result
+    })
     ws.sending = p.catch(() => {})
     return p
+  }
+
+  function schedule(ws: SignalWs, nextAt?: number) {
+    clearTimeout(ws.signalTimer)
+    if (nextAt !== undefined) {
+      ws.signalTimer = setTimeout(() => soon(ws), nextAt - Date.now() + 50)
+      ws.signalTimer.unref()
+    }
   }
 
   /** 取り消しの猶予が過ぎた操作があれば、窓口の Run に合図を送る（Orca が窓口の手が空いたときに届ける。R191）。 */
@@ -85,7 +102,7 @@ export function signals(d: SignalDeps) {
     const c = ws.files.cockpit
     if (!c) return void (ws.signal = undefined)
     const plan = signalPlan(c, ws.files.log, await readReceipts(dir, ws.root), Date.now())
-    if (plan.nextAt !== undefined) ws.signalTimer = setTimeout(() => soon(ws), plan.nextAt - Date.now() + 50)
+    schedule(ws, plan.nextAt)
     if (!plan.due.length) return void (ws.signal = undefined)
     const r = await notify(ws, Date.now())
     ws.signal = r.sent ? undefined : { state: 'failed', reason: r.reason }

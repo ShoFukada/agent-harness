@@ -671,7 +671,7 @@ for (const opts of [{ window: true }, { panel: true }]) test((opts.panel ? 'パ�
   s.t.polish = async (text) => {
     assert.equal(text, original)
     calls++
-    return calls === 1 ? { reason: '失敗理由' } : { text: polished, warning: '意味が変わったおそれ' }
+    return calls === 1 ? { reason: '失敗理由' } : { text: polished, check: { format: 'slack', violations: [] }, warning: '意味が変わったおそれ' }
   }
   if (opts.panel) s.click('[data-sel="/ws/aoba#d22"]')
   assert.equal(calls, 0)
@@ -691,6 +691,12 @@ for (const opts of [{ window: true }, { panel: true }]) test((opts.panel ? 'パ�
   s.click('[data-act="copy"]')
   await s.flush()
   assert.deepEqual(s.clip, [original, polished])
+  if (opts.panel) {
+    s.ctl.receive({ views: [view(1, '/ws/other')], focused: '/ws/other' })
+    s.ctl.draw()
+    s.ctl.receive({ views: [v], focused: R })
+    s.ctl.draw()
+  }
   s.click('[data-act="sent"]')
   await s.flush()
   assert.equal(ops(s)[0]?.text, polished)
@@ -754,4 +760,78 @@ for (const opts of [{ window: true }, { panel: true }]) test((opts.panel ? 'パ�
   s.click('.live-row [data-choice="1"]')
   await s.flush()
   assert.deepEqual(s.calls.filter(([a]) => a === 'answer'), [['answer', { root: R, item_id: '#cowork:s1', rev: 0, choice: 1, sig: 's1' }]])
+})
+
+test('9 案件の往復と120秒超の間も同じ版は1回', async () => {
+  const v = view()
+  const s = setup([v], { panel: true })
+  let calls = 0
+  s.t.polish = async () => {
+    calls++
+    await new Promise(resolve => setTimeout(resolve, 121000))
+    return { text: '時間をかけた文' }
+  }
+  s.click('[data-sel="/ws/aoba#d22"]')
+  s.click('[data-act="polish"]')
+  s.ctl.receive({ views: [], focused: '/ws/other' })
+  s.ctl.draw()
+  mock.timers.tick(121001)
+  await s.flush()
+  s.ctl.receive({ views: [v], focused: R })
+  s.ctl.draw()
+  assert.match(s.doc.body.textContent!, /時間をかけた文/)
+  assert.equal(calls, 1)
+})
+
+for (const opts of [{ window: true }, { panel: true }]) test('10 旧判断の磨いた文を表示して決定 ' + (opts.panel ? '一覧' : '窓'), async () => {
+  const v = view()
+  const d = v.cockpit!.cards.find(x => x.id === 'd21')!
+  delete d.situation
+  for (const o of d.options!) delete o.what_happens
+  d.draft = { to: '確認先', text: '原文' }
+  const s = setup([v], opts)
+  s.t.polish = async () => ({ text: '選んだ文' })
+  s.click('[data-sel="/ws/aoba#d21"]')
+  s.click('[data-act="polish"]')
+  await s.flush()
+  s.click('[data-version="polished"]')
+  s.click('[data-pick="draw"]')
+  s.click('[data-act="decide"]')
+  await s.flush()
+  assert.equal(ops(s)[0]?.text, '選んだ文')
+})
+
+test('16 原文が合格でも磨いた文の書式違反はコピーしない', async () => {
+  const v = view()
+  v.drafts = { d22: { format: 'slack', violations: [] } }
+  const s = setup([v])
+  s.t.polish = async () => ({ text: '違反の文', check: { format: 'slack', violations: [{ line: 1, rule: '書式', text: '違反の文', fix: '直す' }] } })
+  s.click('[data-act="polish"]')
+  await s.flush()
+  s.click('[data-version="polished"]')
+  s.click('[data-act="copy"]')
+  await s.flush()
+  assert.deepEqual(s.clip, [])
+  assert.match(s.doc.body.textContent!, /書式に合わない/)
+  s.click('[data-version="original"]')
+  s.click('[data-act="copy"]')
+  await s.flush()
+  assert.equal(s.clip.length, 1)
+})
+
+test('17 選択肢のない停止も別の回答を決定できる', async () => {
+  const v = view()
+  const card = v.cockpit!.cards.find(x => x.id === 'd21')!
+  card.kind = 'stuck'
+  card.reason = '停止'
+  card.unblock = '再開する'
+  delete card.options
+  const s = setup([v])
+  s.click('[data-sel="/ws/aoba#d21"]')
+  s.click('[data-act="other"]')
+  s.ui.other[R+'#d21'] = 'このまま続ける'
+  s.ctl.draw()
+  s.click('[data-act="decide"]')
+  await s.flush()
+  assert.equal(ops(s)[0]?.text, 'このまま続ける')
 })

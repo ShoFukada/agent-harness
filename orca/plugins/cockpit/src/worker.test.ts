@@ -452,3 +452,27 @@ test('相談役の返事待ちを別に数え、一覧・私の番・下の帯�
   const bar = h.callsOf('statusBar.update').at(-1) as { text: string }
   assert.deepEqual([summary.total, summary.replies, bar.text, v.live?.s2?.now], [4, 1, '私の番 4', '何順にするか'])
 })
+
+test('13 許可待ち直後の担当を私の番に重ねない', async () => {
+  const { roots, orca } = writeSample(workspace())
+  const root = roots.aoba!
+  const file = path.join(root, '.orca/cockpit.json')
+  const c = JSON.parse(readFileSync(file, 'utf8'))
+  c.streams.find((s: { id: string }) => s.id === 's2').form = 'cowork'
+  writeFileSync(file, JSON.stringify(c))
+  const h = host(root)
+  const w = await withOrca(h, orca)
+  await w.request('cockpit.refresh')
+  const summary = async () => (await w.request('cockpit.summary')).boards.find(b => b.root === root)!
+  const initial = await summary()
+  const rows = structuredClone(await orca.ps())
+  orca.ps = async () => rows
+  const a = rows.flatMap(r => r.agents).find(a => a.orcaSessionId === 'sess-aws')!
+  Object.assign(a, { state: 'blocked', toolName: 'Bash', toolInput: 'echo ok' })
+  h.respond('agents.list', { agents: [{ terminalId: null, title: '担当', agent: 'claude', state: 'blocked', stateStartedAt: 2 }] })
+  await w.emit('agent.status.changed', { workspaceId: 'w1', paneKey: a.paneKey, state: 'blocked', receivedAt: 2 })
+  const after = await summary()
+  const v = await w.request('cockpit.get', { root })
+  assert.equal(v.workers.find(x => x.session === 'sess-aws')?.ask?.kind, 'permit')
+  assert.deepEqual([after.total, after.replies], [initial.total, 1])
+})

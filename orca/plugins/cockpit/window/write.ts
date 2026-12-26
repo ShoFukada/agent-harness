@@ -86,7 +86,7 @@ export async function write(root: string, change: unknown, check = false, lintOp
     const before: string[] = []
     parseCockpit(JSON.stringify(raw), before)
     const rulings = rowsOf('owners') ? parseRulings(await readInOrca(root, '.orca/cockpit/rulings.jsonl') ?? '') : []
-    if (env && (JSON.stringify(beforeLock?.owners) !== JSON.stringify(raw.owners) ||
+    if (env && (JSON.stringify(beforeLock?.main) !== JSON.stringify(raw.main) || JSON.stringify(beforeLock?.owners) !== JSON.stringify(raw.owners) ||
         (lead && !raw.streams.some((s) => s.id === lead.stream && s.form === 'cowork'))))
       throw Error('担当が変わりました。読み直してから書いてください')
     const r = applyChange(raw, change, { lead, rulings, utterances, log, lint, defer, notices, archive, close })

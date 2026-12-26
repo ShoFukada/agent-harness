@@ -96,7 +96,7 @@ export type StreamWatch = { automation: string; targets: string[]; to: string }
  * status: 今どうなっていて次に何を待つかを、初見で分かる文で（R188・R203）。状態の語（作業中など）は窓が前に付けるので書かない。
  * status_basis: 書く道具が控える、status を書いたときの元の事実（state.ts の streamBasis）。今の事実と違えば status は古い（R204）。
  */
-export type Stream = { id: string; title: string; summary?: string; status?: string; status_basis?: string[]; sources?: string[]; form?: StreamForm; watch?: StreamWatch }
+export type Stream = { id: string; title: string; summary?: string; status?: string; status_basis?: string[]; lead_basis?: string[]; sources?: string[]; form?: StreamForm; watch?: StreamWatch }
 /** status の上限の字数。窓の全体のタブの仕事の行で 3 行に収まる長さ（幅 1280 で案件の一覧を開いた形が 1 行 34 字）。超えたら書く道具が断る（窓では切らない）。 */
 export const STATUS_MAX = 100
 
@@ -188,6 +188,8 @@ export type Live = Record<string, LiveSummary | null>
 export type Card = {
   /** 最後に中身を書いた相談役。窓口が書いたものには付けない。 */
   by?: string
+  /** 承認の rev を上げない書き込みの通し番号。 */
+  write_seq?: number
   id: string
   rev: number
   kind: CardKind
@@ -475,7 +477,7 @@ export type Cockpit = {
   version: 2
   workspace: { name: string; milestones?: Milestone[] }
   /** 窓口。run_id は窓口の orchestration の Run（カードの相談と窓からの質問の返しの宛先）。main の無かった帳簿に Run だけを書くと run_id だけになる。 */
-  main?: { agent?: string; terminal?: string; run_id?: string }
+  main?: { session?: string; agent?: string; terminal?: string; run_id?: string }
   phases?: string[]
   streams: Stream[]
   tasks: Task[]
@@ -616,6 +618,7 @@ export const OPTION_COLUMNS = ['what_happens', 'pros', 'risk_and_effort'] as con
 
 /** 画面と状態の計算が読むカードの欄の形。種類・状態・id は parseCockpit が先に断る。 */
 export const CARD_SHAPE: Record<string, Shape> = {
+  write_seq: Number.isSafeInteger,
   ...Object.fromEntries(['by', 'at', 'created_at', 'after_card', 'due', 'stream', 'owner', 'purpose', 'asked', 'routed', 'why', 'fallback', 'figure', 'request', 'request_id', 'href', 'diff', 'target', 'effect', 'undo',
     'scope', 'reason', 'since', 'unblock', 'next', 'quote', 'issue', 'stance', 'resolved_at', 'resolved_option', 'resolved_text'].map((k) => [k, str])),
   reply: (v) => v === 'needed' || v === 'none',

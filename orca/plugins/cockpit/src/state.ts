@@ -65,6 +65,7 @@ export type Row = CardView & {
   excerpt?: string
   summary?: LiveSummary | null
   staleSummary?: boolean
+  ownerUnknown?: boolean
   /** after_card から作る手順番号と次の題。 */
   step?: string
   cleanup?: { text: string; reason?: string; requested: boolean }
@@ -264,7 +265,7 @@ export function outsideOnly(tasks: Map<string, TaskView>, stream: string): TaskV
  * 協議中のカードは承認などの返答が要るので残す。利用枠・ログイン切れ・エラーで止まった担当は、その詰まりの行を残し、返事待ちにしない。
  * 担当が自分の Run で立てた worker が終わっていないあいだは、ターンの終わりも協議中のカードも返事待ちにせず「worker の作業待ち」と出す（問いの停止は除く）。
  * 任せる・見張るの担当は出さない（担当は窓口に status や worker_done を返してターンを終えるので、ターンの終わりが深田さんの番ではない）。
- * 担当の様子を読めない場合は作らない。absorbed はこの行に寄せた行。
+ * 担当の様子を読めなければ要約の ball、直前の問いの順に見る。absorbed はこの行に寄せた行。
  */
 function coworkRows(c: Cockpit, root: string, supplied: OrcaFacts | undefined, input: {
   queue: Row[]; all: Row[]; tasks: Map<string, TaskView>; log: UserLog; now: number
@@ -308,9 +309,10 @@ function coworkRows(c: Cockpit, root: string, supplied: OrcaFacts | undefined, i
     }
     const summary = facts.live?.[s.id]
     const unknown = !state || (owner.how === 'chat' && facts.ownersStale)
-    const waiting = !cleanup && !failed && (!!asked || (unknown ? summary?.ball === 'you'
+    const waiting = !cleanup && !failed && (!!asked || (unknown && summary ? summary.ball === 'you'
       : (!busy || asksBack || unread) && (state === 'done' || (talking && state !== 'working'))))
-    const stale = !!summary && !!ended && state !== 'working' && Date.parse(summary.at) < ended
+    const started = live?.turnStartedAt ?? facts.workers.find(self)?.turnStartedAt
+    const stale = !!summary && !!started && Date.parse(summary.at) < started
     const ask = asked?.agent?.ask?.kind === 'permit' ? asked.card.title : question && askLine(question)
     const excerpt = cleanup ? '片付け候補' : ((waiting && (stale || asked)) ? ask : undefined) || summary?.now || ask || s.status || '—'
     const at = asked?.card.since ?? (ended ? new Date(ended).toISOString() : undefined)
@@ -330,7 +332,7 @@ function coworkRows(c: Cockpit, root: string, supplied: OrcaFacts | undefined, i
       worktree: live?.worktree, ...(owner.how !== 'terminal' && { chat: true }), session: owner.session,
       ...(waiting && { ask: { kind: 'question' as const, text: text ?? excerpt, from: `担当（${owner.title}）があなたの返事を待っている` } })
     }
-    return [{ card, status: 'mine', pending: false, root, ws: c.workspace.name, owner, stream: s, agent, excerpt, summary, staleSummary: stale, ...(cleanup && { cleanup }) }]
+    return [{ card, status: 'mine', pending: false, root, ws: c.workspace.name, owner, stream: s, agent, excerpt, summary, ownerUnknown: unknown && !summary, staleSummary: stale, ...(cleanup && { cleanup }) }]
   })
   return { rows, absorbed }
 }

@@ -14,6 +14,7 @@ export type PsAgent = {
   displayName?: string | null
   taskTitle?: string | null
   stateStartedAt: number
+  turnStartedAt?: number
   interrupted?: boolean
   hasLivePty?: boolean
   lastAssistantMessage?: string | null
@@ -377,7 +378,7 @@ function toAgent(a: PsAgent, row: PsRow, terms: Map<string, string>, c: Cockpit 
   return {
     terminalId,
     title: a.conversationName ?? a.displayName ?? a.taskTitle ?? path.basename(row.path),
-    agent: a.agentType ?? null, state: a.state, since: a.stateStartedAt, stop, worktree: row.path,
+    agent: a.agentType ?? null, state: a.state, since: a.stateStartedAt, ...(a.turnStartedAt && { turnStartedAt: a.turnStartedAt }), stop, worktree: row.path,
     ...(a.paneKey.startsWith('structured-') && { chat: true }), ...(a.orcaSessionId && { session: a.orcaSessionId }), ...(reset && { reset }), ...(ask && { ask }),
     job: task?.title ?? jobOf(row), task: task?.id, where: row.comment?.split('｜').slice(1).join('｜').trim() || undefined
   }

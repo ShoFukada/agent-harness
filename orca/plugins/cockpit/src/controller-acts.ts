@@ -1,7 +1,7 @@
 // 票の返答のボタン（data-act）: 操作名から処理への表と、決める・協議・答える・開くの処理。
 import { copier } from './controller-copy.ts'
 import { cssEsc, type Ctx } from './controller-ctx.ts'
-import { DRAFT_FORMATS, OTHER, UNDO_GRACE_MS, type DraftFormat, type OpType } from './model.ts'
+import { draftFormat, DRAFT_FORMATS, OTHER, UNDO_GRACE_MS, type DraftFormat, type OpType } from './model.ts'
 import type { FocusResult, OpInput, TalkResult } from './protocol.ts'
 import { adminLink, selectedDraft, chosenOption, keyOf, openedMessage, preface, talkMessage, talkVia, type VRow } from './view.ts'
 
@@ -36,7 +36,7 @@ export function acts(c: Ctx): Acts {
   async function act(type: OpType, r: VRow, extra: Partial<OpInput> = {}, label: string): Promise<void> {
     const k = keyOf(r)
     try {
-      if (type === 'sent' && r.card.draft) extra.text = selectedDraft(r, ui)?.text
+      if ((type === 'sent' || (type === 'decide' && extra.option_id !== OTHER)) && r.card.draft) extra.text = selectedDraft(r, ui)?.text
       const res = await t.op({ root: r.root, item_id: r.card.id, item_rev: r.card.rev, type, ...extra })
       const op = res.view.log.ops.at(-1)!
       delete ui.picked[k]
@@ -170,8 +170,8 @@ export function acts(c: Ctx): Acts {
       if (!draft || !t.polish || ui.polish[k]?.state === 'running') return
       const pending = ui.polish[k] = { rev, state: 'running' }
       c.draw()
-      const result = await t.polish(draft.text).catch((e: Error) => ({ reason: e.message }))
-      if (ui.polish[k] !== pending || c.rows.get(k)?.card.rev !== rev) return
+      const result = await t.polish(draft.text, JSON.stringify([k, rev]), draftFormat(draft)).catch((e: Error) => ({ reason: e.message }))
+      if (ui.polish[k] !== pending) return
       ui.polish[k] = 'reason' in result ? { rev, state: 'error', reason: result.reason }
         : { rev, state: 'ready', ...result, selected: 'original' }
       c.draw()
