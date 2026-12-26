@@ -2,7 +2,7 @@
 import type { CockpitView, NotifyResult } from '../src/protocol.ts'
 import { notifyMain, readNotified, signalPlan, writeNotified, type Files, type SendRun } from '../src/store.ts'
 import { sendFromMailbox, type MailOrca } from './mail.ts'
-import type { Orca } from './server.ts'
+import type { Orca } from './orca-cli.ts'
 
 /**
  * 合図が見る案件の様子。signal は窓の上の帯に出す送れなかった理由、signalTimer は次に猶予が過ぎる時刻の見張り、

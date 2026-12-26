@@ -137,7 +137,7 @@ test('追加 7: 戻る時刻は 24 時間制で出し、読めなければ出さ
 
 test('追加 7（Codex 2 回目）: 止まった時刻の取れない詰まりは隠させない。端末の行を済ませても、同じ停止を Dispatch の行で出し直さない。# の id は帳簿に書けない', async () => {
   const { c, log } = base()
-  c.tasks.push({ id: 't9', stream: 's1', phase: '実装', title: 'x', state: 'run', worker: { task_id: 'task_9', run_id: 'run_9' } })
+  c.tasks.push({ id: 't9', stream: 's1', phase: '実装', title: 'x', state: 'open', worker: { task_id: 'task_9', run_id: 'run_9' } })
   const agent = { terminalId: 'term_9', title: 'w9', agent: 'claude', state: 'done' as const, since: Date.parse('2026-11-21T18:00:00+09:00'), stop: 'error' as const, task: 't9' }
   const facts = { workers: [agent], dispatches: { ctx_9: { state: 'failed' } }, current: { t9: 'ctx_9' } }
   const ids = (l: UserLog) => derive(c, l, [], '/r', facts, NOW).queue.filter((r) => r.card.kind === 'stuck' && r.card.id.endsWith('9')).map((r) => r.card.id)

@@ -2,31 +2,21 @@
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ASK_ID, askItem, COWORK_ID, escapeAskSections, isAnswerItem, OP_TYPES, overlay, textError, unanswered, type Card, type Cockpit, type OpType } from '../src/model.ts'
+import { ASK_ID, askItem, escapeAskSections, overlay, textError, unanswered, type Card, type Cockpit } from '../src/model.ts'
 import { clipDraft, isDraftFormat } from '../src/clip.ts'
-import type { AnswerResult, AskDecideResult, AskResult, ClipResult, CockpitView, FocusResult, OpenResult, OpInput, RulingHit, TalkResult } from '../src/protocol.ts'
+import type { AskDecideResult, AskResult, ClipResult, CockpitView, FocusResult, OpenResult, OpInput, RulingHit, TalkResult } from '../src/protocol.ts'
 import { ownerName } from '../src/names.ts'
 import { matchRulings } from '../src/rulings-lookup.ts'
-import { agentCardId, ownerOf } from '../src/state.ts'
-import { appendOp, appendOpOnce, lastAskDecide, readAsks, reserveAskId, splitLine, writeAskTab, type Files } from '../src/store.ts'
-import { deliverAnswer, type AnswerPlan } from './answer.ts'
+import { appendOpOnce, lastAskDecide, readAsks, reserveAskId, splitLine, writeAskTab, type Files } from '../src/store.ts'
 import type { askTabs } from './ask-tabs.ts'
 import { localPage, openInChrome } from './local-page.ts'
 import { mailboxOf, type MailOrca } from './mail.ts'
 import type { signals } from './notify.ts'
 import { agentsIn, automationFact, type OrcaSnapshot } from './orca-snapshot.ts'
 import { CHAT_HANDLE, descendants } from './orca-state.ts'
-import type { Options, Ws } from './server.ts'
-
-export class HttpError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
-}
-
-export const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
+import type { Options } from './server.ts'
+import type { Ws } from './boards.ts'
+import { answers, HttpError, ownerFor, recordOp, str } from './actions.ts'
 
 export type ApiCtx = {
   opts: Options
@@ -53,21 +43,21 @@ export type Api = Record<string, (b: Record<string, unknown>) => Promise<unknown
 export function createApi(ctx: ApiCtx): Api {
   const { opts, sig, asks, knownWs, broadcast, cockpitView, background, inQueue, reload, liveTerminal } = ctx
   const { orca } = opts
-  /** 窓から答えを送っている端末の handle と行の id。 */
-  const answering = new Set<string>()
+  const answer = answers({
+    ...ctx, orca, from: (root) => mailboxOf(orca as MailOrca, opts.dir, root),
+    recorded: (ws) => { broadcast(); sig.soon(ws) }
+  })
   const rowOf = (root: string) => ctx.snap().ps.find((r) => r.path === root)
   const agentsOf = (root: string, files: Files) => agentsIn(ctx.snap(), root, files)
-  const workersOf = (root: string, files: Files) => agentsOf(root, files).workers
 
   type Target = { terminal: string; how: string } | { worktree: string; how: string; tab?: string } | { how: string; reason: string }
   /**
    * 担当と話す先。端末の担当はその端末、チャットの担当はチャットのある worktree（Orca にはチャットのタブを前に出す手段が無い）、
    * 担当の無いカードは窓口。開けないときは理由を返す。
    */
-  const ownerFor = (ws: Ws, c: Cockpit, card: Card) => ownerOf(c, card, { workers: workersOf(ws.root, ws.files), dispatches: ctx.snap().facts.get(ws.root), owners: ctx.snap().owners, current: ctx.snap().currents.get(ws.root) })
   function talkTarget(ws: Ws, c: Cockpit, card: Card): Target {
     const s = ctx.snap()
-    const o = ownerFor(ws, c, card)
+    const o = ownerFor(ctx.snap(), ws, c, card)
     if (o.how === 'main') {
       // cockpit.json の main が古い（開き直した）ときは、本線に 1 つだけいるエージェントの端末を使う。窓口がチャット（main.terminal が空）なら推さない。
       const t = o.terminal ? [o.terminal, agentsOf(ws.root, ws.files).main?.terminalId].find(liveTerminal) : undefined
@@ -91,40 +81,6 @@ export function createApi(ctx: ApiCtx): Api {
     if (!chat.worktree || !rowOf(chat.worktree))
       return { how: `${o.title}のチャット`, reason: `${who}のチャットの居場所の worktree${chat.worktree ? `（${path.basename(chat.worktree)}）` : ' '}が Orca にありません。片付けられたようです` }
     return { worktree: chat.worktree, how: `${o.title}の担当`, tab: chat.title ?? (o.owner ? ownerName(c, o.owner) : o.title) }
-  }
-
-  function answerPlan(ws: Ws, c: Cockpit, id: string): AnswerPlan | { reason: string } {
-    const agents = agentsOf(ws.root, ws.files)
-    const keysTo = (a: (typeof agents.workers)[number], who: string): AnswerPlan | { reason: string } =>
-      a.chat ? { reason: 'チャットの問いは窓から選べません。チャットを開いて答えてください' }
-        : !a.terminalId || !a.ask?.sig ? { reason: '端末の画面から問いを読めていません。端末を開いて答えてください' }
-        : { via: 'keys', terminal: a.terminalId, kind: a.ask.kind, how: `${who}の端末` }
-    if (id.startsWith('#ask:')) {
-      const msg = id.slice('#ask:'.length)
-      const q = ctx.snap().questionsBy.get(ws.root)?.find((x) => x.id === msg)
-      const open = ctx.snap().questions.find((x) => x.id === msg)
-      if (!q || !open) return { reason: 'この問いはもう答えが付いたか、聞いた worker が終わっています' }
-      const task = c.tasks.find((t) => t.id === q.task)
-      const stream = c.streams.find((s) => s.id === (task?.stream ?? q.stream))
-      const who = q.byOwner ? `担当（${stream?.title ?? q.asker ?? '名前不明'}）` : `worker（${task?.title ?? stream?.title ?? q.asker ?? '名前不明'}）`
-      return { via: 'reply', id: msg, copyTo: `run:${open.run}`, who, line: q.line, how: `${who}と${q.to === 'main' ? '窓口' : '担当'}` }
-    }
-    if (id.startsWith('#agent:')) {
-      const a = [agents.main, ...agents.workers].find((x) => x && agentCardId(x) === id && (x.stop === 'blocked' || x.stop === 'waiting'))
-      return a ? keysTo(a, a.title ?? 'エージェント') : { reason: '止まっていたエージェントが見つかりません。もう動き出したか、閉じられました' }
-    }
-    const stream = c.streams.find((s) => `${COWORK_ID}${s.id}` === id)
-    if (!stream) return { reason: '仕事が見つかりません。再読み込みしてからもう一度押してください' }
-    const o = ownerFor(ws, c, { id: '', rev: 0, kind: 'talk', state: 'open', title: '', stream: stream.id })
-    if (o.how === 'main') return { reason: `「${stream.title}」に担当がいません` }
-    const self = (x: { session?: string; terminalId: string | null }) => (!!o.session && x.session === o.session) || (!!o.terminal && x.terminalId === o.terminal)
-    const asked = agents.workers.find((x) => self(x) && !!x.ask && (x.stop === 'blocked' || x.stop === 'waiting'))
-    if (asked) return keysTo(asked, `担当「${o.title}」`)
-    const handle = o.owner?.terminal
-    const d = Object.entries(ctx.snap().facts.get(ws.root) ?? {}).find(([, f]) => f && ((!!o.session && f.session === o.session) || (!!handle && f.terminal === handle))
-      && f.state !== 'succeeded' && f.state !== 'failed' && f.liveness !== 'exited')
-    if (!d) return { reason: `担当「${o.title}」の今の Dispatch が見つかりません。${o.how === 'chat' ? 'チャット' : '端末'}を開いて答えてください` }
-    return { via: 'dispatch', to: `dispatch:${d[0]}`, how: `担当「${o.title}」` }
   }
 
   /**
@@ -154,19 +110,10 @@ export function createApi(ctx: ApiCtx): Api {
   }
 
   return {
+    answer,
     async op(b) {
       const ws = knownWs(b.root)
-      if (!OP_TYPES.includes(b.type as OpType) || typeof b.item_id !== 'string' || typeof b.item_rev !== 'number')
-        throw new HttpError(400, '操作の形が違います')
-      if (b.type === 'ask_decide') throw new HttpError(400, '「これで決める」は質問の欄から押してください')
-      if (b.type === 'answer') throw new HttpError(400, '答えは停止の行の答えの欄から送ってください')
-      const input: OpInput = {
-        root: ws.root, item_id: b.item_id, item_rev: b.item_rev, type: b.type as OpType,
-        option_id: str(b.option_id), undo_of: typeof b.undo_of === 'number' ? b.undo_of : undefined,
-        target: typeof b.target === 'number' ? b.target : undefined, text: typeof b.text === 'string' ? b.text : undefined
-      }
-      const log = await appendOp(ws.root, ws.files.cockpit, input)
-      ws.files = { ...ws.files, log }
+      const log = await recordOp(ws, b)
       broadcast()
       await sig.auto(ws)
       // 応答のログはこの追記の直後のものにする（末尾がこの操作。待つあいだに別の画面が追記しても、画面が取り消す番号を取り違えない）。
@@ -186,7 +133,7 @@ export function createApi(ctx: ApiCtx): Api {
       // 担当のいない帳簿のカードは、カードの相談のタブを立てる（2 回目は consult が同じタブを前に出す）。
       // 全体のタブの仕事の協議（id の空の仮のカード）は相談に分けない（設計 10.7 の 7）。
       let note: string | undefined
-      if (card.id && opts.consult && ownerFor(ws, c, card).how === 'main') {
+      if (card.id && opts.consult && ownerFor(ctx.snap(), ws, c, card).how === 'main') {
         let handle: string | undefined
         try {
           handle = await opts.consult(ws.root, card.id)
@@ -272,43 +219,6 @@ export function createApi(ctx: ApiCtx): Api {
         broadcast()
         return { opened: true, ask: id }
       })
-    },
-    async answer(b): Promise<AnswerResult> {
-      const ws = knownWs(b.root)
-      const c = ws.files.cockpit
-      if (!c) throw new HttpError(409, '操縦席がありません')
-      const id = str(b.item_id)
-      if (!id || !isAnswerItem(id) || typeof b.rev !== 'number' || !Number.isInteger(b.rev)) throw new HttpError(400, '答える行の形が違います')
-      if (b.text !== undefined && typeof b.text !== 'string') throw new HttpError(400, '答えの形が違います')
-      if (b.choice !== undefined && !(typeof b.choice === 'number' && Number.isInteger(b.choice) && b.choice > 0)) throw new HttpError(400, '選んだ番号の形が違います')
-      const text = (b.text as string | undefined)?.trim() || undefined
-      const choice = b.choice as number | undefined
-      if (!text && choice === undefined) throw new HttpError(400, '答えを書くか、選択肢を選んでください')
-      const bad = textError(text)
-      if (bad) throw new HttpError(400, bad)
-      if (ctx.stale()) await ctx.refresh()
-      const plan = answerPlan(ws, c, id)
-      if ('reason' in plan) return { sent: false, reason: plan.reason }
-      // 見ていた画面と届け方が食い違えば送らない（端末の問いに書いた文を担当への知らせにしない・その逆もしない）。
-      if ((plan.via === 'keys') !== (typeof b.sig === 'string')) return { sent: false, reason: '答える先の様子が変わりました。読み直してから、もう一度答えてください' }
-      if (plan.via !== 'keys' && choice !== undefined) throw new HttpError(400, 'この問いには番号ではなく文で答えてください')
-      // 同じ端末・同じ行へ重ねて送らない（2 つの窓から同時に押すと、両方が同じ画面で照合を通り、後の番号が次の問いに入る）。
-      const lock = plan.via === 'keys' ? plan.terminal : `${ws.root}\n${id}`
-      if (answering.has(lock)) return { sent: false, reason: '同じ問いに答えを送っている途中です。少し待って、画面を確かめてください' }
-      answering.add(lock)
-      const r = await deliverAnswer(plan, { text, choice, sig: b.sig as string | undefined }, { orca, from: () => mailboxOf(orca as MailOrca, opts.dir, ws.root) })
-        .finally(() => answering.delete(lock))
-      if (!r.sent) return r
-      background()
-      try {
-        const log = await appendOp(ws.root, c, { root: ws.root, item_id: id, item_rev: b.rev, type: 'answer', text: r.text, via: plan.via, to: r.to, ...(r.key !== undefined && { key: r.key }) })
-        ws.files = { ...ws.files, log }
-        broadcast()
-        sig.soon(ws)
-        return { sent: true, how: plan.how, op: log.ops.at(-1)?.op_id, ...(r.note && { note: r.note }) }
-      } catch (e) {
-        return { sent: true, how: plan.how, note: `${r.note ? `${r.note}。` : ''}答えは届けましたが、操作の記録に残せませんでした: ${(e as Error).message}` }
-      }
     },
     /** 質問の前に、判断の記録から有効な判断を語で引く。 */
     async asklookup(b): Promise<{ hits: RulingHit[] }> {

@@ -150,7 +150,7 @@ export async function questionFacts(
       continue
     }
     if (to === 'owner' && !(f?.worktree && paths.has(f.worktree))) continue
-    const task = d ? c.tasks.find((t) => t.worker && (current[t.id] ?? t.worker.dispatch_id) === d) : undefined
+    const task = d ? c.tasks.find((t) => t.worker && current[t.id] === d) : undefined
     let stream = task?.stream
     for (let r = ps.find((x) => x.path === f?.worktree); r && !stream; r = ps.find((x) => x.worktreeId === r!.parentWorktreeId)) stream = ownerAt.get(r.path)
     const byOwner = !!f?.session && !!c.owners?.some((o) => o.session === f.session)
@@ -338,13 +338,13 @@ export function descendants(ps: PsRow[], row: PsRow): PsRow[] {
   return tree
 }
 
-/** terms は paneKey → 端末の handle。dispatches は worker の記録の Dispatch の様子（タスクと端末を結ぶ）。 */
+/** terms は paneKey → 端末の handle。dispatches は Run から引いた今の Dispatch の様子（タスクと端末を結ぶ）。 */
 export function orcaAgents(root: string, ps: PsRow[], terms: Map<string, string>, c: Cockpit | undefined, dispatches: Record<string, DispatchFact | null> = {}, current: Record<string, string> = {}, failures: Record<string, Failure> = {}): { main?: AgentRow; workers: AgentRow[] } {
   const row = ps.find((r) => r.path === root)
   if (!row) return { workers: [] }
   const byTerminal = new Map<string, string>()
   for (const t of c?.tasks ?? []) {
-    const id = t.worker && (current[t.id] ?? t.worker.dispatch_id)
+    const id = t.worker && current[t.id]
     const term = id && dispatches[id]?.terminal
     if (term) byTerminal.set(term, t.id)
   }
@@ -398,7 +398,7 @@ export async function currentDispatches(c: Cockpit | undefined, chain: Chain, ca
   const live = (c?.tasks ?? []).filter((t) => t.worker?.run_id && t.state !== 'ok')
   const current: Record<string, string> = {}
   const status: Record<string, string> = {}
-  for (const run of new Set(live.map((t) => t.worker!.run_id!))) {
+  for (const run of new Set(live.map((t) => t.worker!.run_id))) {
     const rows = await chain.tasks(run)
     const links = await Promise.all(rows.map(async (r) => {
       let l = cache.get(r.id)
@@ -425,9 +425,9 @@ export async function currentDispatches(c: Cockpit | undefined, chain: Chain, ca
   return { current, status }
 }
 
-/** 済んでいないタスクの今の Dispatch を、Orca に問い合わせる。show は Orca に無ければ null を返す。current が無いタスクは版 2 の dispatch_id を使う。 */
+/** 済んでいないタスクの今の Dispatch を、Orca に問い合わせる。show は Orca に無ければ null を返す。 */
 export async function orcaDispatches(c: Cockpit | undefined, show: (dispatch: string) => Promise<WorkerShow | null>, current: Record<string, string> = {}, status: Record<string, string> = {}): Promise<Record<string, DispatchFact | null>> {
-  const ids = [...new Set((c?.tasks ?? []).filter((t) => t.worker && t.state !== 'ok').map((t) => current[t.id] ?? t.worker!.dispatch_id).filter((x): x is string => !!x))]
+  const ids = [...new Set((c?.tasks ?? []).filter((t) => t.worker && t.state !== 'ok').map((t) => current[t.id]).filter((x): x is string => !!x))]
   const rows = await Promise.all(ids.map(async (id) => [id, await show(id)] as const))
   return Object.fromEntries(rows.map(([id, r]) => [id, r ? { ...dispatchFact(r), ...(status[id] && { taskStatus: status[id] }) } : null]))
 }

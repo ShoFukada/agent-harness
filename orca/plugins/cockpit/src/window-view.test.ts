@@ -344,7 +344,7 @@ test('Codex v3 1: 送る文面と手作業の場所・手順は表示でも空�
 
 test('Codex v3 2: 段に寄せられない工程名の未完了タスクがあれば、今の段も済んだ段も出さず「工程の外あり」', () => {
   const h = page(aoba((v) => {
-    v.cockpit!.tasks.push({ id: 't9', stream: 's1', phase: '受入', title: '受け入れ', state: 'run' }, { id: 't10', stream: 's1', phase: 'push', title: '出す', state: 'idle' })
+    v.cockpit!.tasks.push({ id: 't9', stream: 's1', phase: '受入', title: '受け入れ', state: 'open' }, { id: 't10', stream: 's1', phase: 'push', title: '出す', state: 'open' })
   }))
   const head = h.slice(h.indexOf('<b>配車画面の改修</b>'), h.indexOf('</div>', h.indexOf('<b>配車画面の改修</b>')))
   assert.match(head, /工程の外あり/)
@@ -716,7 +716,7 @@ test('要対応の行の番号（追加 40・R67）: 一覧の行には出さず
 test('動いていないタスク（R170・t176）: 要対応に行を出さず、全体のタスクの行に控えめな印と、整理の欄に件数の 1 行と窓口に頼むボタンを出す', () => {
   const m = aoba((v) => {
     const s = v.cockpit!.streams[0]!.id
-    v.cockpit!.tasks.push({ id: 'k9', stream: s, phase: '作成', title: '帳票を作る', state: 'run', next: '帳票の列を決める' })
+    v.cockpit!.tasks.push({ id: 'k9', stream: s, phase: '作成', title: '帳票を作る', state: 'open', next: '帳票の列を決める' })
     v.taskSeen = { k9: { sig: taskSig(v.cockpit!.tasks.at(-1)!), at: new Date(NOW - 3 * 3_600_000).toISOString() } }
     v.terminals = []
   })

@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { sample } from '../fixtures/sample.ts'
-import { legacyWait, overlay, parseCockpit, waitMet, requestCards, stageOf, taskSig, type Card, type Cockpit, type Ruling, type TaskSeen, type UserLog } from './model.ts'
+import { overlay, parseCockpit, waitMet, requestCards, stageOf, taskSig, type Card, type Cockpit, type Ruling, type TaskSeen, type UserLog } from './model.ts'
 import type { AgentRow, OwnerLive, QuestionFact } from './protocol.ts'
 import { bucketOf, fmtDate, tokyoDay, tokyoStart } from './dates.ts'
 import { NAME_MAX, ownerName, streamName, workerName, workspaceNameOk, WORKSPACE_NAME_FORM } from './names.ts'
@@ -105,7 +105,7 @@ test('hook が読む検査: 取り消しの猶予を過ぎて窓口が反映し�
 
 test('hook が読む全体の 1 行と検査: 催促の日を過ぎた顧客待ち・つながらないカード・長すぎる名前・push の確認', () => {
   const w = ws(0)
-  const c: Cockpit = { ...w.cockpit, streams: [...w.cockpit.streams, { id: 's9', title: 'あ'.repeat(NAME_MAX + 1) }], tasks: [...w.cockpit.tasks, { id: 't9', stream: 's9', phase: '実装', title: 'x', state: 'run' }] }
+  const c: Cockpit = { ...w.cockpit, streams: [...w.cockpit.streams, { id: 's9', title: 'あ'.repeat(NAME_MAX + 1) }], tasks: [...w.cockpit.tasks, { id: 't9', stream: 's9', phase: '実装', title: 'x', state: 'open' }] }
   const r = report(c, w.log, [], undefined, 'skipped', NOW)
   assert.equal(r.overview, '全体: 私の番 3 件（判断 1・送信前 1・確認 1）・話し中 0・顧客待ち 1・動いている worker 0')
   assert.deepEqual(r.checks.remind_due, ['w1'])
@@ -128,13 +128,13 @@ test('経路が読めていない: 失敗・まだ読んでいない・既定 2 
 
 test('Dispatch で落ちた・Orca に見つからない worker は、端末が消えていても詰まりの票にする。worker_done を返したら取り込み待ち', () => {
   const w = ws(0)
-  const dead = derive(w.cockpit, w.log, [], '/a', { workers: [], dispatches: { ctx_aoba_list: { state: 'dispatched', liveness: 'exited' } } }, NOW)
+  const dead = derive(w.cockpit, w.log, [], '/a', { workers: [], current: { t1: 'ctx_aoba_list' }, dispatches: { ctx_aoba_list: { state: 'dispatched', liveness: 'exited' } } }, NOW)
   const s = dead.queue.find((r) => r.card.id === '#dispatch:t1')!
   assert.equal(s.card.title, '「配車画面の改修」が落ちた')
   assert.equal(s.card.answerable, false)
   const gone = derive(w.cockpit, w.log, [], '/a', { workers: [], dispatches: {} }, NOW)
   assert.equal(gone.queue.find((r) => r.card.id === '#dispatch:t1')!.card.title, '「配車画面の改修」が Orca に見つからない')
-  const done = derive(w.cockpit, w.log, [], '/a', { workers: [], dispatches: { ctx_aoba_list: { state: 'succeeded', settledAt: NOW - 60_000 } } }, NOW)
+  const done = derive(w.cockpit, w.log, [], '/a', { workers: [], current: { t1: 'ctx_aoba_list' }, dispatches: { ctx_aoba_list: { state: 'succeeded', settledAt: NOW - 60_000 } } }, NOW)
   assert.equal(done.tasks.get('t1')!.why, 'intake')
   assert.ok(!done.queue.some((r) => r.card.kind === 'stuck'))
 })
@@ -144,7 +144,7 @@ test('担当の受け取りがタスクの worker にある古い帳簿（t159�
   const o2 = w.cockpit.owners!.find((o) => o.id === 'o2')!
   o2.session = 'sess-lead'
   // 担当がターンを終えて Dispatch が exited になっても、worker が落ちたとは出さない（窓と整理が担当を止まった worker と読まないため）。
-  const lead = derive(w.cockpit, w.log, [], '/a', { workers: [], dispatches: { ctx_aoba_list: { state: 'ready', liveness: 'exited', session: 'sess-lead' } } }, NOW)
+  const lead = derive(w.cockpit, w.log, [], '/a', { workers: [], current: { t1: 'ctx_aoba_list' }, dispatches: { ctx_aoba_list: { state: 'ready', liveness: 'exited', session: 'sess-lead' } } }, NOW)
   assert.ok(!lead.queue.some((r) => r.card.id === '#dispatch:t1'))
   assert.equal(lead.tasks.get('t1')!.label, '担当「配車画面の改修」が受け持つ')
   // 担当の行に受け取りを書いた帳簿も同じ（Orca を読めなくても決まる）。
@@ -157,21 +157,21 @@ test('担当の受け取りがタスクの worker にある古い帳簿（t159�
   // 別のチャットの Dispatch（担当でない worker）は、今までどおり落ちたと出す。
   o2.worker = undefined
   o2.session = 'sess-lead'
-  const other = derive(w.cockpit, w.log, [], '/a', { workers: [], dispatches: { ctx_aoba_list: { state: 'ready', liveness: 'exited', session: 'sess-worker' } } }, NOW)
+  const other = derive(w.cockpit, w.log, [], '/a', { workers: [], current: { t1: 'ctx_aoba_list' }, dispatches: { ctx_aoba_list: { state: 'ready', liveness: 'exited', session: 'sess-worker' } } }, NOW)
   assert.equal(other.queue.find((r) => r.card.id === '#dispatch:t1')!.card.title, '「配車画面の改修」が落ちた')
 })
 
-test('hook が読む検査: 一時フォルダのままの成果物。タスクの待ちはカードと wait から決まり、手書きの state は読み替える（R204）', () => {
+test('hook が読む検査: 一時フォルダのままの成果物。タスクの待ちはカードと wait から決まる（R204）', () => {
   const c: Cockpit = {
     version: 2, workspace: { name: 'x' }, streams: [{ id: 's1', title: '仕事' }],
     tasks: [
-      { id: 't1', stream: 's1', phase: '実装', title: 'a', state: 'stop' },
-      { id: 't2', stream: 's1', phase: '実装', title: 'b', state: 'stop' },
-      { id: 't3', stream: 's1', phase: '実装', title: 'c', state: 'wait', waiting_on: '顧客' },
-      { id: 't4', stream: 's1', phase: '実装', title: 'd', state: 'wait' },
-      { id: 't5', stream: 's1', phase: '実装', title: 'e', state: 'run' },
-      { id: 't6', stream: 's1', phase: '実装', title: 'f', state: 'wait' },
-      { id: 't7', stream: 's1', phase: '実装', title: 'g', state: 'stop' }
+      { id: 't1', stream: 's1', phase: '実装', title: 'a', state: 'open' },
+      { id: 't2', stream: 's1', phase: '実装', title: 'b', state: 'open' },
+      { id: 't3', stream: 's1', phase: '実装', title: 'c', state: 'open', wait: { kind: 'person', who: '顧客', what: '返事' } },
+      { id: 't4', stream: 's1', phase: '実装', title: 'd', state: 'open' },
+      { id: 't5', stream: 's1', phase: '実装', title: 'e', state: 'open' },
+      { id: 't6', stream: 's1', phase: '実装', title: 'f', state: 'open' },
+      { id: 't7', stream: 's1', phase: '実装', title: 'g', state: 'open' }
     ],
     cards: [
       { id: 'd1', rev: 1, kind: 'decide', title: 'd1', state: 'open', stream: 's1', tasks: ['t2'] },
@@ -190,7 +190,7 @@ test('hook が読む検査: 一時フォルダのままの成果物。タスク�
   }
   const r = report(parseCockpit(JSON.stringify(c)), { ops: [{ op_id: 1, at: '2026-11-21T09:00:00+09:00', item_id: 'd2', item_rev: 1, type: 'talk' }] }, [], undefined, 'skipped', NOW)
   assert.deepEqual(r.checks.local_deliverables, ['a1', 'a2'])
-  // 閉じた判断の待ちは解け（t1）、報告は待ちにならない（t4）。手書きの stop・wait は事実が無ければ着手できる、と出す（どこからも指されない待ちが残らない）
+  // 閉じた判断の待ちは解け（t1）、報告は待ちにならない（t4）。待つ事実が無ければ着手できると出す（どこからも指されない待ちが残らない）
   assert.deepEqual(r.tasks.map((t) => [t.id, t.state, t.label]), [
     ['t1', 'run', '着手できる'], ['t2', 'wait', '深田さんの判断待ち（d1）'], ['t3', 'wait', '顧客の返事待ち（返事）'], ['t4', 'run', '着手できる'],
     ['t5', 'run', '着手できる'], ['t6', 'wait', '田中さんの返事待ち（回答）'], ['t7', 'wait', '深田さんと協議中（d2）']
@@ -293,11 +293,11 @@ test('発言の仕分け: 相談・質問の返しで反映された発言（判
   assert.deepEqual(derive(w.cockpit, w.log, [], '/a', undefined, NOW, { utterances, returned: ['u2', 'u3', 'u4', 'u5', 'u6'] }).unsorted, [])
 })
 
-test('タスクの今の Dispatch は Run の続きをたどった先（current）。手書きの run のまま Orca のタスクが終わったもの・仕事の無いもの・工程の外・長い題・形の無い仕事を名指しする', () => {
+test('タスクの今の Dispatch は Run の続きをたどった先（current）。open のまま Orca のタスクが終わったもの・仕事の無いもの・工程の外・長い題・形の無い仕事を名指しする', () => {
   const w = ws(0)
   const c = w.cockpit
   c.tasks[0]!.worker = { task_id: 'task_a', run_id: 'run_a' }
-  c.tasks.push({ id: 't8', stream: 'sX', phase: '受入', title: 'あ'.repeat(NAME_MAX + 1), state: 'idle' })
+  c.tasks.push({ id: 't8', stream: 'sX', phase: '受入', title: 'あ'.repeat(NAME_MAX + 1), state: 'open' })
   c.streams[0]!.form = 'delegate'
   const facts = { workers: [], dispatches: { ctx_2: { state: 'succeeded', settledAt: NOW - 3_600_000, taskStatus: 'completed' } }, current: { t1: 'ctx_2' } }
   const r = report(c, w.log, [], facts, 'ok', NOW)
@@ -342,7 +342,7 @@ test('結んだカードが全部閉じたのに済でないタスクを stale_t
 
   // worker が動いているタスクは出さない。Orca を読んでいない（--files）ときも、worker の記録があれば言い切らない。
   gone.tasks = ['t2', 't1']
-  const facts = (state: string): OrcaFacts => ({ workers: [], dispatches: { ctx_aoba_list: { state } } })
+  const facts = (state: string): OrcaFacts => ({ workers: [], current: { t1: 'ctx_aoba_list' }, dispatches: { ctx_aoba_list: { state } } })
   assert.deepEqual(closed(report(c, w.log, [gone], facts('dispatched'), 'ok', NOW)), [STALE])
   assert.deepEqual(closed(report(c, w.log, [gone], undefined, 'skipped', NOW)), [STALE])
   assert.deepEqual(closed(report(c, w.log, [gone], facts('failed'), 'ok', NOW)), [STALE], '止まった worker は停止の票で拾う')
@@ -579,7 +579,7 @@ test('片付いたものは時刻で新しい順に並べる（操作の UTC の
 test('題の無いタスク 1 件で CLI 全体を落とさない。そのタスクだけ外して名指しする（Codex 高 2）', () => {
   const w = ws(0)
   const raw = structuredClone(sample(NOW)[0]!.cockpit) as unknown as { tasks: unknown[] }
-  raw.tasks.push({ id: 't', state: 'run' }, { id: 't8', stream: 's1', phase: '実装', title: 'x', state: 'run', done: 3 })
+  raw.tasks.push({ id: 't', state: 'open' }, { id: 't8', stream: 's1', phase: '実装', title: 'x', state: 'open', done: 3 })
   const problems: string[] = []
   const c = parseCockpit(JSON.stringify(raw), problems)
   assert.ok(!c.tasks.some((t) => t.id === 't'))
@@ -636,7 +636,7 @@ test('工程は 5 段に寄せる。実データ（nix-darwin の帳簿、11/21 
   assert.deepEqual(real.filter((p) => !stageOf(p)), [])
   assert.deepEqual(real.map((p) => stageOf(p)), ['作成', '確認', '決定', '作成', '調査', '確認', '調査', '決定', '確認', '決定', '確認', '反映', '作成', '作成', '反映', '確認'])
   const w = ws(0)
-  w.cockpit.tasks.push({ id: 't9', stream: 's1', phase: '受入', title: 'あ', state: 'idle' }, ...real.map((p, i) => ({ id: `r${i}`, stream: 's1', phase: p, title: 'あ', state: 'idle' as const })))
+  w.cockpit.tasks.push({ id: 't9', stream: 's1', phase: '受入', title: 'あ', state: 'open' }, ...real.map((p, i) => ({ id: `r${i}`, stream: 's1', phase: p, title: 'あ', state: 'open' as const })))
   assert.deepEqual(report(w.cockpit, w.log, [], undefined, 'skipped', NOW).checks.unknown_phase, ['t9（受入）'])
 })
 
@@ -687,22 +687,16 @@ test('一緒に作る仕事は、カードの有無に関わらず要対応に�
   assert.deepEqual(row(back).map((x) => [x.card.title, x.agent?.ask]), [['共同作業中（担当は作業中）', undefined]])
   assert.notEqual(job(back).label, '返事待ち（あなた）')
 
-  // 同じチャットの問いの停止と、仕事の話し中のカードはこの行に寄せる（2 行にしない）。
+  // 同じチャットの問いの停止はこの行に寄せる（2 行にしない）。
   const stuck = derive(w.cockpit, w.log, [], '/a', facts('waiting', { workers: [agent({ terminalId: null, chat: true, session: 'sess-aws', state: 'waiting', stop: 'waiting', ask: { kind: 'question', text: 'A と B のどちらにしますか？' } })] }), NOW)
   assert.deepEqual(stuck.queue.filter((x) => x.card.kind === 'stuck').map((x) => x.card.id), [])
   assert.deepEqual(row(stuck).map((x) => [x.card.title, x.agent?.ask?.kind]), [['A と B のどちらにしますか？', 'question']])
   // 担当の許可の停止を寄せるときも、題は停止の行と同じ文（コマンドのままにしない）。
   const permit = derive(w.cockpit, w.log, [], '/a', facts('blocked', { workers: [agent({ terminalId: null, chat: true, session: 'sess-aws', state: 'blocked', stop: 'blocked', ask: { kind: 'permit', text: 'Bash: git push origin main' } })] }), NOW)
   assert.deepEqual(row(permit).map((x) => [x.card.title, x.agent?.ask?.kind]), [['main を origin に push する', 'permit']])
-  const talk: Card = { id: 'k2', rev: 1, kind: 'talk', state: 'open', at: new Date(NOW - 600_000).toISOString(), stream: 's2', title: '入口の描き方を相談したい', purpose: 'x', fallback: 'x', due: new Date(NOW + 3_600_000).toISOString(), links: [{ label: 'x', href: 'https://example.com' }], last: { text: '入口はどう描きますか', by: '担当' } }
-  const c2 = { ...w.cockpit, cards: [...w.cockpit.cards, talk] }
-  assert.deepEqual(derive(c2, w.log, [], '/a', facts('working'), NOW).queue.filter((x) => x.card.stream === 's2' && x.card.kind === 'talk').map((x) => [x.card.id, x.card.title]), [['#cowork:s2', '共同作業中（担当は作業中）']])
-  assert.deepEqual(row(derive(c2, w.log, [], '/a', facts('blocked'), NOW)).map((x) => [x.card.title, x.card.last?.text]), [['入口はどう描きますか', undefined]], '話し中のカードの最後の発言を題にする（同じ文を詳細に重ねない）')
-  // 話し中のカードが 2 枚でも 1 行に寄せる。
-  const c3 = { ...c2, cards: [...c2.cards, { ...talk, id: 'k3', title: '別の話し中' }] }
-  assert.deepEqual(derive(c3, w.log, [], '/a', facts('blocked'), NOW).queue.filter((x) => x.card.stream === 's2').map((x) => x.card.id), ['#cowork:s2'])
-  // 協議中のほかの種類のカード（承認が要る）は残し、担当が作業中でなければ返事待ちにする。
-  const review: Card = { ...talk, id: 'r2', kind: 'review', title: '構成図の確認', request: 'x', href: 'https://example.com/r2', look_for: ['x'], evidence: ['x'] }
+  // 協議中の確認カード（承認が要る）は残し、担当が作業中でなければ返事待ちにする。
+  const base = { rev: 1, state: 'open' as const, stream: 's2', at: new Date(NOW - 600_000).toISOString(), purpose: 'x', fallback: 'x', due: new Date(NOW + 3_600_000).toISOString(), links: [{ label: 'x', href: 'https://example.com' }] }
+  const review: Card = { ...base, id: 'r2', kind: 'review', title: '構成図の確認', request: 'x', href: 'https://example.com/r2', look_for: ['x'], evidence: ['x'] }
   const log2 = { ops: [...w.log.ops, { op_id: 9, at: new Date(NOW - 60_000).toISOString(), item_id: 'r2', item_rev: 1, type: 'talk' as const }] }
   const both = derive({ ...w.cockpit, cards: [...w.cockpit.cards, review] }, log2, [], '/a', facts('blocked'), NOW)
   assert.deepEqual(both.queue.filter((x) => x.card.stream === 's2').map((x) => [x.card.id, !!x.agent?.ask]).sort(), [['#cowork:s2', true], ['r2', false]])
@@ -719,7 +713,7 @@ test('一緒に作る仕事は、カードの有無に関わらず要対応に�
   assert.deepEqual(hidden.queue.filter((x) => x.card.kind === 'stuck').map((x) => x.card.id), [])
   assert.equal(row(hidden)[0]!.agent?.ask, undefined)
   // 報告のカードで担当と協議していて、担当が作業中でなければ返事待ち（Codex 2 巡目 2）。
-  const rep: Card = { ...talk, id: 'p2', kind: 'report', title: '構成図の報告', done: [{ what: 'x' }] }
+  const rep: Card = { ...base, id: 'p2', kind: 'report', title: '構成図の報告', done: [{ what: 'x' }] }
   const rlog = { ops: [...w.log.ops, { op_id: 21, at: new Date(NOW - 60_000).toISOString(), item_id: 'p2', item_rev: 1, type: 'talk' as const }] }
   assert.equal(!!row(derive({ ...w.cockpit, cards: [...w.cockpit.cards, rep] }, rlog, [], '/a', facts('waiting'), NOW))[0]!.agent?.ask, true)
   // 端末の担当は端末を開く。
@@ -761,12 +755,11 @@ test('一緒に作る仕事に深田さんに頼むカードがある間は、�
   assert.deepEqual([s2(reply).sort(), reply.heads], [['#cowork:s2', 'd21'], []])
 })
 
-test('orca agent launch で立てたチャットの担当（terminal に orca_session_id:… と書いた行）は、そのチャットの session として読み、担当の様子を「状態不明」にしない（t183）', () => {
+test('チャットの担当は session で引き、担当の様子を「状態不明」にしない（t183）', () => {
   const w = ws(0)
   w.cockpit.streams.find((x) => x.id === 's2')!.form = 'cowork'
   w.cockpit.cards = w.cockpit.cards.filter((x) => x.stream !== 's2')
-  // aoba-haisha の o4 と同じ形の行。
-  const o4 = { id: 'o4', title: '今後の展開のお見積り（agy）', stream: 's2', agent: 'antigravity', terminal: 'orca_session_id:sess-agy', state: 'open' }
+  const o4 = { id: 'o4', title: '今後の展開のお見積り（agy）', stream: 's2', agent: 'antigravity', session: 'sess-agy', state: 'open' }
   const c = parseCockpit(JSON.stringify({ ...w.cockpit, owners: [o4, ...w.cockpit.owners!.filter((o) => o.stream !== 's2')] }))
   assert.deepEqual(c.owners!.find((o) => o.id === 'o4'), { id: 'o4', title: '今後の展開のお見積り（agy）', stream: 's2', agent: 'antigravity', session: 'sess-agy', state: 'open' })
   for (const [state, word] of [['working', '作業中'], ['waiting', '入力待ち']] as const) {
@@ -880,7 +873,7 @@ test('Orca の名前（R146）: 仕事と担当は頭に形（一緒に｜・任
   assert.deepEqual([ownerName(w.cockpit, w.cockpit.owners![0]!), ownerName({ streams: [] }, { title: '調査', stream: 'x' }), workerName('一覧の改修')], ['一緒に｜AWS 構成案', '調査（担当）', '作業｜一覧の改修'])
   // 題は 17 字でも、頭の 4 字を足すと 21 字になって切れる。
   w.cockpit.streams.push({ id: 's9', title: 'あ'.repeat(NAME_MAX - 3), form: 'cowork' })
-  w.cockpit.tasks.push({ id: 't9', stream: 's9', phase: '実装', title: 'x', state: 'run' })
+  w.cockpit.tasks.push({ id: 't9', stream: 's9', phase: '実装', title: 'x', state: 'open' })
   assert.equal([...streamName(w.cockpit.streams.at(-1)!)].length, NAME_MAX + 1)
   assert.deepEqual(report(w.cockpit, w.log, [], undefined, 'skipped', NOW).checks.long_names, [`s9（${NAME_MAX + 1} 字）`])
 })
@@ -964,7 +957,7 @@ test('push の一任（R95・R173）: 有効な permission（scope push・allow 
   assert.equal(checks([{ ...given, allow: false }]).push_check, true)
   assert.equal(checks([{ ...given, scope: '本番' }]).push_check, true)
   // push_delegated は push_check と同じ時機の印（hook が「今 push する」と読む）。作業中のタスクがあるあいだは、一任があっても出さない。
-  w.cockpit.tasks[0]!.state = 'run'
+  w.cockpit.tasks[0]!.state = 'open'
   assert.deepEqual([checks([given]).push_check, checks([given]).push_delegated], [false, false])
   // 判断の記録の行から scope と allow を読む。
   assert.deepEqual(parseRulings('{"id":"R9","kind":"permission","scope":"push","allow":true}\n').map((r) => [r.scope, r.allow]), [['push', true]])
@@ -1076,7 +1069,7 @@ test('放置の検出の起点: 常駐のプロセスがタスクの中身の変
   const root = mkdtempSync(path.join(os.tmpdir(), 'cockpit-seen-'))
   mkdirSync(path.join(root, '.orca', 'cockpit'), { recursive: true })
   const w = ws(0)
-  w.cockpit.tasks = [{ id: 'k1', stream: w.cockpit.streams[0]!.id, phase: '作成', title: 'a', state: 'run' }, { id: 'k2', stream: w.cockpit.streams[0]!.id, phase: '作成', title: 'b', state: 'ok' }]
+  w.cockpit.tasks = [{ id: 'k1', stream: w.cockpit.streams[0]!.id, phase: '作成', title: 'a', state: 'open' }, { id: 'k2', stream: w.cockpit.streams[0]!.id, phase: '作成', title: 'b', state: 'ok' }]
   writeFileSync(path.join(root, '.orca', 'cockpit.json'), JSON.stringify(w.cockpit))
   let files = await loadFiles(root, emptyFiles())
   files.taskSeen = await recordTaskSeen(root, files, NOW)
@@ -1096,37 +1089,6 @@ test('放置の検出の起点: 常駐のプロセスがタスクの中身の変
   assert.equal((await recordTaskSeen(root, files, NOW + 120_000)).k1!.at, new Date(NOW + 120_000).toISOString())
 })
 
-test('古い帳簿の読み替え（R204）: 手書きの run・idle・wait・stop は open に、waiting_on は wait に（名前だけなら person、空き枠は slot、ほかは event、順番待ちの先は after）、check_on は date に。済のタスクの待ちと status は捨てる', () => {
-  const raw = {
-    version: 2, workspace: { name: '社内｜x' }, streams: [{ id: 's1', title: '仕事' }], cards: [],
-    tasks: [
-      { id: 't1', stream: 's1', phase: '作成', title: 'a', state: 'idle', status: '古い状況' },
-      { id: 't2', stream: 's1', phase: '作成', title: 'b', state: 'idle', waiting_on: '空き枠' },
-      { id: 't3', stream: 's1', phase: '作成', title: 'c', state: 'idle', waiting_on: 't1 の取り込み（同じファイルを触る）' },
-      { id: 't4', stream: 's1', phase: '確認', title: 'd', state: 'wait', waiting_on: '岩田さん（認証情報）', waiting_since: '2026-11-17' },
-      { id: 't5', stream: 's1', phase: '確認', title: 'e', state: 'wait', waiting_on: 'Bot の次の知らせ' },
-      { id: 't6', stream: 's1', phase: '確認', title: 'f', state: 'idle', check_on: '2026-12-04', next: '通知が出たかを確かめる' },
-      { id: 't7', stream: 's1', phase: '確認', title: 'g', state: 'ok', waiting_on: '深田さんの switch' },
-      { id: 't8', stream: 's1', phase: '確認', title: 'h', state: 'wait', waiting_on: '先方（日程）', check_on: '2026-12-01' }
-    ]
-  }
-  const c = parseCockpit(JSON.stringify(raw))
-  assert.deepEqual(c.tasks.map((t) => [t.id, t.state, t.wait ?? null, t.after ?? null]), [
-    ['t1', 'open', null, null],
-    ['t2', 'open', { kind: 'slot', why: '空き枠' }, null],
-    ['t3', 'open', null, ['t1']],
-    ['t4', 'open', { kind: 'person', who: '岩田さん', what: '認証情報', since: '2026-11-17' }, null],
-    ['t5', 'open', { kind: 'event', what: 'Bot の次の知らせ' }, null],
-    ['t6', 'open', { kind: 'date', on: '2026-12-04', what: '通知が出たかを確かめる' }, null],
-    ['t7', 'ok', null, null],
-    // 待ちの文と確認日が両方あれば待ちの文を採る（日付で解くと、返事が無いまま着手できると出る。Astra 3 の中 3）
-    ['t8', 'open', { kind: 'person', who: '先方', what: '日程' }, null]
-  ])
-  for (const t of c.tasks) for (const k of ['status', 'waiting_on', 'waiting_since', 'check_on']) assert.equal((t as Record<string, unknown>)[k], undefined)
-  const d = derive(c, { ops: [] }, [], '/x', undefined, NOW)
-  assert.deepEqual([...d.tasks.values()].map((t) => [t.task.id, t.state]), [['t1', 'run'], ['t2', 'idle'], ['t3', 'idle'], ['t4', 'wait'], ['t5', 'wait'], ['t6', 'wait'], ['t7', 'ok'], ['t8', 'wait']])
-})
-
 test('タスクの判定（R204）: 見ての承認で済。反映前に取り消した承認・効果を start にした結び付きは済にしない。開いた私の番は worker が動いていても深田さん待ち、直しを伝えたら修正中', () => {
   const w = ws(0)
   const c = w.cockpit
@@ -1137,7 +1099,7 @@ test('タスクの判定（R204）: 見ての承認で済。反映前に取り�
   assert.deepEqual([judge(acc).state, judge(acc).done], ['ok', 'card'])
   assert.notEqual(judge({ ops: [...acc.ops, { op_id: 51, at, item_id: 'r5', item_rev: 1, type: 'undo', undo_of: 50 }] }).state, 'ok')
   // 開いた見ては、worker が作業中でも深田さんの番（Astra 3 の中 1）。
-  const working = { workers: [], dispatches: { ctx_aoba_list: { state: 'dispatched', liveness: 'live' } } }
+  const working = { workers: [], current: { t1: 'ctx_aoba_list' }, dispatches: { ctx_aoba_list: { state: 'dispatched', liveness: 'live' } } }
   assert.equal(judge({ ops: [] }, working).state, 'wait')
   assert.match(judge({ ops: [] }, working).label, /^深田さんの.+待ち（r5）$/)
   // 直しを伝えた（本文つきの talk）は修正中で、深田さん待ちにしない。
@@ -1157,12 +1119,11 @@ test('タスクの判定（R204）: 見ての承認で済。反映前に取り�
   assert.equal(judge({ ops: [...acc.ops, { op_id: 53, at: '2026-11-21T01:00:00.000Z', item_id: 'r5', item_rev: 1, type: 'undo', undo_of: 50 }] }).state, 'ok')
 })
 
-test('待ちの解け方（R204）: 同じ証拠は 1 件に数え、旧い待ちの半角の括弧も何を待つかに読む', () => {
+test('待ちの解け方（R204）: 同じ証拠は 1 件に数える', () => {
   const met = (by: string[]) => ({ kind: 'event' as const, what: '知らせ', need: 2, met: by.map((b) => ({ by: b, at: '' })) })
   assert.equal(waitMet(met(['n-7', 'n-7'])), false)
   assert.match(waitLabel({ ...met(['n-7', 'n-7']), need: 3 }), /（1\/3 件届いた）/)
   assert.equal(waitMet(met(['n-7', 'n-8'])), true)
-  assert.deepEqual(legacyWait({ id: 't1', waiting_on: '田中さん (認証情報)' }, 'wait').wait, { kind: 'person', who: '田中さん', what: '認証情報' })
 })
 
 test('状況の文の元（R204）: 仕事のタスクの判定と開いたカードを並べ、待ちが解けると変わる。古い文の代わりは判定から作る', () => {
@@ -1199,7 +1160,7 @@ test('残っている worker（t176）: 済んでいない担当と本線のエ�
   const w = ws(0)
   const s = w.cockpit.streams[0]!.id
   w.cockpit.owners = [{ id: 'o1', title: '担当', stream: s, session: 'sess-owner' }]
-  w.cockpit.tasks = [{ id: 'k1', stream: s, phase: '作成', title: '一覧を作る', state: 'run', worker: { task_id: 'task_k1', dispatch_id: 'ctx_k1' } }]
+  w.cockpit.tasks = [{ id: 'k1', stream: s, phase: '作成', title: '一覧を作る', state: 'open', worker: { task_id: 'task_k1', run_id: 'run_k1' } }]
   w.cockpit.cards.push({ id: 'v9', rev: 1, kind: 'review', state: 'open', title: '一覧を確かめる', stream: s, tasks: ['k1'], href: 'https://example.com/v9', look_for: ['並び'], request: '一覧を作って' } as Card)
   const agent = (over: Partial<AgentRow>): AgentRow => ({ terminalId: null, title: 'w', agent: 'claude', state: 'done', since: NOW - 3_600_000, worktree: '/a-child', ...over })
   const workers = [
@@ -1209,7 +1170,7 @@ test('残っている worker（t176）: 済んでいない担当と本線のエ�
     agent({ title: '前の調べもの', terminalId: 'term_old' }),
     agent({ title: '作業中の worker', terminalId: 'term_busy', state: 'working' })
   ]
-  const facts: OrcaFacts = { workers, terminals: ['term_k1', 'term_old', 'term_busy', 'term_consult'], dispatches: { ctx_k1: { state: 'succeeded', terminal: 'term_k1', settledAt: NOW - 3_600_000 } } }
+  const facts: OrcaFacts = { workers, terminals: ['term_k1', 'term_old', 'term_busy', 'term_consult'], current: { k1: 'ctx_k1' }, dispatches: { ctx_k1: { state: 'succeeded', terminal: 'term_k1', settledAt: NOW - 3_600_000 } } }
   const d = derive(w.cockpit, w.log, [], '/a', facts, NOW)
   assert.deepEqual(d.leftover.map((a) => a.title), ['一覧の worker', '前の調べもの'])
   assert.ok(!d.queue.some((r) => r.agent?.terminalId === 'term_k1'), '残っている worker の中断は詰まりの行にしない')

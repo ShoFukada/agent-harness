@@ -1,4 +1,4 @@
-# 最初に作るときと、版 1 からの移し替え
+# 最初に作るときと、古い帳簿を見つけたとき
 
 cockpit skill の SKILL.md から分けた細部。ワークスペースに操縦席を初めて作るとき、hook が「移し替えが要る」と出したときに読む。
 
@@ -14,29 +14,20 @@ cockpit skill の SKILL.md から分けた細部。ワークスペースに操�
 4. 画面が見えているかを深田に聞かない
 5. 0 から作り直すと頼まれたときは、前の cockpit.json を下敷きにせず、Slack・Teams・議事録・管理表の一連を読み直して今の状態から組む
 
-## 移し替え（版 1 → 版 2、案件ごとに 1 回）
-hook が「cockpit.json が版 1 のままで、状態を読めない。移し替えが要る」と出したら、ほかの作業の前に行う。
+## 移し替えが要ると出たとき
+本体とアーカイブは `cards` を使う。版 1 の `items` を自動で移す道具は無い。元の帳簿と操作ログを保ち、版 2 の帳簿を取り違えていないかを確かめる。空の帳簿で上書きしない。
 
-1. 未反映の操作をすべて反映する（版 1 の項目に押した操作は、移したあと適用されない。残っているとコマンドが断る）
-2. `node ~/.config/agent-harness/orca/plugins/cockpit/window/migrate.ts <root>` で、何が何になるかを確かめる
-3. `--write` を付けて書き換える。元は `cockpit.v1.json`（と `cockpit.archive.v1.json`）に残る
-4. 移したあと、次を見直す
-   - 送信前・許可に分かれたカードの中身（`draft.to`・`target`・`scope`）。版 1 の「聞く」は宛先が「顧客」の送信前になっている
-   - 仕事の `title`（20 字以内）と、担当がいれば `owners[]`
-5. `node ~/.config/agent-harness/orca/plugins/cockpit/window/state.ts <root>` が通り、件数が窓と合うことを確かめる
+窓やパネルが行を名指ししたら、窓口が原文と受け取りを確かめ、references/schema.md に従って直す。相談は `consult`、タスクの状態は `open` か `ok`、外の待ちは `wait`、前提は `after`。worker は `run_id` と `task_id`、チャットの担当は `session` を書く。
 
 ## 版 3 の欄に移す（案件ごとに 1 回）
-版 3 の窓・パネル・hook（相談・依頼の帳簿・worker の `run_id`）に合わせて、帳簿を書く道具で移す。設計の順番（6 章の 7）を崩さない。古いパネルは `consult` と `dispatch_id` の無い worker を読めず、帳簿を丸ごと読めなくなるため。
-1. 窓・パネル・hook の CLI が新旧両方の形を読めるものに入れ替わり、Orca のプラグインを入れ直したことを確かめる（読み込まれたパネル・常駐の窓・`state.ts` の 3 つで今の帳簿が読める）
-2. 書く道具 `cockpit-write` で、手元の写しに小さな変更を書いて検査が通ることを確かめる
-3. 未反映の操作をすべて反映してから、`cockpit-write migrate-v3 <root>` で移す。元は `cockpit.v2.json` に残る。移し替えは次をする
-   - 開いた `talk` のカードを `consult` にする
-   - `tasks[].worker` に `run_id` を補う
+1. `version: 2` で `intake` が無い帳簿だけが対象。上の形の誤りを先に直す
+2. 未反映の操作をすべて反映してから、`cockpit-write migrate-v3 <root>` で結果を確かめる
+3. `cockpit-write migrate-v3 <root> --write` で移す。元は `cockpit.v2.json` に残る。移し替えは次をする
    - `at` の無いカードに `created_at` を写す
    - 今ある依頼の行に `legacy: true` を付ける（古い行は検査しない。新しい依頼から欄を必須にする）
-   - `intake.through` と `intake.checked_through` の両方に、発言の記録の最後の行の id を書く（それより前の発言は仕分け済みとして扱う。`through` だけだと、古い発言がすべて未仕分けに戻る）
+   - `intake.through` に発言の記録の最後の id を書く。id が無ければ空にする
    - `legacy` の行のうち、結ばれたタスクが全部済のものは、証拠を照合できたものだけ済にする。それ以外は、窓口が仕分ける一覧（id・題・タスクの状態・最後の更新）が出るので、1 件ずつ `done_when` と `evidence` を書くか、そのまま残す
-   - `resolved_at` の無い閉じたカードに、op の時刻 → 更新の時刻 → `created_at` → `at` の順で補う（どれも無ければ移し替えの時刻にし、`resolved_at_inferred: true` を付ける）
+   - `resolved_at` の無い閉じたカードに、op の時刻 → `created_at` → `at` の順で補う（どれも無ければ移し替えの時刻にし、`resolved_at_inferred: true` を付ける）
    - 深田の操作が無いまま閉じた確認に `closed_without_review: true` を付ける（対応済みのタブで「確認なしで閉じた」と出る）
 4. 窓口が版 3 の前に別に控えた依頼の台帳（`ledger-*.json`）があれば、そこから起こした依頼を `cockpit-write` で `legacy` の無い行として足し、元の台帳の件数・id と、足した `requests[]` を突き合わせて取りこぼしが無いかを確かめる
 5. `state.ts <root>` が通り、件数と `checks` が窓と合うことを確かめる。`incomplete_cards` に出た開いたカードは、必須の欄を埋める
@@ -44,11 +35,3 @@ hook が「cockpit.json が版 1 のままで、状態を読めない。移し�
 
 ## 窓が Orca の前面に合わせて切り替わらないとき
 - Orca の操縦席のプラグインが承認待ち・止まっていると、窓が Orca の前面に合わせて切り替わらない。窓の上の帯に理由が出て、hook も名指しする。承認を深田に頼む許可のカードを出す（開発用の読み込みが残っているだけなら `orca plugin dev unload <dir>` で外す）
-
-## 版 3 の道具が入るまで
-この skill は版 3（相談・依頼の帳簿・書く道具・worker の `run_id`）の形で書いてある。ワークスペースの帳簿を `cockpit-write migrate-v3` で移すまで（帳簿に `intake` が無い間）は、古い窓・パネルが新しい形を読めず、帳簿を丸ごと読めなくなる。それまでは次のとおりにする。
-- `cockpit-write` が無ければ、これまでどおり一時ファイルに書いてから rename する
-- `consult` のカードを書かない（相談は判断か確認で出す）。新しく作る操縦席では `template.json` の `consult` のカードを消す
-- worker には受け取りの `task_id` と `dispatch_id` を書く（`run_id` も書いてよい）。続きで新しい `dispatchId` が出たら `dispatch_id` を書き換える
-- `orca-launch` に `--cockpit-task` が無ければ `--title` で立て、表示名と comment を references/workers.md の形に手でそろえる
-- 依頼の帳簿と仕分けは、移したあとから始める（移す手順は references/setup.md の「版 3 の欄に移す」）

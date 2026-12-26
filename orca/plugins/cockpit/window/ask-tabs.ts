@@ -4,7 +4,7 @@ import { promises as fsp } from 'node:fs'
 import { askWords, escapeAskSections, type Op } from '../src/model.ts'
 import { settledAsks, unreflectedAsks } from '../src/unreflected.ts'
 import { addAskSent, readAskSent, readAskTabs, writeAskTab, type Files } from '../src/store.ts'
-import type { AskTabRow, Orca } from './server.ts'
+import type { AskTabRow, Orca } from './orca-cli.ts'
 
 /** 「これで決める」のあとに質問のタブへ送る知らせ（compaction-keep.py が深田さんの発言として記録しない書式）。 */
 export const askNotice = (op: number) => `【相談の知らせ】返しを書いて（op ${op}）`

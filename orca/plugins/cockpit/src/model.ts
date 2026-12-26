@@ -12,7 +12,7 @@ export type TaskMark = 'open' | 'ok'
 export const TASK_MARKS: TaskMark[] = ['open', 'ok']
 /**
  * カードの種類。件数に数えるのは send・decide・review・permit・stuck の 5 種類。consult（相談）は要対応に並べるが、深田さんに聞くまで数えない（R52・v40）。
- * inbox は振り分けが済むまで、report は件数に入れない。talk は版 2 の古い種類で、開いたものは読み込みで consult として扱う。
+ * inbox は振り分けが済むまで、report は件数に入れない。talk は閉じた記録と画面で組み立てる協議の行だけに使う。
  */
 export type CardKind = 'inbox' | 'send' | 'decide' | 'review' | 'permit' | 'stuck' | 'consult' | 'talk' | 'report'
 export const KINDS: CardKind[] = ['inbox', 'send', 'decide', 'review', 'permit', 'stuck', 'consult', 'talk', 'report']
@@ -44,7 +44,7 @@ export type Task = {
   stream: string
   phase: string
   title: string
-  /** 窓口が書くのは open と ok だけ。古い帳簿の run・idle・wait・stop は読み込み（upgradeTask）で open にする。 */
+  /** 窓口が書くのは open と ok だけ。 */
   state: TaskMark
   /** 外の理由の待ち 1 つ（R193・R204）。深田さんを待つものは書かない（カードの tasks から決める）。 */
   wait?: Wait
@@ -58,7 +58,7 @@ export type Task = {
   /**
    * このタスクを進める worker の、Orca の orchestration の Run と最初の Task（orca-launch の受け取りの runId・taskId）。
    * 担当の受け取りはここに書かず owners[].worker に書く（担当はタスクでなく仕事を受け持つ。書く道具が兼用を断る。t159）。
-   * 今の Dispatch は窓が Run の Task の続き（follow_up_of）をたどって引く。dispatch_id は版 2 の古い形で、読むが新しく書かせない。
+   * 今の Dispatch は窓が Run の Task の続き（follow_up_of）をたどって引く。併記された dispatch_id は参照しない。
    */
   worker?: TaskWorker
   /** 見直した判断（rulings.jsonl の id）。判断の affects に挙がったタスクは、見直したらその id を足す（9.5）。 */
@@ -77,7 +77,7 @@ export type Wait = { kind: WaitKind; who?: string; what?: string; where?: string
 /** person・event の待ちが解けたか。同じ証拠（by）は 1 件に数える（同じ知らせを 3 行書いて 3 件にしない。Astra 4 の重大 2）。 */
 export const metCount = (w: Wait) => new Set((w.met ?? []).map((m) => m.by)).size
 export const waitMet = (w: Wait) => (w.kind === 'person' || w.kind === 'event') && metCount(w) >= (w.need ?? 1)
-export type TaskWorker = { task_id: string; run_id?: string; dispatch_id?: string }
+export type TaskWorker = { task_id: string; run_id: string; dispatch_id?: string }
 /** タスク id → 中身の印と、その印になった時刻（taskseen.json）。 */
 export type TaskSeen = Record<string, { sig: string; at: string }>
 /** 放置の検出で「動いた」とみなす欄。窓口が状態・工程・次・待つ相手・worker・済んだことを書き換えたら変わる。 */
@@ -250,7 +250,7 @@ export type Card = {
   /** 依頼の帳簿（requests[]）のどの依頼の確認か。request は依頼の原文で、こちらは id。 */
   request_id?: string
 
-  /** talk（版 2）: 最後のやり取りと、次に待つもの。 */
+  /** 協議の行に出す最後のやり取りと、次に待つもの。 */
   last?: { text: string; at?: string; by?: string }
   next?: string
 
@@ -568,8 +568,6 @@ export function textError(text: string | undefined): string | undefined {
 
 
 export const TASK_STATES: TaskState[] = ['stop', 'run', 'wait', 'idle', 'ok']
-/** 読み込みで受けるタスクの state。open・ok のほか、版 3 までの手書きの状態（upgradeTask で open に直す）。 */
-const READ_STATES: string[] = [...TASK_MARKS, 'stop', 'run', 'wait', 'idle']
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 type Shape = (v: unknown) => boolean
@@ -656,65 +654,14 @@ export function dropBadFields(cards: Card[], where: string): string[] {
   return out
 }
 
-/**
- * 版 2 の古い形を版 3 の読み方にそろえる（読み込みと移し替え migrate-v3 が同じ規則を使う）。
- * 開いた talk は consult にし、論点に次に待つもの、担当の考えに最後のやり取りを写す。at が無ければ created_at を写す。
- */
+/** at の無いカードは作成時刻で補う。 */
 export function upgradeCard(c: Card): Card {
-  if (c.kind === 'talk' && c.state !== 'done') {
-    c.kind = 'consult'
-    c.issue ??= c.next ?? c.title
-    if (c.last?.text) c.stance ??= c.last.text
-  }
   if (!c.at && c.created_at) c.at = c.created_at
   return c
 }
 
-/** 版 3 までのタスクの欄（R204 で廃止）。読み込み（upgradeTask）と移し替え（migrate-facts）だけが読む。 */
+/** 読み書きの両方で廃止を知らせる欄（R204）。 */
 export const LEGACY_TASK_KEYS = ['status', 'waiting_on', 'waiting_since', 'check_on'] as const
-/** 外の相手の名前だけの待ち（「田中さん」「先方の担当」。括弧の中は見ない）。版 3 の waitLabel と同じ見分け方。 */
-const PERSON_ONLY = (bare: string) => /^[^のがを]{0,20}(さん|様|氏|先方|顧客|担当|窓口|チーム|部)$/.test(bare) || /^[^がを]{0,20}の(担当|窓口|チーム)$/.test(bare)
-
-/**
- * 版 3 までの手書きの待ちを、決まった形の待ちに読み替える（読み込みと移し替えが同じ規則を使う）。
- * 人の名前だけなら person（括弧の中を待つもの）、順番待ち（idle）の「空き枠」は slot、ほかは event。文の中の t<数> は after に足す。
- * waiting_on と check_on が両方あれば waiting_on を採る（日付を解ける条件にすると、返事が無いまま翌日に着手できると出るため。Astra 3 の中 3）。
- * 済（ok）のタスクの古い待ちは捨てる。
- */
-export function legacyWait(t: Record<string, unknown>, state: string): { wait?: Wait; after: string[] } {
-  const on = typeof t.waiting_on === 'string' ? t.waiting_on.trim() : ''
-  const since = typeof t.waiting_since === 'string' && t.waiting_since ? t.waiting_since : undefined
-  const after = [...new Set(on.match(/\bt\d+\b/g) ?? [])].filter((x) => x !== t.id)
-  if (on) {
-    const [, body, wide, narrow] = /^(.*?)\s*(?:（([^）]*)）|\(([^)]*)\))?$/.exec(on) ?? []
-    const note = wide || narrow
-    const bare = (body ?? on).replace(/（[^）]*）|\([^)]*\)/g, '').trim()
-    // 版 3 の idle は空き枠の順番待ちか、先に進めるタスクの後の順番待ち（R193）。
-    if (state === 'idle' && /空き枠/.test(on)) return { wait: { kind: 'slot', why: on }, after }
-    if (state === 'idle' && after.length) return { after }
-    if (PERSON_ONLY(bare)) return { wait: { kind: 'person', who: bare, what: note || '返事', ...(since && { since }) }, after: [] }
-    return { wait: { kind: 'event', what: on, ...(since && { since }) }, after: [] }
-  }
-  if (DAY(t.check_on)) return { wait: { kind: 'date', on: t.check_on as string, what: typeof t.next === 'string' && t.next.trim() ? t.next.trim() : String(t.title) }, after: [] }
-  return { after: [] }
-}
-
-/**
- * 版 3 までのタスクを、待ちと済を事実から決める形（R204）に読み替える。state は open・ok だけにし、waiting_on・check_on は wait に、
- * 文の中の順番待ちの先は after に移し、status・waiting_since は捨てる（状況はタスクの事実から state.ts が決める）。カードは触らない（rev を上げると、開いたカードに押された操作が旧版扱いになる。Astra 2 の 4）。
- */
-export function upgradeTask<T extends object>(row: T): T {
-  const t = row as Record<string, unknown>
-  const state = String(t.state)
-  if (state !== 'ok' && state !== 'open') t.state = 'open'
-  if (t.wait === undefined && state !== 'ok') {
-    const { wait, after } = legacyWait(t, state)
-    if (wait) t.wait = wait
-    if (after.length) t.after = [...new Set([...(Array.isArray(t.after) ? t.after : []), ...after])]
-  }
-  for (const k of LEGACY_TASK_KEYS) delete t[k]
-  return row
-}
 
 /** タスクの省略できる欄の形（id・title・phase・state・worker は parseCockpit が先に断る）。 */
 export const TASK_SHAPE: Record<string, Shape> = {
@@ -739,7 +686,7 @@ export const timeOf = (s: string | undefined): number => {
 
 /** orchestration の Run の id（run_ で始まる）。 */
 export const RUN_ID = (v: unknown): v is string => typeof v === 'string' && /^run_\S+$/.test(v)
-export const WORKER_SHAPE: Shape = (w) => isObj(w) && str(w.task_id) && (str(w.run_id) || str(w.dispatch_id)) && [w.run_id, w.dispatch_id].every((x) => x === undefined || str(x))
+export const WORKER_SHAPE: Shape = (w) => isObj(w) && str(w.task_id) && filled(w.run_id) && (w.dispatch_id === undefined || str(w.dispatch_id))
 const EVIDENCE_SHAPE: Shape = (e) => isObj(e) && Number.isInteger(e.when) && EVIDENCE_KINDS.includes(e.kind as EvidenceKind) && str(e.ref)
   && (e.card === undefined || str(e.card)) && (e.rev === undefined || Number.isInteger(e.rev))
 /** 依頼の帳簿の欄の形。id は parseCockpit が先に断る。 */
@@ -756,6 +703,7 @@ export function cardHeadError(c: unknown): string | undefined {
   if (!isObj(c) || typeof c.id !== 'string' || typeof c.title !== 'string' || typeof c.rev !== 'number') return 'id・title・rev を読めない'
   if (c.id.startsWith('#')) return 'id が # で始まる（Orca から作る詰まりの行のために空けてある）'
   if (!KINDS.includes(c.kind as CardKind)) return `kind が不正: ${String(c.kind)}`
+  if (c.kind === 'talk' && c.state !== 'done') return '開いた talk は使えません。相談は consult で書いてください'
   if (c.state !== 'open' && c.state !== 'waiting' && c.state !== 'done') return `state が不正: ${String(c.state)}`
   return undefined
 }
@@ -768,19 +716,20 @@ export function cardHeadError(c: unknown): string | undefined {
 export function parseCockpit(text: string, problems: string[] = []): Cockpit {
   const v: unknown = JSON.parse(text)
   if (!isObj(v)) throw new Error('cockpit.json がオブジェクトではありません')
-  if (v.version !== VERSION)
-    throw new Error(`cockpit.json が古い形（version ${String(v.version ?? 1)}）です。node window/migrate.ts <ワークスペースの root> --write で移し替えてください`)
+  if (v.version !== VERSION || 'items' in v)
+    throw new Error(`cockpit.json が古い形（version ${String(v.version ?? 1)}）です。版 ${VERSION} の cards が必要です。items は読めません`)
   if (!isObj(v.workspace) || !Array.isArray(v.cards) || !Array.isArray(v.tasks) || !Array.isArray(v.streams))
     throw new Error('cockpit.json に workspace・streams・tasks・cards がありません')
   v.tasks = (v.tasks as Record<string, unknown>[]).filter((t) => {
+    const retired = isObj(t) && LEGACY_TASK_KEYS.find((k) => k in t)
     const why = !isObj(t) || typeof t.id !== 'string' ? 'id を読めない'
       : typeof t.title !== 'string' || typeof t.phase !== 'string' ? 'title・phase を読めない'
-      : !READ_STATES.includes(t.state as string) ? `state が不正: ${String(t.state)}`
+      : !TASK_MARKS.includes(t.state as TaskMark) ? `state が不正: ${String(t.state)}（open か ok）`
+      : retired ? `${retired} は廃止しました。待ちは wait、前提は after、状況は仕事の status に書いてください`
       : t.worker !== undefined && !WORKER_SHAPE(t.worker) ? 'worker の形が不正。{ run_id, task_id } で書く'
       : undefined
     if (why) problems.push(`形の誤り: cockpit.json のタスク ${String(t?.id)}（${why}）。このタスクは表示していません`)
     if (why) return false
-    upgradeTask(t)
     const bad = Object.keys(TASK_SHAPE).filter((k) => t[k] != null && !TASK_SHAPE[k]!(t[k]))
     for (const k of bad) delete t[k]
     if (bad.length) problems.push(`cockpit.json のタスク ${String(t.id)} の ${bad.join('・')} の形が違うので、その欄を出さずに表示しています`)
@@ -810,13 +759,16 @@ export function parseCockpit(text: string, problems: string[] = []): Cockpit {
   for (const key of ['owners', 'routes', 'requests'] as const)
     if (v[key] !== undefined && (!Array.isArray(v[key]) || (v[key] as unknown[]).some((x) => !isObj(x) || typeof x.id !== 'string')))
       throw new Error(`cockpit.json の ${key} の形が不正です`)
-  // orca agent launch --surface chat が返すチャットの handle（orca_session_id:<セッション>）を terminal に書いた担当は、そのチャットの session として読む
-  // （端末の一覧に無く session も無いので、窓が様子を引けず「状態不明」と出ていた。aoba-haisha の o4、2026-11-28）。書く道具は新しく書く分を断る。
-  for (const o of (v.owners ?? []) as Record<string, unknown>[])
-    if (typeof o.terminal === 'string' && o.terminal.startsWith(CHAT_HANDLE) && !o.session) {
-      o.session = o.terminal.slice(CHAT_HANDLE.length)
+  for (const o of (v.owners ?? []) as Record<string, unknown>[]) {
+    if (typeof o.terminal === 'string' && o.terminal.startsWith(CHAT_HANDLE)) {
+      problems.push(`cockpit.json の担当 ${o.id} の terminal はチャットの handle です。チャットは session に書いてください`)
       delete o.terminal
     }
+    if (o.worker !== undefined && !WORKER_SHAPE(o.worker)) {
+      problems.push(`cockpit.json の担当 ${o.id} の worker の形が不正です。{ run_id, task_id } で書いてください`)
+      delete o.worker
+    }
+  }
   for (const r of (v.requests ?? []) as Record<string, unknown>[]) {
     const bad = Object.keys(REQUEST_SHAPE).filter((k) => r[k] !== undefined && !REQUEST_SHAPE[k]!(r[k]))
     for (const k of bad) delete r[k]
@@ -825,6 +777,10 @@ export function parseCockpit(text: string, problems: string[] = []): Cockpit {
   if (v.asks !== undefined) {
     if (!Array.isArray(v.asks)) problems.push('cockpit.json の asks が配列ではないので、質問の返しの札を出していません')
     v.asks = Array.isArray(v.asks) ? (v.asks as unknown[]).filter((x) => isObj(x) && typeof x.id === 'string') : undefined
+  }
+  if (isObj(v.main) && typeof v.main.terminal === 'string' && v.main.terminal.startsWith(CHAT_HANDLE)) {
+    problems.push('cockpit.json の main.terminal はチャットの handle です。チャットの窓口は terminal を空にしてください')
+    delete v.main.terminal
   }
   if (isObj(v.main) && v.main.run_id !== undefined && !RUN_ID(v.main.run_id)) {
     problems.push(`cockpit.json の main.run_id（${String(v.main.run_id)}）の形が違うので、その欄を外して読んでいます`)
@@ -847,10 +803,15 @@ export function parseUserLog(text: string): UserLog {
 
 export function parseArchive(text: string, problems: string[] = []): Archive {
   const v: unknown = JSON.parse(text)
-  if (!isObj(v) || !Array.isArray(v.cards)) throw new Error('cockpit.archive.json に cards がありません（古い形なら migrate.ts で移し替えてください）')
+  if (!isObj(v) || 'items' in v || !Array.isArray(v.cards)) throw new Error('cockpit.archive.json には cards が必要です。items は読めません')
   // 片付いたの列も同じ描画を通るので、id・題・種類が読めないカードは外し、欄の形も確かめる。
-  const cards = (v.cards as Record<string, unknown>[]).filter((c) => isObj(c) && str(c.id) && str(c.title) && KINDS.includes(c.kind as CardKind))
-  if (cards.length < v.cards.length) problems.push(`cockpit.archive.json の id・title・kind が読めないカード ${v.cards.length - cards.length} 枚を出していません`)
+  const readable = (v.cards as Record<string, unknown>[]).filter((c) => isObj(c) && str(c.id) && str(c.title) && KINDS.includes(c.kind as CardKind))
+  if (readable.length < v.cards.length) problems.push(`cockpit.archive.json の id・title・kind が読めないカード ${v.cards.length - readable.length} 枚を出していません`)
+  const cards = readable.filter((c) => {
+    if (c.kind !== 'talk' || c.state === 'done') return true
+    problems.push(`cockpit.archive.json のカード ${c.id} は開いた talk なので表示できません`)
+    return false
+  })
   problems.push(...dropBadFields(cards as unknown as Card[], 'cockpit.archive.json '))
   return { cards: cards as unknown as Card[] }
 }

@@ -23,8 +23,7 @@ const aoba = (): Cockpit => {
 }
 /** 移し替え（migrate-v3 --write）は「顧客｜案件」の形の名前だけを通すので、見本の名前を形に合わせる。 */
 const aobaNamed = (): Cockpit => ({ ...aoba(), workspace: { ...aoba().workspace, name: '青葉物流｜配車アプリ' } })
-/** 初めて作る帳簿の見本。init は今の形（worker は run_id と task_id）を求めるので、版 2 の dispatch_id の worker を今の形にする。 */
-const freshLedger = (): Cockpit => ({ ...aobaNamed(), main: { agent: 'claude', terminal: '', run_id: 'run_m' }, tasks: aobaNamed().tasks.map((t) => (t.worker ? { ...t, worker: { run_id: 'run_w', task_id: t.worker.task_id } } : t)) })
+const freshLedger = (): Cockpit => ({ ...aobaNamed(), main: { agent: 'claude', terminal: '', run_id: 'run_m' } })
 const card = (c: Cockpit, id: string) => structuredClone(c.cards.find((x) => x.id === id)!)
 const utter = [{ id: 'u1', at: '2026-11-21T09:00:00+09:00' }, { id: 'u2', at: '2026-11-21T09:10:00+09:00' }, { id: 'u3', at: '2026-11-21T09:20:00+09:00' }]
 
@@ -144,7 +143,7 @@ test('書く道具: 結ばれていない発言をまたいで仕分けの位置
   assert.match(applyChange(c, { intake: { through: 'u9' } }, { utterances: utter }).errors[0]!, /u9 が発言の記録に無い/)
 })
 
-test('migrate-v3: 話し中 → 相談、run_id の補い、依頼に legacy と照合できたものの済、仕分けの位置、resolved_at の補い、確認なしで閉じた見て', () => {
+test('migrate-v3: 依頼に legacy と照合できたものの済、仕分けの位置、resolved_at の補い、確認なしで閉じた見て', () => {
   const c = aoba()
   c.tasks[0]!.state = 'ok'
   c.cards.find((x) => x.id === 'd19')!.tasks = ['t4']
@@ -163,29 +162,28 @@ test('migrate-v3: 話し中 → 相談、run_id の補い、依頼に legacy と
     { op_id: 2, at: '2026-11-20T09:00:00.000Z', item_id: 'd19', item_rev: 1, type: 'decide' as const, option_id: 'text' },
     { op_id: 3, at: '2026-11-20T11:30:00.000Z', item_id: 'v3', item_rev: 1, type: 'accept' as const }
   ] }
-  const r = migrateV3(c, log, utter, { ctx_aoba_list: 'run_aoba' }, NOW)
+  const r = migrateV3(c, log, utter, NOW)
   const n = r.next
-  // 開いた talk は帳簿では talk のまま（版 2 のパネルが読める）。読み込みで相談になる。
-  assert.equal(n.cards.find((x) => x.id === 'c4')!.kind, 'talk')
-  assert.equal(parseCockpit(JSON.stringify(n)).cards.find((x) => x.id === 'c4')!.kind, 'consult')
-  assert.deepEqual(n.tasks[0]!.worker, { run_id: 'run_aoba', task_id: 'task_aoba_list', dispatch_id: 'ctx_aoba_list' })
+  assert.deepEqual(n.tasks, c.tasks)
+  assert.deepEqual(n.cards.find((x) => x.id === 'c4'), c.cards.find((x) => x.id === 'c4'))
   assert.ok(n.requests!.every((x) => x.legacy))
   assert.equal(n.requests!.find((x) => x.id === 'r1')!.state, 'done')
   assert.deepEqual(r.sort.map((x) => x.id), ['r4', 'r2'])
   assert.deepEqual(n.intake, { through: 'u3', none: [] })
   const v1 = n.cards.find((x) => x.id === 'v1')!
+  assert.equal(v1.at, v1.created_at)
   assert.equal(v1.resolved_at, '2026-11-20T10:00:00+09:00')
   assert.equal(v1.resolved_at_inferred, true)
   assert.equal(v1.closed_without_review, true)
   assert.equal(n.cards.find((x) => x.id === 'v2')!.closed_without_review, undefined)
   assert.equal(n.cards.find((x) => x.id === 'v3')!.closed_without_review, true)
   // 発言に id が無ければ、仕分けの位置は空。
-  assert.deepEqual(migrateV3(c, log, [], {}, NOW).next.intake, { through: '', none: [] })
+  assert.deepEqual(migrateV3(c, log, [], NOW).next.intake, { through: '', none: [] })
   // 窓口の Run が無い帳簿は、移したあとに書く手順を知らせる（Run が無いと窓の合図が届かず、cockpit-write が断る。R191）。
-  assert.ok(!migrateV3(c, log, [], {}, NOW).summary.some((x) => x.includes('main.run_id が無い')))
-  assert.ok(migrateV3({ ...c, main: { agent: 'claude', terminal: 'term_main' } }, log, [], {}, NOW).summary.some((x) => x.includes('main.run_id が無い')))
+  assert.ok(!migrateV3(c, log, [], NOW).summary.some((x) => x.includes('main.run_id が無い')))
+  assert.ok(migrateV3({ ...c, main: { agent: 'claude', terminal: 'term_main' } }, log, [], NOW).summary.some((x) => x.includes('main.run_id が無い')))
   // 元の中身は変えない。
-  assert.equal(c.cards.find((x) => x.id === 'c4')!.kind, 'talk')
+  assert.equal(c.cards.find((x) => x.id === 'v1')!.at, undefined)
 })
 
 test('cockpit-write の CLI: 書く前と同じ形の誤りは邪魔せず、ロックの中で一時ファイルから書く。migrate-v3 は元を cockpit.v2.json に控え、2 回目は断る', async () => {
@@ -204,22 +202,17 @@ test('cockpit-write の CLI: 書く前と同じ形の誤りは邪魔せず、ロ
   assert.ok(saved.cards.some((x) => x.id === 'bad'), '形の誤りのカードも消さずに書き戻す')
   assert.equal((await write(root, { applied_ops: [6] }, true)).errors.length, 0)
   assert.deepEqual((JSON.parse(readFileSync(path.join(root, '.orca', 'cockpit.json'), 'utf8')) as Cockpit).applied_ops, [1, 5], '--check は書かない')
-  const m = await migrate(root, async (d) => (d === 'ctx_aoba_list' ? 'run_aoba' : undefined), true, NOW)
-  assert.match(m.summary.join('\n'), /worker に run_id を補った: t1/)
+  const m = await migrate(root, true, NOW)
+  assert.deepEqual(m.next.tasks, saved.tasks)
   assert.ok(existsSync(path.join(root, '.orca', 'cockpit.v2.json')))
-  await assert.rejects(migrate(root, async () => undefined, true, NOW), /すでに版 3/)
+  await assert.rejects(migrate(root, true, NOW), /すでに版 3/)
 })
 
-// 版 2 のパネル（main 3ee7c74 の model.ts）が帳簿全体を断る条件。移し替えのあとも、入れ直す前のパネルが読めるようにする（Codex 高 1）。
-const V2_KINDS = ['inbox', 'send', 'decide', 'review', 'permit', 'stuck', 'talk', 'report']
-test('migrate-v3 のあとの帳簿は、版 2 のパネルが断る形（consult・dispatch_id の無い worker）を作らない', () => {
+test('書く道具は開いた talk を断り、相談のカードは rev を変えずに閉じられる', () => {
   const c = aoba()
-  const n = migrateV3(c, { ops: [] }, utter, { ctx_aoba_list: 'run_aoba' }, NOW).next
-  assert.deepEqual(n.cards.filter((x) => !V2_KINDS.includes(x.kind)).map((x) => x.id), [])
-  assert.ok(n.tasks.every((t) => !t.worker || typeof t.worker.dispatch_id === 'string'))
-  // 移したあとの talk を書く道具で閉じるとき、読み込みの consult と同じ中身として比べる（rev を上げずに閉じられる）。
-  const talk = n.cards.find((x) => x.id === 'c4')!
-  const r = applyChange(n, { cards: [{ ...talk, state: 'done', resolved_by: 'owner', resolved_at: '2026-11-21T10:00:00+09:00' }] })
+  const consult = card(c, 'c4')
+  assert.match(applyChange(c, { cards: [{ ...consult, kind: 'talk' }] }).errors.join(), /開いた talk.*consult/)
+  const r = applyChange(c, { cards: [{ ...consult, state: 'done', resolved_by: 'owner', resolved_at: '2026-11-21T10:00:00+09:00' }] })
   assert.deepEqual(r.errors, [])
 })
 
@@ -262,7 +255,7 @@ test('書く道具: 依頼の済の条件を減らして、既にあるカード
   assert.deepEqual(applyChange(c, { requests: [{ ...c.requests[0]!, done_when: ['a', 'b', 'c'] }] }, { utterances: utter }).errors, [], '後ろに足すのは受ける')
 })
 
-test('migrate-v3: 書かない（--dry-run）ときはロックを取らない。Orca への問い合わせはロックの外で済ませ、その間の書き込みを消さない（Codex 高 5・中 10）', async () => {
+test('migrate-v3: 書かない（--dry-run）ときはロックを取らない。下見の後の書き込みを消さない（Codex 高 5・中 10）', async () => {
   const root = mkdtempSync(path.join(tmpdir(), 'cockpit-mig-'))
   mkdirSync(path.join(root, '.orca'), { recursive: true })
   writeFileSync(path.join(root, '.orca', 'cockpit.json'), JSON.stringify(aobaNamed()))
@@ -271,24 +264,20 @@ test('migrate-v3: 書かない（--dry-run）ときはロックを取らない�
   // かかった時間では見ない。重い機械では待たなくても 1 秒を超えうる（追加 43）。
   const held = path.join(root, '.orca', 'cockpit.json.lock')
   writeFileSync(held, 'other')
-  await migrate(root, async () => 'run_x', false, NOW)
+  await migrate(root, false, NOW)
   assert.equal(readFileSync(held, 'utf8'), 'other', '書かない移し替えはロックを取らない・消さない')
   rmSync(path.join(root, '.orca', 'cockpit.json.lock'))
-  // 問い合わせの最中に書いた変更は、移し替えの書き込みで消えない。
-  await migrate(root, async () => {
-    assert.deepEqual((await write(root, { applied_ops: [9] })).errors, [])
-    return 'run_x'
-  }, true, NOW)
+  assert.deepEqual((await write(root, { applied_ops: [9] })).errors, [])
+  await migrate(root, true, NOW)
   const saved = JSON.parse(readFileSync(path.join(root, '.orca', 'cockpit.json'), 'utf8')) as Cockpit
   assert.deepEqual(saved.applied_ops, [1, 9])
-  assert.equal(saved.tasks[0]!.worker!.run_id, 'run_x')
 })
 
 test('migrate-v3: 仕分けの一覧の最後の更新は時刻で比べる（+09:00 と Z が混ざっても。Codex 中 11）', () => {
   const c = aoba()
   c.tasks[0]!.done = [{ text: 'a', at: '2026-11-21T10:00:00+09:00' }, { text: 'b', at: '2026-11-21T02:00:00Z' }]
   c.requests = [{ id: 'r1', at: '', title: '進行中', state: 'open', tasks: ['t1'] }]
-  assert.equal(migrateV3(c, { ops: [] }, [], {}, NOW).sort[0]!.last, '2026-11-21T02:00:00Z')
+  assert.equal(migrateV3(c, { ops: [] }, [], NOW).sort[0]!.last, '2026-11-21T02:00:00Z')
 })
 
 test('書く道具（Codex 2 回目）: 欄の順だけ違う閉じ方は中身の変更にしない。null は元から null の欄だけ。条件を削って番号の中身が変わる依頼の書き換えを断る', () => {
@@ -400,14 +389,6 @@ test('書く道具: カードとタスクの人が読む欄の柔らかい言い
   assert.ok(applyChange(c, { cards: [{ ...card(c, 'd21'), rev: 2, purpose: '誰が承認するかも記録する' }] }).next)
   const ex = { ...card(c, 'd21'), rev: 2, options: [{ id: 'a', label: '直す', example: '直しておきました' }], compare: { columns: ['案'], rows: [['送るかも']] } }
   assert.match(applyChange(c, { cards: [ex] }).errors.join('\n'), /options\[0\]\.example「ておきました」・compare\.rows\[0\]\[0\]「かも」/)
-  // 版 2 の talk は深田さんの last を読み込みで stance に写す。写した文は窓口の文として断らない（Codex 中 2）。
-  const talk: Card = { id: 'k9', rev: 1, kind: 'talk', state: 'open', title: '話の続き', stream: 's1', last: { text: '明日かも', by: '私' } }
-  assert.ok(applyChange(c, { cards: [structuredClone(talk)] }).next)
-  // 読み込みで consult になった形（stance を写したもの）で閉じる書き戻しも止めない（Codex 再レビュー 高 1）。
-  const withTalk = aoba()
-  withTalk.cards.push(structuredClone(talk))
-  const closing = { ...talk, kind: 'consult', stance: '明日かも', state: 'done', resolved_by: 'user', resolved_at: '2026-11-21T10:00:00+09:00' } as Card
-  assert.deepEqual(applyChange(withTalk, { cards: [closing] }).errors.filter((e) => e.includes('柔らかい')), [])
   assert.match(applyChange(c, { cards: [{ ...card(c, 'd21'), rev: 2, purpose: '延期かも、先方に確かめる' }] }).errors.join('\n'), /purpose「かも」/)
   const task = { ...c.tasks[0]!, next: '直しちゃいます', done: [{ text: '出しておきました', at: '2026-11-21T09:00:00+09:00' }] }
   assert.match(applyChange(c, { tasks: [task] }).errors.join('\n'), /タスク t1: 柔らかい言い回し next「しちゃ」・done\[0\]\.text「ておきました」/)
@@ -602,9 +583,9 @@ test('migrate-v3（追加 43）: 案件の名前が形から外れていれば�
   mkdirSync(path.join(root, '.orca'), { recursive: true })
   const file = path.join(root, '.orca', 'cockpit.json')
   writeFileSync(file, JSON.stringify({ ...aoba(), workspace: { name: 'agent-harness' } }))
-  const dry = await migrate(root, async () => 'run_x', false, NOW)
+  const dry = await migrate(root, false, NOW)
   assert.match(dry.summary[0]!, /案件の名前「agent-harness」.*--write は直すまで断る/)
-  await assert.rejects(migrate(root, async () => 'run_x', true, NOW), /移し替えていない: 案件の名前「agent-harness」/)
+  await assert.rejects(migrate(root, true, NOW), /移し替えていない: 案件の名前「agent-harness」/)
   assert.equal((JSON.parse(readFileSync(file, 'utf8')) as Cockpit).intake, undefined)
   assert.ok(!existsSync(path.join(root, '.orca', 'cockpit.v2.json')))
 })
@@ -620,7 +601,7 @@ const put = (c: Cockpit, rows: Partial<Task>[]) => {
 test('待ちの書き方（追加 48・R193・R204）: 古い欄と open・ok 以外の state を断る。wait は種類ごとの欄が要り、日付だけの文・深田さん・カードの id を書けない。after は在るタスクだけ。待つタスクの文の先送りを断る', () => {
   const c = { ...aobaNamed(), main: { run_id: 'run_m' } }
   c.tasks = [...c.tasks, { id: 't80', stream: 's1', phase: '作成', title: '先', state: 'open' }, { id: 't81', stream: 's1', phase: '作成', title: '済', state: 'ok' }]
-  // 古い欄と古い state は書けない（読み込みだけが補う）。
+  // 古い欄と古い state は書けない。
   assert.match(put(c, [{ id: 't90', state: 'idle' as never }]).join(), /タスク t90: state は open か ok/)
   assert.match(put(c, [{ id: 't90', state: 'open', waiting_on: '田中さんの回答' } as Partial<Task>]).join(), /タスク t90: waiting_on は廃止した（R204）/)
   // 種類ごとに要る欄（slot は why、person は who と what、date は on と what）。
@@ -696,7 +677,7 @@ test('cockpit-write init（追加 48）: 初めて作る帳簿のタスクも、
   chmodSync(guard, 0o755)
   const base = freshLedger()
   const withTask = (t: Partial<Task>) => ({ ...base, tasks: [...base.tasks, { id: 't90', stream: 's1', phase: '作成', title: 'x', ...t }] })
-  assert.match((await init(root, withTask({ state: 'idle' as never }), true, { bin: guard })).join(), /タスク t90: state は open か ok/)
+  assert.match((await init(root, withTask({ state: 'idle' as never }), true, { bin: guard })).join(), /タスク t90（state が不正: idle（open か ok）/)
   assert.match((await init(root, withTask({ state: 'open', wait: { kind: 'person', who: '田中さん', what: '回答' }, next: '落ち着いてから進める' }), true, { bin: guard })).join(), /t90\.next: 都合での先送り/)
   assert.match((await init(root, withTask({ state: 'open', wait: { kind: 'person', who: '田中さん', what: '回答' } }), true, { bin: path.join(root, 'missing') })).join(), /確かめられない/)
   assert.deepEqual(await init(root, withTask({ state: 'open', wait: { kind: 'person', who: '田中さん', what: '回答' } }), true, { bin: guard }), [])
@@ -754,22 +735,22 @@ test('済にしたら同じ仕事を見直す（R204・Astra 3 の重大 2）: �
   const t1 = { ...structuredClone(c.tasks.find((t) => t.id === 't1')!), state: 'ok' as const, next: '' }
   const s1 = { ...structuredClone(c.streams.find((s) => s.id === 's1')!), status: '並べ替えと絞り込みは済んだ。件数表示に入る' }
   // worker は worker_done を返して終わっている（t168 の検査を通す）。
-  const close = { close: { 'ctx_aoba_list/task_aoba_list': { dispatch: 'ctx_aoba_list', fact: { state: 'succeeded', liveness: 'exited' } } } } as const
+  const close = { close: { 'run_aoba_list/task_aoba_list': { dispatch: 'ctx_aoba_list', fact: { state: 'succeeded', liveness: 'exited' } } } } as const
   assert.match(applyChange(c, { tasks: [t1], streams: [s1] }, close).errors.join('\n'), /t1「.+」が済になった。前提が変わったかを見直す: t5「一覧の件数表示」（次: t1 の並べ替えに合わせて件数を出す）/)
   assert.deepEqual(applyChange(c, { tasks: [t1], streams: [s1], unaffected: ['t5'] }, close).errors, [])
   const t5 = { ...structuredClone(c.tasks.find((t) => t.id === 't5')!), next: '並べ替えの結果の件数を出す' }
   assert.deepEqual(applyChange(c, { tasks: [t1, t5], streams: [s1] }, close).errors, [])
 })
 
-test('migrate-facts（R204）: 古い欄を読み込みと同じ規則で読み替え、済のタスクの next を空にし、facts_since を書く。カードは触らず控えは押さない。--write は元を cockpit.v3.json に残す', async () => {
-  const raw = aoba() as unknown as Record<string, unknown> & Cockpit
+test('migrate-facts（R204）: 待ちを保ち、済のタスクの next を空にし、facts_since を書く。カードは触らず控えは押さない。--write は元を cockpit.v3.json に残す', async () => {
+  const raw = aoba()
   raw.tasks = [
-    { id: 't1', stream: 's1', phase: '実装', title: '一覧', state: 'run', status: '作っている' },
-    { id: 't6', stream: 's3', phase: '設計', title: '返事', state: 'wait', waiting_on: '田中さん', check_on: '2026-11-25' },
-    { id: 't7', stream: 's3', phase: '設計', title: '日付', state: 'wait', check_on: '2026-11-25', next: '11/25 に届いたかを見る' },
+    { id: 't1', stream: 's1', phase: '実装', title: '一覧', state: 'open' },
+    { id: 't6', stream: 's3', phase: '設計', title: '返事', state: 'open', wait: { kind: 'person', who: '田中さん', what: '返事' } },
+    { id: 't7', stream: 's3', phase: '設計', title: '日付', state: 'open', wait: { kind: 'date', on: '2026-11-25', what: '11/25 に届いたかを見る' }, next: '11/25 に届いたかを見る' },
     { id: 't4', stream: 's4', phase: '要件', title: '議事録', state: 'ok', next: '次の定例で確かめる' },
     { id: 't8', stream: 's4', phase: '要件', title: '済んだ', state: 'ok', next: '送る版を作る' }
-  ] as never
+  ]
   const r = migrateFacts(raw, { ops: [] }, [], NOW)
   const t = (id: string) => r.next.tasks.find((x) => x.id === id)!
   assert.equal(r.next.facts_since, new Date(NOW).toISOString())
@@ -780,7 +761,7 @@ test('migrate-facts（R204）: 古い欄を読み込みと同じ規則で読み�
   assert.equal(t('t8').next, '送る版を作る', '残りの確認らしくない済のタスクの next は残す')
   assert.deepEqual(r.next.cards, raw.cards)
   assert.ok(r.next.streams.every((s) => !s.status_basis))
-  assert.ok(r.rows.find((x) => x.id === 't6')!.conflict)
+  assert.match(r.rows.find((x) => x.id === 't6')!.after, /田中さん/)
   assert.match(r.rows.find((x) => x.id === 't4')!.why, /next を空にする/)
   assert.throws(() => migrateFacts(r.next, { ops: [] }, [], NOW), /すでに事実から決める形/)
 
@@ -863,7 +844,7 @@ test('済んだ仕事に worker と担当を残さない（R240・t168）: 済�
   const c = aoba()
   const t1 = c.tasks.find((t) => t.id === 't1')!
   const o2 = c.owners!.find((o) => o.id === 'o2')!
-  const W1 = 'ctx_aoba_list/task_aoba_list'
+  const W1 = 'run_aoba_list/task_aoba_list'
   const done = { ...structuredClone(t1), state: 'ok' as const, next: '' }
   const fact = (state: string, liveness: string, dispatch = 'ctx_aoba_list') => ({ dispatch, fact: { state, liveness } })
   const closeO2 = { owners: [{ ...o2, state: 'done' as const }] }

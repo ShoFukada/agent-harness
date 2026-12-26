@@ -13,8 +13,8 @@ cockpit skill の SKILL.md から分けた細部。cockpit.json を作る・欄�
 | `cockpit.v2.json` | 移し替えのコマンド（`cockpit-write migrate-v3`）だけ | 版 3 の欄に移す前の控え。読まない・消さない |
 | `cockpit.user.json` | 画面（パネルと窓）だけ | 深田の操作の追記ログ。メインは読むだけ |
 | `cockpit.archive.json` | メインだけ | 片付けて 14 日を過ぎたカード。`{ "cards": [...] }` |
-| `cockpit.v1.json`・`cockpit.archive.v1.json` | 移し替えのコマンドだけ | 版 1 の控え。読まない・消さない |
-| `cockpit.v3.json`・`cockpit.v3-<時刻>.json` | 移し替えのコマンド（`cockpit-write migrate-facts --write`）だけ | 待ちと済を事実から決める形に移す前の控え。戻すときはこれを `cockpit.json` に写す。読まない・消さない |
+| `cockpit.v1.json`・`cockpit.archive.v1.json` | 新たに作らない | 版 1 の控え。読まない・消さない |
+| `cockpit.v3.json`・`cockpit.v3-<時刻>.json` | 移し替えのコマンド（`cockpit-write migrate-facts --write`）だけ | 状況の文と完了後の見直しの検査を始める前の控え。戻すときはこれを `cockpit.json` に写す。読まない・消さない |
 | `cockpit/notices.jsonl` | hook だけ | 窓口に届いた Orca の知らせ（「──── From: … ────」の見出しで始まる本文）。UserPromptSubmit が `id`（`n-<行番号>`）・`at`・`session`・`prompt`（先頭 400 字）を追記する。待ちを解く `wait.met[].by` と、仕分けの位置 `intake.notices_through` がこの `id` で指す |
 | `cockpit/figures/<name>.svg` | メインだけ | 図。カードの `figure` から相対パスで指す |
 | `cockpit/rulings.jsonl` | メインだけ（references/rulings.md の「いつ書くか」のコマンドで） | 決定・制約・許可・却下した案の元の記録。追記だけで、撤回も置き換えの行で書く。カードの相談と窓からの質問の返しから書いた行は `from_return`（return_id）を持つ |
@@ -48,7 +48,7 @@ JSON
 - 道具は一時ファイルに書いてから rename する（画面が書きかけを読まない）
 
 ## cockpit.json の形
-`template.json` が全項目の例。必須は `version: 2`・`workspace.name`・`streams`・`tasks`・`cards`。窓と hook は版 2 だけを読み、版 1（`items`）のファイルには「移し替えが要る」と出す（references/setup.md の「移し替え」）。
+`template.json` が全項目の例。必須は `version: 2`・`workspace.name`・`streams`・`tasks`・`cards`。窓と hook は版 2 だけを読み、版 1（`items`）のファイルには「移し替えが要る」と出す（references/setup.md の「移し替えが要ると出たとき」）。
 
 - `workspace`: `name`（表示名。形は worktree-flow skill の references/sidebar.md の案件の行）、`milestones[]`（`date`・`label`）。「案件の今」に今日以降の節目を近い順に 3 件出す
 - `main`: `{"agent": "claude", "terminal": "<自分の端末の term_…>", "run_id": "<窓口の Orca の Run の id>"}`。埋め方は references/setup.md の「最初に作るとき」。`agent` は窓口の種類（`claude`・`antigravity`・`codex`。Orca の `agent launch --agent` の名前）で、自動の引き継ぎはこの種類で新しい窓口を起こす。窓口を替えたときは `switch` が `agent` と `terminal` を書き換える（references/resume.md「窓口を替える」）。`run_id` は、窓の操作の知らせ（窓の郵便受けの端末から送る。R191）と、カードの相談と窓からの質問の返しの知らせの宛先（`--to run:<run_id>`）で、必須（無い帳簿は cockpit-write が断る）。hook が窓口の会話を `main-session.json` に書くときの照合にも使う（無いと質問のタブは立たない）
@@ -80,15 +80,15 @@ JSON
     - `met[]`: person・event の待ちを解いた事実 `{ "by": "u-290" | "n-12" | "op:812" | "<議事録のパス>", "at": "…", "note"?: "届いた中身 1 行" }`。`by` の発言・知らせ・操作は記録にあるものだけ（cockpit-write が照合する）。`need` 件そろうと解ける。会議での返事は、議事録を取り込んだ窓口が議事録のパスで書く
     - 何を待つかが無い日付・期間だけの文（「12月」「来週」）と、都合での先送り（「落ち着いてから」）は cockpit-write が断る（`who`・`what`・`why`・`next` を `~/.claude/hooks/defer-guard.py` にかける）
   - `after[]`: 先に済ませる必要があるタスクの id（`["t104"]`）。どれかが済んでいなければ「前提待ち」（未着手）。`next`・`goal` に書いたタスクの id は、前提なら `after` に入れる
-  - `worker`: `{ "run_id": "<Orca の Run の id>", "task_id": "<最初の Orca の Task の id>" }`。このタスクを進める worker を立てたときの受け取り（`orca-launch` の `runId`・`taskId`）をそのまま書き（担当の受け取りは `owners[].worker` に書き、ここには書かない。同じ受け取りを両方に書くと書く道具が断る）、あとから書き換えない（references/workers.md）。続きを `send` で頼むと Orca は Task も Dispatch も新しく作るが、state.ts が最初の Task から続き（`follow_up_of`）をたどって今の Dispatch を引く。`dispatch_id` は書かない（古い行にあれば読み込みで受け、移し替えで `run_id` を補う）。
+  - `worker`: `{ "run_id": "<Orca の Run の id>", "task_id": "<最初の Orca の Task の id>" }`。このタスクを進める worker を立てたときの受け取り（`orca-launch` の `runId`・`taskId`）をそのまま書き（担当の受け取りは `owners[].worker` に書き、ここには書かない。同じ受け取りを両方に書くと書く道具が断る）、あとから書き換えない（references/workers.md）。続きを `send` で頼むと Orca は Task も Dispatch も新しく作るが、state.ts が最初の Task から続き（`follow_up_of`）をたどって今の Dispatch を引く。`dispatch_id` は書かない。古い行に併記されていても今の Dispatch を引くのには使わない。
   - 済にし忘れたタスクは `checks.stale_tasks` に出る: Orca では今の Dispatch が済んで取り込まれたのに `state` が `open` のままのもの（id だけ）と、結んだカード（`tasks` にこのタスクを持つカード。退いたものも）が 1 枚以上あって全部閉じたのに、待つ理由（解けていない `wait`・済んでいない `after`・日付の待ち）も動いている worker も無いもの（`t12（結んだカードが全部閉じた）` の形。t208）。済んでいれば `ok` にし、残りがあれば `next` か `wait`・`after` に書く
   - `reviewed_for[]`: 範囲・届け先・対象を変える判断（判断の記録の `affects` がこのタスクを挙げたもの）を受けて、このタスクを見直した判断の id（`R39`）。done_when を直したか、判断のカードに載せたら足す。足していないと `checks.affected_tasks` に出る
   - `next`: 次にやること。待つタスクには、待ちが解けたら何をするかを書く（例「届いたら、12/1 の週に検証環境へ入れる日程を確定する」）。待っていることを書き直さない（`wait` と 2 回並ぶ）。済にするタスクには新しく書かない（残りの確認は別のタスクにする。cockpit-write が断る）
   - `done[]`: 済んだ作業。`{ "text": "...", "at": "2026-11-17T16:10:00+09:00" }`
   - 済にしたら見直す: 書き込みのあとの帳簿で新しく済になったタスク（手書きの `ok` でも、確認のカードの承認でも）があれば、同じ仕事の開いたタスクと、`after`・`next`・`goal` でそのタスクを指す開いたタスクを、同じ書き込みで直して渡すか、関係ないと確かめて変更の `unaffected` に id を並べる。どちらも無ければ cockpit-write が断る（帳簿に書かれていない前提を見落とさないため。R204）
-  - 古い欄（`status`・`waiting_on`・`waiting_since`・`check_on`）と、手書きの `run`・`wait`・`idle`・`stop` は cockpit-write が断る。読み込み（窓・hook・書く道具）は古い帳簿を次の規則で補って読む: `run`・`wait`・`idle`・`stop` は `open`、`waiting_on` が名前だけなら person・`idle` で「空き枠」なら slot・ほかは event、`idle` の `waiting_on` が指すタスクは `after`、`check_on` は date、タスクの `status` は無視する。帳簿そのものは `cockpit-write migrate-facts` で移す（下の「移し替え（migrate-facts）」）
+  - 古い欄（`status`・`waiting_on`・`waiting_since`・`check_on`）と、手書きの `run`・`wait`・`idle`・`stop` は cockpit-write が断る。窓とパネルは該当するタスクを表示せず、id と理由を出す
   - `repo`: 本文の `#123` を GitHub の PR へのリンクにするリポジトリ（`owner/name`）。接頭辞で分けるなら `{ "BE": "owner/be", "FE": "owner/fe" }`
-- `owners[]`: 仕事の担当（話し相手のエージェント）。`id`（`o1` から）・`title`（仕事の名前。20 字以内）・`stream`・`agent`・`session`（Orca のチャットのセッション id。`orca agent list --json` の `orcaSessionId`）・`terminal`（担当が端末で動くときの `term_…`。`worker-start --agent claude` が返す `terminal` は `structworker_…` というチャットの handle で端末ではないので、ここに書かず `session` を書く。`orca agent launch --surface chat` が返す `orca_session_id:<id>` もチャットの handle なので、`terminal` に書かず `session` に `<id>` を書く（書く道具が断る。前に書かれた行は窓が `session` として読む）。書き違えると「担当と協議」が開かず、窓の担当の様子が「状態不明」になる）・`worker`（担当を立てたときの受け取り `{ run_id, task_id }`。`orca-launch --lead` が出した行をそのまま書く）・`state`（open / done）。開いた担当は `session` か `terminal` が要り、1 つの仕事に 1 人まで、形の無い仕事・見張る仕事には置けない。一緒に作る仕事に済んでいないタスクがあれば開いた担当が要る（書く道具が断る。t159）。カードの「担当と協議」は、カードの `owner`、無ければ仕事の担当、それも無ければ窓口を開く
+- `owners[]`: 仕事の担当（話し相手のエージェント）。`id`（`o1` から）・`title`（仕事の名前。20 字以内）・`stream`・`agent`・`session`（Orca のチャットのセッション id。`orca agent list --json` の `orcaSessionId`）・`terminal`（担当が端末で動くときの `term_…`。`worker-start --agent claude` が返す `terminal` は `structworker_…` というチャットの handle で端末ではないので、ここに書かず `session` を書く。`orca agent launch --surface chat` が返す `orca_session_id:<id>` もチャットの handle なので、`terminal` に書かず `session` に `<id>` を書く（書く道具が断り、窓は該当する欄を外して理由を出す）。書き違えると「担当と協議」が開かず、窓の担当の様子が「状態不明」になる）・`worker`（担当を立てたときの受け取り `{ run_id, task_id }`。`orca-launch --lead` が出した行をそのまま書く）・`state`（open / done）。開いた担当は `session` か `terminal` が要り、1 つの仕事に 1 人まで、形の無い仕事・見張る仕事には置けない。一緒に作る仕事に済んでいないタスクがあれば開いた担当が要る（書く道具が断る。t159）。カードの「担当と協議」は、カードの `owner`、無ければ仕事の担当、それも無ければ窓口を開く
 - `routes[]`: 連絡を拾う経路（Slack・Teams・メール）。`id`・`label`（「Slack #aoba-dev」）・`read_at`（見張りが最後に読んだ時刻）・`error`・`stale_minutes`（既定 120）。更新が古い経路や失敗した経路は窓に「見ていない」と出て、hook も `checks.routes` で名指しする。見張りが書く欄で、メインは経路を足すときだけ書く。`streams[].watch` との違い: `routes[]` は経路ごとに最後に読んだ時刻を見張りが書き込む記録で、`watch` は Bot の設定への参照を窓口が保つ欄（前回の結果は Orca から引き、帳簿には書き込まない）
 - `cards[]`: 深田さんの要対応の候補。形はこのファイルの「カード」、書き方は references/cards.md
 - `applied_ops[]`: 反映済みの op_id の一覧。書く道具の `applied_ops` で足す
@@ -97,7 +97,6 @@ JSON
 - `requests[]`: 依頼の帳簿。形はこのファイルの「依頼の帳簿」
 - `intake`: 発言と知らせの仕分けの位置。形はこのファイルの「依頼の帳簿」
 - `facts_since`: 待ちと済を事実から決める形（R204）に移した時刻。`cockpit-write migrate-facts --write` と、初めて作る `cockpit-write init`（渡した状況の文の控えも押す）が書く。これがある帳簿だけ、cockpit-write が状況の文の古さと済にしたあとの見直しを検査する
-- 版 1 の `items`・`summary`・`updated_at`・`items[].related`・`asked_at`・`decided`・`requests[].deliverables` は版 2 で使わない。`cockpit.talk.json` と `window/reply.ts`（話したいことへの回答）は無くなった
 
 ### タスクの今の決まり方
 state.ts の `judgeTasks` が、上から順に最初に当たったもので決める（R204）。窓・パネル・hook・書く道具が同じ関数を通す。
@@ -126,12 +125,12 @@ state.ts の `judgeTasks` が、上から順に最初に当たったもので決
 | slot・after | 未着手 | 「前提待ち（t104「…」）」 |
 
 ### 移し替え（migrate-facts）
-古い形（タスクの `status`・`waiting_on`・`waiting_since`・`check_on` と手書きの `run`・`wait`・`idle`・`stop`）の帳簿を、事実から決める形に移す。窓口だけが打つ。
+`facts_since` の無い帳簿で、状況の文と完了後の見直しの検査を始める。窓口だけが打つ。廃止したタスクの欄や状態は変換しない。
 
-1. 下見: `cockpit-write migrate-facts <root>`。帳簿を書かずに、読み替えの要約と「意味の変わる行（id・題｜前｜後｜理由）」を出す。【決める】の付いた行（待ちの文と確認日が両方あった行）と、`next` に日付がある行は、原文と証拠で照らして直す値を決める
-2. 移す: `cockpit-write migrate-facts <root> --write`。元を `.orca/cockpit.v3.json` に残し（既にあって中身が違えば上書きせず、`cockpit.v3-<時刻>.json` に残す。どちらに残したかを要約の「元の控え」に出す）、タスクを読み替え、残りの確認らしい `next` を持つ済のタスク（下見で行に出たもの）の `next` を空にし、`facts_since` を書く。カードと操作の記録は変えない（`rev` を上げると、開いたカードに押された操作が古い版の扱いになる）。`status_basis` はまだ書かない
+1. `cockpit-write migrate-facts <root>` で、照合する行の id・題・変更前後の判定・理由を確かめる。帳簿は変わらない。`next` に日付や残りの確認があれば、原文と証拠を照らして直す値を決める
+2. 移す: `cockpit-write migrate-facts <root> --write`。元を `.orca/cockpit.v3.json` に残し（既にあって中身が違えば上書きせず、`cockpit.v3-<時刻>.json` に残す。どちらに残したかを要約の「元の控え」に出す）、残りの確認らしい `next` を持つ済のタスク（下見で行に出たもの）の `next` を空にし、`facts_since` を書く。カードと操作の記録は変えない（`rev` を上げると、開いたカードに押された操作が古い版の扱いになる）。`status_basis` はまだ書かない
 3. 最初の書き込み: 見張る仕事を除く全部の仕事の行を、照合した `status` で渡す（控えがここで押される）。1 で決めた直し（date の待ちなど）も同じ書き込みで渡す
-4. 戻すとき: 要約の「元の控え」のファイル（ふつうは `.orca/cockpit.v3.json`）を `.orca/cockpit.json` に写す。窓と hook は古い形も読み込みで補って読むので、戻しても画面は止まらない
+4. 戻すとき: 要約の「元の控え」のファイル（ふつうは `.orca/cockpit.v3.json`）を `.orca/cockpit.json` に写す
 
 ## カード
 共通の欄:
@@ -139,7 +138,7 @@ state.ts の `judgeTasks` が、上から順に最初に当たったもので決
 | 欄 | 中身 |
 |---|---|
 | `id`・`rev` | id（種類ごとの頭文字に連番: `d21`・`w1` など）と版。中身（選択肢・対象・本文・期限）を変えたら `rev` を 1 上げる。古い版に押された操作は画面が断る |
-| `kind` | 下の 8 種類。`talk`（協議中）は版 3 で無くなった（移し替えで開いた `talk` は `consult` になる）。新しく書かない |
+| `kind` | 下の 8 種類。相談は `consult`。閉じた `talk` は記録として残す。開いた `talk` は読めない |
 | `title` | 「何を」「どうする」の 1 行 |
 | `state` | `open`（深田か担当の手の中）・`waiting`（送ったあと顧客の返事を待つ。`awaiting` を持つ）・`done` |
 | `at`・`due` | 出た時刻と期限（ISO 8601 の日時か日付）。`at` は必ず書く（必須の欄が欠けたまま 30 分たったかをここから数える。`created_at` は版 3 で使わない）。期限 24 時間を切ると朱、過ぎると「期限切れ」に並ぶ。メインを起こす仕組みは無いので、期限を過ぎて何をするかは `fallback` に書く |

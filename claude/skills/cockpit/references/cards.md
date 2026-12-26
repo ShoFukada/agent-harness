@@ -10,7 +10,7 @@ cockpit skill の SKILL.md から分けた細部。何を深田の番に出す�
   - 要件や設計が変わる判断で、案が分かれているものは判断にする。戻せない操作は許可にする。外に出る文面は送信前にする
   - 案がまだ分かれず、担当か窓口が深田と話して詰めたいことは相談にする（references/cards.md の「相談」）。無理に選択肢を作って判断にしない
 - push のように繰り返す許可には `scope` を書き、深田が「この案件では一任する」を押したら以後は聞かない（references/ops.md の `delegate`）
-- 顧客に聞くこと・返すことは送信前にする（版 1 の「聞く」）。送る本文そのものを `draft` に入れ、`format`（`slack`・`teams`・`mail`）の宛先の書式で書く。書式は dev-standards の決まり `rules/docs/message-formats.md`（references/cards.md の送信前の `draft`）
+- 顧客に聞くこと・返すことは送信前にする。送る本文そのものを `draft` に入れ、`format`（`slack`・`teams`・`mail`）の宛先の書式で書く。書式は dev-standards の決まり `rules/docs/message-formats.md`（references/cards.md の送信前の `draft`）
 - それ以外（UI の細部、可逆な技術判断、作るかどうかの小さな判断）はエージェントが決め、報告の `done[]` に理由（`why`）と戻し方（`undo`）を添えてまとめる（U6）。報告に深田への問いを書かない。問いがあれば判断か確認にする（報告は件数に入らず、深田が気づかない）
 - メインが自分で片付けたもの（worker の結果の取り込みなど）は要対応に出さず、`state: "done"`・`resolved_by: "owner"` で記録だけ残す
 - ワークスペースの root を push するかは、`scope: "push"` の許可にする。その案件で一任されていれば出さない（選択肢の形・一任の見分け方・hook が出させる条件は references/cards.md の「push の許可」）
@@ -151,7 +151,7 @@ cockpit skill の SKILL.md から分けた細部。何を深田の番に出す�
 - 承認の op が来たのに `element_map` が欠けたカードは、hook が `checks.unmapped_elements` で名指しする
 
 ## 相談（consult）
-案がまだ分かれておらず、担当（か窓口）が深田と話して詰めたいときに出す。選択肢を無理に作って判断にしない。版 2 の協議中（`talk`）のカードは無くなり、相談に置き換わった。
+案がまだ分かれておらず、担当（か窓口）が深田と話して詰めたいときに出す。選択肢を無理に作って判断にしない。相談のカードは `consult` で書く。協議中の印は窓が操作ログから決める。
 
 ```json
 { "id": "q3", "rev": 1, "kind": "consult", "title": "窓の凡例の減らし方を相談する", "state": "open",

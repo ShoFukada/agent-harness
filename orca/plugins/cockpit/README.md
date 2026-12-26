@@ -28,7 +28,7 @@
 
 ## 画面の見方
 
-- 上の帯: 案件名、4 つのタブ（要対応の数は詰まり・許す・決める・送る前・見てと、担当があなたの返事を待っている一緒に作る仕事の合計で、要対応の欄の行の数と同じ。Orca の下の帯の「私の番」も同じ数え方だが、帯（パネルの worker）は担当のチャットの様子を読めないので、担当が返事を待っている一緒に作る仕事の分だけ少なく出る。やりとりの数は答えが届いて深田さんの番の質問の件数で、0 なら出さない）、止まっている数、「読み直させる」（前に伝えたことを窓口が落としたときの合図）、明・暗・自動
+- 上の帯: 案件名、4 つのタブ（要対応の数は詰まり・許す・決める・送る前・見てと、担当があなたの返事を待っている一緒に作る仕事の合計で、要対応の欄の行の数と同じ。Orca の下の帯にも前面の案件を同じ数え方で出す。パネルを開くまでは Host API で分かる範囲で数え、担当のチャットや Dispatch の状態はパネルを開いたときに読み込む。やりとりの数は答えが届いて深田さんの番の質問の件数で、0 なら出さない）、止まっている数、「読み直させる」（前に伝えたことを窓口が落としたときの合図）、明・暗・自動
 - 凡例: タブごとに、見えているものの意味だけを 1 行で出す。要対応・対応済みはカードの種類、全体は仕事の形の 3 色（任せる＝青・一緒に作る＝黄土・見張る＝緑）・工程の段・タスクの点の色
 - 帳簿の欄の形が違うカードは、その欄を外して表示し、上に「帳簿の欄の形の違い n 件」の 1 行を畳んで出す。読めない・繋がらないものだけを赤の帯で出す
 - 必須の欄が欠けた確認依頼は窓に出さない。窓口が 30 分以内に埋めなかったものは、要対応の上に「帳簿の抜け」として出す
@@ -83,7 +83,7 @@
 
 届けたら、操作の記録に `answer`（`item_id` は行の id、`item_rev` は聞いた時刻の ms、`text` は深田さんの言葉の原文か選んだ選択肢の文、`via` は `keys`・`reply`・`dispatch`、`to` は届け先、`key` は端末に送った番号）を書きます。届かなかったときは書かず、理由を欄の下に残します（押し直せます）。`answer` はほかの操作と同じく窓口の未反映の操作に数え、合図も送ります。窓口は届け直さず、判断にあたる言葉なら判断の記録に残して `applied_ops` に足します（cockpit skill の references/ops.md）。例外にしなかったのは、端末へのキーで答えたときは窓口に何も届かず、深田さんの言葉が記録に残らなくなるためです。
 
-版 2 の開いた `talk` は、読み込みのときに相談として読みます（論点に `next`、担当の考えに `last`）。「担当と協議」を押したカードは要対応に残り、「協議中」の札が付きます。数える種類なら数えたままです。担当のいない帳簿のカードは、窓が `consult --card <root> <カード id>`（場所は `COCKPIT_CONSULT_CMD`、既定は `~/.config/nix-darwin/claude/bin/consult`）でカードの相談のタブを立て、`talk` の操作の `terminal` にタブの handle を残します。consult が Orca のチャット画面で相談を立てたときの handle は `orca_session_id:<id>` で、生死は `orca agent show` の `result.places` が空でないかで見ます（consult の `live_chats` と同じ。閉じたと分かったチャットは問い合わせ直さず、確かめられなければ閉じたと言い切りません）。タブやチャットが Orca から消えると「協議中」は外れます。consult が失敗したら、理由を知らせて窓口に回します。全体のタブの仕事の協議は相談に分けません。カードの詳細には、相談のメモ（`.orca/consult/<カード id>.md`）へのリンクと、返しの記録（`.orca/consult/<カード id>.returns.jsonl`。相談が `compaction-keep.py consult-return` で書く）から決まったことを出します。
+相談のカードには `kind: "consult"`、論点に `issue`、担当の考えに `stance` を書きます。「担当と協議」を押したカードは要対応に残り、「協議中」の札が付きます。数える種類なら数えたままです。担当のいない帳簿のカードは、窓が `consult --card <root> <カード id>`（場所は `COCKPIT_CONSULT_CMD`、既定は `~/.config/nix-darwin/claude/bin/consult`）でカードの相談のタブを立て、`talk` の操作の `terminal` にタブの handle を残します。consult が Orca のチャット画面で相談を立てたときの handle は `orca_session_id:<id>` で、生死は `orca agent show` の `result.places` が空でないかで見ます（consult の `live_chats` と同じ。閉じたと分かったチャットは問い合わせ直さず、確かめられなければ閉じたと言い切りません）。タブやチャットが Orca から消えると「協議中」は外れます。consult が失敗したら、理由を知らせて窓口に回します。全体のタブの仕事の協議は相談に分けません。カードの詳細には、相談のメモ（`.orca/consult/<カード id>.md`）へのリンクと、返しの記録（`.orca/consult/<カード id>.returns.jsonl`。相談が `compaction-keep.py consult-return` で書く）から決まったことを出します。
 
 ### 整理・棚卸しを指示する
 
@@ -215,13 +215,15 @@ workerやworktree、操縦席が古くなったときに、窓から窓口に整
 | 欄 | 中身 |
 |---|---|
 | `streams` | 仕事（大タスク）。担当のチャットは仕事ごとに 1 つまで。`form` は仕事の形（`delegate` 任せる・`cowork` 一緒に作る・`watch` 見張る）。無ければ `checks.no_form` に出る |
-| `tasks` | 仕事の下の作業。`state` は `stop`・`run`・`wait`・`idle`・`ok`。`worker` は Orca の orchestration の受け取りの `run_id`・`task_id`。窓は Run の Task の続き（follow_up_of）をたどって今の Dispatch を引き、状態をその様子から取る（版 2 の `dispatch_id` も読む）。`reviewed_for` は見直した判断の id |
+| `tasks` | 仕事の下の作業。帳簿の `state` は `open`・`ok`。`worker` は Orca の orchestration の受け取りの `run_id`・`task_id`。窓は Run の Task の続き（follow_up_of）をたどって今の Dispatch を引き、状態をその様子から取る。`reviewed_for` は見直した判断の id |
 | `owners` | 仕事の担当（Orca のチャットか端末）。カードの「担当と話す」の相手。チャットは `session`（orcaSessionId）、端末は `terminal`（`term_…`）。担当の無い仕事のカードは窓口と話す |
 | `routes` | 連絡を拾う経路（Slack・Teams・メール）と、見張りが読んだ時刻。古いと「見ていない」に出る |
-| `cards` | 人に返してほしいもの。`kind` は `stuck`・`permit`・`decide`・`send`・`review`・`consult`・`inbox`・`report`（版 2 の `talk` も読む）。`request` は依頼の原文、`request_id` は帳簿の依頼の id |
+| `cards` | 人に返してほしいもの。`kind` は `stuck`・`permit`・`decide`・`send`・`review`・`consult`・`inbox`・`report`（`talk` は閉じた記録だけ読める）。`request` は依頼の原文、`request_id` は帳簿の依頼の id |
 | `requests` | 依頼の帳簿。`utterances`（発言の記録の id と引用）か `source`（`session`・`at`・`quote`）、`done_when`（済の条件 1〜3）、`kind`、`evidence`（`{ when, kind, ref }`、`when` は済の条件の 1 始まりの番号）。済は `state` を書かず、証拠から `src/state.ts` が決める。`legacy` は移し替えの時点にあった行の印 |
 | `intake` | 発言の仕分けの位置（`through` までの発言は依頼か `none` に結んである）。相談・質問の返しで決まった発言は、その返しを判断の記録（`from_return`）か依頼（`from_return`）に入れれば仕分け済みとみなす。仕分けていない発言は、30分を過ぎると窓の上に「窓口の未処理: 発言の仕分けn件（30分超過）」の1行で出る |
 | `applied_ops` | 窓口が反映し終えた操作の `op_id` |
+
+本体とアーカイブに版 1 の `items` があると、窓とパネルは前回の表示を保ち、`errors` に理由を出します。開いた `talk`、廃止した欄や状態を持つタスク、`run_id` の無い worker、`terminal` に書いた `orca_session_id:…` は、該当する行や欄を外して理由を出します。担当の過去の記録にある `structworker_…` は、Dispatch からチャットを引くために使います。カードに `at` が無く `created_at` があれば、その時刻を使います。
 
 帳簿は Write・Edit で書かず、下の「書く道具」を通します。人の操作は `.orca/cockpit.user.json` に `{ "ops": [{ "op_id": 1, "at": "…", "item_id": "d1", "item_rev": 1, "type": "decide", "option_id": "a" }] }` の形で追記されます。窓と同じ判定済みの状態は `node window/state.ts <ワークスペースの root>` で JSON として読めます（`--files` を付けると Orca を読まず、ファイルだけで決まる検査を 0.2 秒ほどで出します。Orca に依る欄は当てになりません）。hook と窓口はこの出力の `overview`・`mine`・`jobs`・`tasks`（`from` と今の Dispatch の `dispatch`）・`checks` を読みます。`checks` の版 3 の検査は `incomplete_cards`・`incomplete_requests`・`unsorted`・`stale_tasks`・`loose_tasks`・`unknown_phase`・`no_form`・`unmapped_elements`・`unproven`・`affected_tasks`・`unreflected_returns`（カードの相談の返しの記録にあって判断の記録の `from_return` か帳簿のカードの `from_returns` に無い返しと、カードの `held_returns` に残る返し。判定はここだけにあり、`compaction-keep.py unreflected` と開始・圧縮のあとの組み直しはこの欄を読む）・`stale_consults`（カードが片付いたのに Orca に残る相談のタブとチャット）・`stale_status`（状況の文の元の事実が控えと違う仕事 `{ id, changes }`。R204）・`unsorted_notices`（開いた待ちがあるのに仕分けていない知らせ。R204）です。`unreflected_returns` には窓からの質問の分も `ask` 付きで並びます（`{ id: return_id, ask, missing, memo, returns, tasks? }` と、返しの無い「これで決める」 `{ id: null, ask, op, missing: ['返し'], memo }`）。
 
@@ -231,13 +233,13 @@ workerやworktree、操縦席が古くなったときに、窓から窓口に整
 bin/cockpit-write <root> < change.json            # 検査して書く（一時ファイルに書いて rename）
 bin/cockpit-write --dry-run <root> < change.json  # 書かずに検査だけ（ロックファイルも作らない）
 bin/cockpit-write migrate-v3 [<root>] [--write]   # 版 3 へ移す（--write が無ければ結果を出すだけ）
-bin/cockpit-write migrate-facts [<root>] [--write]  # 待ちと済を事実から決める形へ移す（R204。--write が無ければ意味の変わる行を出すだけ。元は cockpit.v3.json）
+bin/cockpit-write migrate-facts [<root>] [--write]  # 状況の文と完了後の見直しの検査を始める（R204。--write が無ければ照合する行を出すだけ。元は cockpit.v3.json）
 bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る（帳簿が既にあれば断る。--dry-run は検査だけ）
 ```
 
 - 変更は `{ "cards": [...], "tasks": [...], "requests": [...], "streams": [...], "owners": [...], "intake": {...}, "applied_ops": [...], "unaffected": ["t5"], "main": { "run_id": "run_..." }, "asks": [...], "workspace": { "name": "顧客｜案件" } }` を id 単位で足すか置き換える。全体を置き換える入口は無い。`main` は窓口の Run（`run_id`）だけを置き換える（agent・terminal は今の値を保つ）。Run の無い帳簿は書けない（窓の合図は窓口の Run にだけ送る。R191）ので、消すことはできず、無い帳簿には Run を一緒に書く。カードの `from_returns`・`held_returns`（相談の返しの `return_id`）は `rev` を上げずに書ける。依頼の `from_return` も受ける
 - 案件の名前（R165）: `workspace` は `name` だけを置き換える（milestones は今の値を保つ）。「顧客｜案件」の形（`src/names.ts` の `workspaceNameOk`）に合わない名前は、`checks.workspace_name` と同じ 1 文で断る。移した帳簿に形の外れた名前が残っていれば、ほかの書き込みは止めずに注意で名指しする。`intake` を初めて付ける書き込み（版 3 への移し替えに当たる）は、名前が外れていれば断る
-- init: 版・案件の名前の形・`main.run_id`・読み込みの形の誤りと、タスクを普通の書き込みと同じ検査（待ちの書き方・言い回し・worker の形など）にかけ、通ったものだけを `.orca/cockpit.json` に書く。migrate-v3 の `--write` と版 1 からの移し替え（`window/migrate.ts --write`）も、案件の名前が形から外れていれば書かずに断る
+- init: 版・案件の名前の形・`main.run_id`・読み込みの形の誤りと、タスクを普通の書き込みと同じ検査（待ちの書き方・言い回し・worker の形など）にかけ、通ったものだけを `.orca/cockpit.json` に書く。migrate-v3 の `--write` も、案件の名前が形から外れていれば書かずに断る
 - `asks` は窓からの質問の返しを反映した印（`{ id: "ask3", card?, task?, stream?, memo?, from_returns: ["ask3-1"], held_returns: [], notify: [{ return_id, task?, message_id? }] }`）を質問 id ごとに足すか置き換える。返しの id はその質問のもの（`ask3-<数>`）だけを受ける
 - 検査: 欄の形・参照（仕事・タスク・担当・依頼の id）・`rev`（開いたカードの中身を変えたら 1 上げる。片付けるだけ・要素の行き先を書くだけなら据え置き）・依頼の欄・仕分けの位置・要素の行き先。通らなければ書かずに理由を返す
 - 語調: カードとタスクと仕事の人が読む欄（title・purpose・why・next・`last.text`・`look_for`・`options` の label と body・タスクの `done`・`wait` の文・仕事の `status` など）に柔らかい言い回し（ておきました・ですね・ますね・ですよね・かも・しちゃ・ちゃいました・ちゃった）があれば、欄と語を名指しして断る（R84）。draft・quote・request・reason・`background.quote`・深田さんの `last`（by が 私）と、元の行にそのままある文は見ない
@@ -246,7 +248,7 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
   - `via`（優先）と `href`（補完）から推した宛先と `format` が食い違えば断る（`format` が `mail` で `via` が Slack など）。推せない経路（LINE・GitHub の Issue など）は `format` をそのまま使う
   - 本文を dev-standards の `draft-format-lint --json`（既定は `~/.claude/plugins/marketplaces/medurance-dev-standards/scripts/draft-format-lint`、`COCKPIT_DRAFT_LINT` で差し替え）で `format` の書式として検査し、違反があればカード・行番号・規則・該当の行・直し方を名指しして断る。決まりと規則は dev-standards（`rules/docs/message-formats.md`）だけが持つ
   - CLI が無い・起動できない・出力が読めないときは、その文面を含む変更を断る（fail closed）。検査は `window/write.ts` が行い、`applyChange` には結果を渡す
-- タスクの形（R204）: `state` は `open` か `ok` だけ。古い欄（`status`・`waiting_on`・`waiting_since`・`check_on`）は廃止の文で断る（読み込みは古い帳簿を補って読む）。止まり・待ち・未着手は `src/state.ts` の `judgeTasks` が事実から決める
+- タスクの形（R204）: `state` は `open` か `ok` だけ。古い欄（`status`・`waiting_on`・`waiting_since`・`check_on`）は廃止の文で断る。止まり・待ち・未着手は `src/state.ts` の `judgeTasks` が事実から決める
   - `wait` は種類ごとに要る欄（person: who・what、event: what、date: on・what、slot: why）がそろったものだけ。`who` の深田さんと、文の中のカードの id は断る（カードの `tasks` から決まる）
   - `wait.met[].by` の発言（`u-…`）・知らせ（`n-…`）・操作（`op:…`）は記録に在るものだけ。`after` は在るタスクだけで、自分は指せない
   - 済のタスクに `wait` と新しい `next` は書けない（残りの確認は別のタスク）
@@ -257,9 +259,9 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
   - 状況の文: 書いたあとの帳簿で、仕事の元の事実（`streamBasis`）が控え（`status_basis`）と違う仕事は、同じ書き込みで行を渡して `status` を書き直す。前に控えがあれば、前と同じ文は断る。控えは道具が押す
   - 済にしたら見直す: 新しく済になったタスクがあれば、同じ仕事の開いたタスクと、`after`・`next`・`goal` で指す開いたタスクを、直して渡すか `unaffected` に並べる
   - 仕分けと待ち: 開いた person・event の待ちがあるあいだに `intake.through`・`intake.notices_through` を進めるなら、またいだ発言・知らせを `wait.met[].by` で指すか `intake.no_wait` に入れる
-- migrate-facts: タスクを読み込みと同じ規則で読み替え、残りの確認らしい `next` を持つ済のタスクの `next` を空にし、`facts_since` を書く。カードは触らず、`status_basis` は押さない（移したあとの最初の書き込みで、窓口が全部の仕事の status を照合して渡す）。元は `cockpit.v3.json` に控える
+- migrate-facts: 残りの確認らしい `next` を持つ済のタスクの `next` を空にし、`facts_since` を書く。カードは触らず、`status_basis` は押さない（移したあとの最初の書き込みで、窓口が全部の仕事の status を照合して渡す）。元は `cockpit.v3.json` に控える
 - 必須の欄が欠けたカードは書くが、注意で名指しする（窓には出ない）
-- migrate-v3: 開いた `talk` を `consult` に、`created_at` を `at` に写し、worker に `run_id` を補う。今ある依頼に `legacy` を付け、タスクとカードが全部済で深田さんの返答が残るものだけ済にし、ほかは窓口が仕分ける一覧に出す。閉じたカードの `resolved_at` を補い（`resolved_at_inferred`）、深田さんの操作の無いまま閉じた見てに `closed_without_review` を付ける。元は `cockpit.v2.json` に控える
+- migrate-v3: `at` の無いカードに `created_at` を写す。今ある依頼に `legacy` を付け、タスクとカードが全部済で深田さんの返答が残るものだけ済にし、ほかは窓口が仕分ける一覧に出す。閉じたカードの `resolved_at` を補い（`resolved_at_inferred`）、深田さんの操作の無いまま閉じた見てに `closed_without_review` を付ける。元は `cockpit.v2.json` に控える
 - 台帳の取り込み: 取り込む依頼を `{ "requests": [...] }` の変更にして、`--dry-run` で通ることを確かめてから書く。既存の依頼と同じ件はその id で置き換え、`legacy` を外して `utterances` か `source`・`done_when` を足す
 
 ### 構成
@@ -267,7 +269,6 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
 | ファイル | 役割 |
 |---|---|
 | `src/model.ts` | ファイルの形（バージョン 2）と、cockpit.json に操作ログを重ねる処理 |
-| `src/migrate.ts` | バージョン 1（`items`）からバージョン 2（`cards`）への移し替え |
 | `src/state.ts` | 私の番の1列・タスクと案件の今・話す相手をまとめて決める（deriveと窓の行の組み立て）。画面と `window/state.ts` はここを通す |
 | `src/dates.ts` | 日付と期限の道具（東京の暦日・表示の形・期限の区切り） |
 | `src/names.ts` | 名前の決まり（仕事・担当・workerの名前の頭と上限、案件の名前の形）。`bin/orca-launch` が `NAME_MAX`・`WORKER_HEAD`・`NAME_HEAD` の行を文字列で読む |
@@ -285,34 +286,21 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
 | `src/controller.ts` | クリックやキーボード入力を操作につなぐ。パネルと窓のページが共有する。画面の組み立てとイベントの結線だけを持つ |
 | `src/controller-*.ts` | 操作の中身。`-acts`（票の返答のボタンの表）・`-nav`（選ぶ・タブ・移る）・`-asks`（窓から質問する）・`-tidy`（整理・棚卸し）・`-copy`（送る文面のコピー）・`-ctx`（共有する文脈 `Ctx`）。窓で使うので `window/server.ts` の `SERVED` にも載せる |
 | `src/controller.test.ts` | 偽のDOM（happy-dom、`pnpm install` で入る）で窓とパネルを押し、送る操作・選ぶ行・知らせを確かめる |
-| `src/worker.ts` | パネルの worker。前面のワークスペースのファイルを見張ってパネルに送り、下の帯を更新し、前面が変わるたびに `focus.json` を書く |
-| `src/panel.ts` | パネル（controller の送り先を worker にする） |
+| `src/worker.ts` | 全案件の変更をパネルに知らせ、前面の案件の下の帯を更新し、前面が変わるたびに `focus.json` を書く |
+| `src/panel.ts`・`src/feed.ts` | パネルが前面の案件だけを取り寄せる。読み込みの途中で案件が変わったら古い返事を使わない |
+| `src/delivery.ts` | 案件の集計、送る中身の絞り込みと Orca の返事の上限の検査 |
+| `window/boards.ts` | 窓と worker が使う、案件の一覧、ファイルの見張り、状態の読み込みと配信用データの組み立て |
+| `window/actions.ts`・`window/answer.ts` | 操作の検査と追記、停止の行への回答先の照合と送信。回答の入力欄と送り手の郵便受けは窓だけが持つ |
+| `window/orca-cli.ts` | 窓と worker が使う Orca CLI の呼び出し |
 | `window/server.ts` | 窓の常駐プロセス（launchd） |
-| `window/orca-snapshot.ts` | 窓の常駐プロセスが Orca から読む事実の 1 回分（`OrcaSnapshot`）と読み方（`readSnapshot`）。読み終えた回を丸ごと差し替える |
+| `window/orca-snapshot.ts` | 窓と worker が Orca から読む事実の 1 回分（`OrcaSnapshot`）と読み方（`readSnapshot`）。読み終えた回を丸ごと差し替える |
 | `window/api.ts` | 窓の画面の操作の表（`/api/<名前>` の受け口）。常駐プロセスが ctx を渡して作る |
 | `window/ask-tabs.ts` | 窓から立てた質問のタブの寿命（探す・「返しを書いて」を届ける・届かなかった分を送り直す・答えの済んだタブを閉じる） |
 | `window/notify.ts` | 取り消しの猶予が過ぎた操作を、郵便受けから窓口のRunに知らせる合図 |
 | `window/page.ts` | 窓のページ（controller の送り先を常駐プロセスにする） |
-| `window/migrate.ts` | 移し替えのコマンド |
 | `window/state.ts` | 判定済みの状態を JSON で出すコマンド |
 | `window/orca-state.ts` | `orca worktree ps`・`terminal list`・`orchestration worker-show`・`task-list`・`dispatch-show` からメイン・worker・worktree と、タスクの今の Dispatch を決める |
 | `fixtures/sample.ts`・`fixtures/demo.ts` | 架空の 4 案件の見本と、偽の Orca で窓を手元で動かす道具 |
-
-<details>
-<summary>移し替え（バージョン 1 → バージョン 2）</summary>
-
-```sh
-node window/migrate.ts <ワークスペースの root>          # 移した結果を出すだけ
-node window/migrate.ts <ワークスペースの root> --write  # 書き換える
-```
-
-- 未反映の操作が残っていれば書かずに断る。先に窓口に反映させる
-- 元のファイルは `cockpit.v1.json`・`cockpit.archive.v1.json` に残す
-- `dec` は中身で分ける（`topic: push` は「許す」、`draft` があれば「送る前」、ほかは「決める」）。`ask` は「送る前」、`rev` は「見て」、`ack` は「報告」。どのカードも `rev` を 1 つ上げるので、古いバージョンへの操作は通らない
-- `tasks[].worker` は orchestration の形（`{ task_id, dispatch_id }`）だけを写す。workerctl の頃の形（`{ worktree_id, terminal }`）は指す先が無いので外し、済んでいないタスクの id を結果に出す（続けるなら立て直して書く）
-- `summary`・`cockpit.talk.json` は移さない（依頼の `deliverables` は残す）。窓はバージョン 1 のファイルを読まず、移し替えのコマンドを添えて断る
-
-</details>
 
 <details>
 <summary>Orca のサイドバーとそろえる</summary>
@@ -327,6 +315,16 @@ node window/migrate.ts <ワークスペースの root> --write  # 書き換え�
 | 済 | `completed`（取り込んだら消す） |
 
 タブと作業場所の名前は、頭に仕事の形を付けて成果物の名前を続けます（R146）。一緒に作る仕事と担当は `一緒に｜<題>`、任せるは `任せる｜<題>`、見張るは `見張る｜<題>`、worker は `作業｜<題>`（`bin/orca-launch` が付ける）、形の無い仕事の担当は `<題>（担当）`、窓口は `窓口（<案件の役割>）` です。`jobs[].orca.display_name` もこの形で出ます。「担当と話す」の知らせは、この名前でタブを案内します。頭の語も含めて `NAME_MAX`（`src/names.ts`）を超える名前は `checks.long_names` に出ます。orca-launch は同じ `WORKER_HEAD`・`NAME_MAX` を names.ts から読み、超える名前では worker を立てずに断ります。
+
+</details>
+
+<details>
+<summary>パネルへの配信</summary>
+
+- worker は Host API 1.10 の `workspace.list` と `agents.list({ workspaceId })` を使う。ローカルの帳簿を案件ごとに見張り、変更が届いた案件だけを読み直す。操作とファイルの参照先は、Orca が列挙した案件のうち、押したカードの `root` で決める
+- `cockpit.changed` は変わった案件のパスと、前面が変わったときのパスだけを100ミリ秒ごとにまとめて知らせる。パネルは開くたびに `cockpit.summary` で全案件の件数と状態を受け取り、前面の案件だけを `cockpit.get` で読む。`cockpit.card` で案件とカードの ID を指定すると、その1枚と図・文面の検査結果を読める
+- 片付いたカードは窓と同じ14日分と未完了タスクに必要なもの、依頼は記入漏れのあるものに絞る。タスクの済んだ作業と出典、質問の控えや Bot の出力は送らない。返事が Orca の上限（1 MiB、配列を含むオブジェクト1万個、深さ100）に近づくと理由を表示する。収まらない場合にも、操作直後の取り消しに使う番号は残す
+- パネルが表示されている間だけ `cockpit.refresh` で担当のチャットや Dispatch、問いを Orca CLI から読む。間隔は60秒以上、同時に起こすのは4本まで。ページを閉じると要求が中断され、worker は次の要求まで CLI を呼ばない。窓が使う未配達の帯、Bot、プラグインの承認状態はパネルからは問い合わせない
 
 </details>
 
@@ -347,7 +345,7 @@ Orca ──workspace.changed / agent.status.changed──▶ パネルの worker
 - worker の記録: 窓口が担当や worker を Orca の orchestration で立てたら、タスクの `worker` に受け取った `run_id`・`task_id` を書く（`bin/orca-launch --cockpit-task <task id>` で立てると、題・comment・親の worktree をタスクから決め、依頼の済の条件と、依頼に結んだ深田さんの発言の原文（`utterances.jsonl` の全文。「深田（u-12）:」のラベル付き、新しい順に 8000 字まで）を brief に足す）。窓は Run の Task の続きをたどって今の Dispatch を引き、`orca orchestration worker-show --dispatch <id> --full` で様子を読む。Dispatch の端末で worker とタスクを結ぶ。worker_done を返したら取り込み待ち、起動できない・落ちた・人の確認待ちは詰まり、Orca に無ければ「Orca に見つからない」の詰まりになる
 - Orca の監視外で止まったもの（`bin/stallwatch` が書く `alerts.json`）は、窓の上にエラーの行で出す
 - 前面のワークスペースは、パネルの worker が書く `focus.json` を見張って取る（ポーリングしない）
-- Orca を呼ぶのは窓が表示されている間だけで、(1) 接続したとき、(2) `focus.json` にあるエージェントの変化時刻が変わったとき（5 秒に 1 回まで）、(3) 60 秒ごと
+- 窓からの Orca の状態の読み直しは、(1) 接続したとき、(2) `focus.json` にあるエージェントの変化時刻が変わったとき（5 秒に 1 回まで）、(3) 60 秒ごと
 - 止まった worker は詰まりのカードになる。題は「「仕事の名前」が許可待ち」の形で、窓口が書いた詰まりと同じ仕事（タスクか担当の端末）なら重ねて出さない。許可待ち・返事待ちは「答えれば進む」、落ちた・ログイン切れは「私では直せない」と分ける
 
 メモリ（2026-11-16 に測った値）: 常駐プロセスは窓 1 枚が接続して 60 秒ごとに確かめている状態で物理フットプリント 51〜61 MB（RSS 75〜95 MB）、窓 1 枚（Chrome のアプリ表示）で増える renderer は 35 MB。常駐プロセスのメモリの大半は、Node が `.ts` を読むときに読み込まれる型除去の WebAssembly です。
@@ -359,7 +357,7 @@ Orca ──workspace.changed / agent.status.changed──▶ パネルの worker
 
 窓口には、端末の窓口にもチャットの窓口にも、帳簿の `main.run_id` の Run への orchestration の知らせ 1 本で送ります（R191）。件名は `【操縦席】未反映の操作があります`、本文の頭に「<案件名> の操縦席の窓から: <合図の 1 行>」を置き、「担当と話す」「別の答え」「直してほしい」（見ての直しの指示）はカードの id と本文の頭を載せ、書いた文の全文を続けます。
 
-- 送るのは窓の常駐のプロセスだけ。パネルは host API しか持たず Run に送れないので送らない
+- 送るのは窓の常駐のプロセスだけ。パネルの操作も同じ操作ログから拾う。二重に送らないよう、パネルは合図を送らず、`firstseen.json` と `taskseen.json` も常駐側だけが書く
 - 取り消しの猶予（10 秒）が過ぎたら送る。窓口が作業中でも待たない（Orca が窓口の手の空いたときに届ける）。どこまで送ったかは `~/Library/Application Support/cockpit/notified.json` に案件ごとに持つ
 - 窓は Orca の外のプロセスなので、送り手の端末が無いと Orca が断る（`no_active_sender_terminal`）。窓は AI を動かさない「郵便受け」の端末（題「操縦席｜郵便受け」、`tail -f /dev/null`）を 1 つ持ち、それを `--from` にする。handle は `~/Library/Application Support/cockpit/mailbox.json` に控え、消えていれば作り直す
 - 送り口は `window/mail.ts` の 1 か所。Orca の外のほかのプロセスは `bin/cockpit-mail <root> --subject <件名> [--body-file <path|->]` で同じ郵便受けから送る
@@ -406,7 +404,7 @@ IBM Plex Sans JP（Mac に入れておく）を第一に、無ければヒラギ
 
 ```sh
 pnpm install                # テストが使う偽の DOM（happy-dom）を入れる
-orca plugin test .          # model・migrate・state・view・worker と、窓の常駐のプロセスのテスト
+orca plugin test .          # model・write・state・view・worker と、窓の常駐のプロセスのテスト
 orca plugin check . && orca plugin validate .
 COCKPIT_PORT=47299 node --disable-warning=ExperimentalWarning fixtures/demo.ts $TMPDIR/ckdemo   # 架空の 4 案件で窓を手元で動かす
 node window/state.ts <ワークスペースの root>   # hook と窓口が読む判定済みの状態

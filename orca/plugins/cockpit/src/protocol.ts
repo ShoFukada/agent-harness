@@ -102,9 +102,9 @@ export type CockpitView = {
   errors: string[]
   /** メインを除く、このワークスペースのエージェント。 */
   workers: AgentRow[]
-  /** worker の記録（tasks[].worker.dispatch_id）ごとの Orca の様子。null は Orca に無い。パネルは読まないので undefined。 */
+  /** Run から引いた今の Dispatch ごとの Orca の様子。null は Orca に無い。 */
   dispatches?: Record<string, DispatchFact | null>
-  /** 担当の今（session で引く）。パネルは持たない。 */
+  /** 担当の今（session で引く）。 */
   owners?: OwnerLive[]
   /** 担当の今を最後の読み直しで読めなかった（owners は前の値か空）。放置の判定がチャットの担当のタスクを保留する。 */
   ownersStale?: boolean
@@ -122,7 +122,7 @@ export type CockpitView = {
   taskSeen?: TaskSeen
   /** at の無い開いたカードを最初に見つけた時刻。 */
   firstSeen?: Record<string, string>
-  /** タスクの id → 今の Dispatch（Run の続きをたどった先）。パネルは持たない。 */
+  /** タスクの id → 今の Dispatch（Run の続きをたどった先）。 */
   current?: Record<string, string>
   /** Orca にある端末の handle（Orca を読めていなければ無い）。カードの相談のタブが閉じたら話し中を外すのに使う。 */
   terminals?: string[]
@@ -130,9 +130,9 @@ export type CockpitView = {
   terminalsPartial?: boolean
   /** カードの相談のメモ。パネルは持たない。 */
   consults?: ConsultMemo[]
-  /** この案件の worker と担当が出した、答えの無い orchestration の question。パネルは持たない。 */
+  /** この案件の worker と担当が出した、答えの無い orchestration の question。 */
   questions?: QuestionFact[]
-  /** 一緒に作る仕事の担当の handle → その担当の Run で終わっていない worker の Dispatch（state.ts の OrcaFacts.coordinating）。パネルは持たない。 */
+  /** 一緒に作る仕事の担当の handle → その担当の Run で終わっていない worker の Dispatch（state.ts の OrcaFacts.coordinating）。 */
   coordinating?: Record<string, string[]>
   /** 窓からの質問（控えの節は新しいものだけに絞る）。パネルは持たない。 */
   asks?: AskThread[]
@@ -201,21 +201,36 @@ export type WindowView = {
   errors: string[]
 }
 
+export type BoardSummary = {
+  root: string
+  name: string
+  state: CockpitView['state']
+  total: number
+  counts: Partial<Record<Card['kind'], number>>
+  errors: string[]
+}
+export type Summary = { focused?: string; boards: BoardSummary[]; errors: string[] }
+export type Changed = { roots: string[]; focused?: string | null }
+export type CardDetail = { card?: Card; figure?: string; draft?: DraftCheck; errors: string[] }
+
 declare module 'orca' {
   interface PluginRequests {
-    'cockpit.get': { output: CockpitView }
+    'cockpit.summary': { output: Summary }
+    'cockpit.refresh': { output: { errors: string[] } }
+    'cockpit.get': { input: { root?: string } | undefined; output: CockpitView }
+    'cockpit.card': { input: { root: string; id: string }; output: CardDetail }
     'cockpit.op': { input: OpInput; output: { view: CockpitView; notify?: NotifyResult } }
     'cockpit.notify': { output: NotifyResult }
     /** ファイルを Orca で開く。path はワークスペースからの相対パスか、同じリポジトリの worktree の中の絶対パス。 */
-    'cockpit.open': { input: { path: string }; output: OpenResult }
-    'cockpit.focus': { input: { terminalId: string }; output: FocusResult }
+    'cockpit.open': { input: { root: string; path: string }; output: OpenResult }
+    'cockpit.focus': { input: { terminalId?: string; worktree?: string }; output: FocusResult }
     /** 送る文面を clip-draft に渡し、宛先の書式でクリップボードに入れる。 */
     'cockpit.clip': { input: { text: string; format: DraftFormat }; output: ClipResult }
     /** カードの担当を開く（担当の端末を前に出す。チャットの担当はワークスペースを開く）。 */
-    /** root と item_rev は画面が表示していたもの。前面が変わったあと・担当が書き換えたあとの要求は断る。 */
+    /** root と item_rev は画面が表示していたもの。案件が無くなったあと・担当が書き換えたあとの要求は断る。 */
     'cockpit.talk': { input: { root: string; item_id: string; item_rev: number }; output: TalkResult }
   }
   interface PluginPanelEvents {
-    'cockpit.changed': CockpitView
+    'cockpit.changed': Changed
   }
 }

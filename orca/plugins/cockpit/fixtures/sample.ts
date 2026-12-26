@@ -14,6 +14,12 @@ const today = (now: number, h: number, m = 0) => {
 
 export type SampleWs = { dir: string; cockpit: Cockpit; log: UserLog; figure?: string }
 
+/** 見本では run_X → task_X → ctx_X の 1 件ずつを返す。 */
+export const sampleChain = {
+  runTasks: async (run: string) => [{ id: run.replace(/^run_/, 'task_'), status: '' }],
+  taskLink: async (task: string) => ({ dispatch: task.replace(/^task_/, 'ctx_'), followUpOf: null })
+}
+
 export function sample(now = Date.now()): SampleWs[] {
   const aoba: Cockpit = {
     version: 2,
@@ -29,7 +35,7 @@ export function sample(now = Date.now()): SampleWs[] {
       { id: 's4', title: '定例と議事録' }
     ],
     tasks: [
-      { id: 't1', stream: 's1', phase: '実装', title: '一覧の並べ替えと絞り込み', state: 'open', next: 'レビューの指摘を直して stg に出す', worker: { task_id: 'task_aoba_list', dispatch_id: 'ctx_aoba_list' } },
+      { id: 't1', stream: 's1', phase: '実装', title: '一覧の並べ替えと絞り込み', state: 'open', next: 'レビューの指摘を直して stg に出す', worker: { task_id: 'task_aoba_list', run_id: 'run_aoba_list' } },
       { id: 't2', stream: 's2', phase: '設計', title: '構成案の図と本文', state: 'open', next: '入口の描き方を決めてから送る版を作る' },
       { id: 't3', stream: 's3', phase: '設計', title: '利用上限の確認', state: 'open', wait: { kind: 'person', who: '田中さん', what: '利用上限の回答', since: iso(now - 50 * H) }, next: '回答が来たら繋ぎ込みの見積もり' },
       { id: 't4', stream: 's4', phase: '要件', title: '議事録の取りまとめ', state: 'ok' }
@@ -91,14 +97,14 @@ export function sample(now = Date.now()): SampleWs[] {
         reply: 'needed'
       },
       {
-        id: 'c4', rev: 3, kind: 'talk', state: 'open', at: iso(now - 20 * H), stream: 's2',
+        id: 'c4', rev: 3, kind: 'consult', state: 'open', at: iso(now - 20 * H), stream: 's2',
         title: 'AWS アカウントの分け方（1 つか、分けるか）',
         purpose: '構成案の前提（アカウントの数）を決め、見積もりを出せる',
         why: '田中さんの回答が明日の午前に来るので、その前に考えをそろえたい',
         fallback: '話せないまま回答が来たら、担当の今の考えで進めて構成案に書く',
         quote: 'アカウントは本番と検証で分けたほうがいいですか？',
-        last: { text: '田中さんに送った内容で、あとは回答次第で決める感じにしよう。', at: iso(now - 19 * H), by: '私' },
-        next: '田中さんの回答（明日の午前）を待つ'
+        stance: '田中さんに送った内容で、あとは回答次第で決める感じにしよう。',
+        issue: '田中さんの回答（明日の午前）を待つ'
       },
       {
         id: 'w1', rev: 2, kind: 'send', state: 'waiting', at: iso(now - 60 * H), stream: 's3',
@@ -176,7 +182,7 @@ export function sample(now = Date.now()): SampleWs[] {
     main: { agent: 'claude', terminal: 'term_h_main', run_id: 'run_h_main' },
     streams: [{ id: 'h1', title: 'ログ集計の見直し' }, { id: 'h2', title: '設計図のページ' }],
     tasks: [
-      { id: 'u1', stream: 'h1', phase: '実装', title: '集計の分け方を直す', state: 'open', worker: { task_id: 'task_h_log', dispatch_id: 'ctx_h_log' } },
+      { id: 'u1', stream: 'h1', phase: '実装', title: '集計の分け方を直す', state: 'open', worker: { task_id: 'task_h_log', run_id: 'run_h_log' } },
       { id: 'u2', stream: 'h2', phase: '実装', title: '流れと構成の図', state: 'ok' }
     ],
     cards: [

@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "description": "全案件の「私の番」を期限順に並べ、決める・送る・許す・見るをその場で返し、担当のチャットへ渡す。",
   "engines": {
-    "orca": ">=1.4.259"
+    "orca": ">=1.4.322"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
