@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { busyWorker, carryLast, coordinating, currentDispatches, openQuestions, readRuns, orcaAgents, pluginProblem, questionFacts, screenAsk, stopReason, toolAsk, type PluginRow, type PsAgent, type PsRow, type RunPage, type RunWorker, type TaskLink, type WorkerShow } from './orca-state.ts'
+import { busyWorker, carryLast, coordinating, currentDispatches, openQuestions, readRuns, orcaAgents, orcaDispatches, pluginProblem, questionFacts, screenAsk, stopReason, toolAsk, type PluginRow, type PsAgent, type PsRow, type RunPage, type RunWorker, type TaskLink, type WorkerShow } from './orca-state.ts'
 
 const row = (o: Partial<PluginRow>): PluginRow => ({ pluginKey: 'local.cockpit', status: 'running', needsReconsent: false, isDev: false, ...o })
 
@@ -42,8 +42,8 @@ test('今の Dispatch: Run のタスクの Dispatch を follow_up_of でつな�
   const c = {
     version: 2, workspace: { name: 'x' }, streams: [], cards: [],
     tasks: [
-      { id: 't1', stream: 's', phase: '実装', title: 'a', state: 'run', worker: { run_id: 'run_1', task_id: 'task_a' } },
-      { id: 't2', stream: 's', phase: '実装', title: 'b', state: 'run', worker: { run_id: 'run_1', task_id: 'task_x' } },
+      { id: 't1', stream: 's', phase: '実装', title: 'a', state: 'open', worker: { run_id: 'run_1', task_id: 'task_a' } },
+      { id: 't2', stream: 's', phase: '実装', title: 'b', state: 'open', worker: { run_id: 'run_1', task_id: 'task_x' } },
       { id: 't3', stream: 's', phase: '実装', title: 'c', state: 'ok', worker: { run_id: 'run_2', task_id: 'task_z' } }
     ]
   } as const
@@ -137,6 +137,13 @@ test('端末の画面の末尾から、選択肢の付いた問いを読む（�
   assert.equal(screenAsk(['直したこと:', '1. 一覧の並び', '2. 絞り込み', '', '❯ ']), undefined)
 })
 
+test('Run と併記した dispatch_id は今の Dispatch が引けなくても問い合わせない', async () => {
+  const { sample } = await import('../fixtures/sample.ts')
+  const c = sample()[0]!.cockpit
+  c.tasks[0]!.worker!.dispatch_id = 'ctx_old'
+  assert.deepEqual(await orcaDispatches(c, async () => assert.fail('古い Dispatch を参照した'), {}), {})
+})
+
 test('question を案件に結ぶ: 窓口の Run 宛てと、案件の木の中の担当宛てだけ。終わった Dispatch の問いは除く', async () => {
   const { sampleInbox } = await import('../fixtures/demo.ts')
   const now = Date.parse('2026-11-22T01:00:00+09:00')
@@ -147,16 +154,16 @@ test('question を案件に結ぶ: 窓口の Run 宛てと、案件の木の中�
   ]
   const c = {
     main: { run_id: 'run_aoba' }, cards: [], streams: [{ id: 's1', title: '配車画面の改修' }, { id: 's2', title: 'AWS 構成案' }],
-    tasks: [{ id: 't1', stream: 's1', title: '一覧の並べ替えと絞り込み', state: 'run', worker: { task_id: 'x', dispatch_id: 'ctx_aoba_list' } }],
+    tasks: [{ id: 't1', stream: 's1', title: '一覧の並べ替えと絞り込み', state: 'open', worker: { task_id: 'x', run_id: 'run_aoba_list' } }],
     owners: [{ id: 'o1', title: 'AWS 構成案', stream: 's2', session: 'sess-aws' }]
   } as unknown as Parameters<typeof questionFacts>[0]
   const live = (wt: string): WorkerShow => ({ projection: { stage: { worker: 'dispatched' }, liveness: { verdict: 'live' }, workspace: { id: `r::${wt}` } } })
   const shows: Record<string, WorkerShow> = { ctx_aws_fig: live('/w/aoba-aws-fig'), ctx_other: live('/elsewhere') }
   const owners = [{ session: 'sess-aws', kind: 'chat' as const, state: 'working' as const, worktree: '/w/aoba-aws' }]
-  const facts = await questionFacts(c, '/w/aoba', ps, openQuestions(sampleInbox(now)), { ctx_aoba_list: { state: 'dispatched' } }, {}, owners, async (d) => shows[d] ?? null)
+  const facts = await questionFacts(c, '/w/aoba', ps, openQuestions(sampleInbox(now)), { ctx_aoba_list: { state: 'dispatched' } }, { t1: 'ctx_aoba_list' }, owners, async (d) => shows[d] ?? null)
   assert.deepEqual(facts.map((q) => [q.id, q.to, q.task, q.stream, q.asker]), [['msg_q1', 'main', 't1', 's1', undefined], ['msg_q2', 'owner', undefined, 's2', '構成図']])
   // 聞いた worker が終わっていれば、もう答えを待っていない。
-  const done = await questionFacts(c, '/w/aoba', ps, openQuestions(sampleInbox(now)), { ctx_aoba_list: { state: 'succeeded', settledAt: now } }, {}, owners, async (d) => shows[d] ?? null)
+  const done = await questionFacts(c, '/w/aoba', ps, openQuestions(sampleInbox(now)), { ctx_aoba_list: { state: 'succeeded', settledAt: now } }, { t1: 'ctx_aoba_list' }, owners, async (d) => shows[d] ?? null)
   assert.deepEqual(done.map((q) => q.id), ['msg_q2'])
 })
 

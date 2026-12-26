@@ -25,7 +25,6 @@ metadata:
 | サイドバーの名前・親子関係・状態をそろえる | worktree-flow skill の [references/sidebar.md](../worktree-flow/references/sidebar.md) |
 | カードの相談から返しが届いた、hook が反映していない返しか残った相談のタブを名指しした | [references/consult.md](references/consult.md)「カードの相談」 |
 | 窓からの質問の返しが届いた、hook が質問の返し・返しの無い「この答えを窓口に返す」・担当に伝えていない返しを名指しした | [references/consult.md](references/consult.md)「窓から質問する」 |
-| 帳簿を版 3 に移す前（帳簿に `intake` が無い間） | [references/setup.md](references/setup.md)「版 3 の道具が入るまで」 |
 
 # 役割
 - メインは、そのワークスペースで深田とやり取りする窓口。まとまった作業は担当と worker に任せ、結果を取り込み、操縦席を最新に保つ

@@ -14,7 +14,6 @@ codex="${1:+1}"
 # （2026-11-16 に、requests[].state を手書きのまま数えて、済んだ依頼 2 件をメインが作業中と思い込んだ）。読めなければ空。
 # state.ts は cockpit.json の形の版 2 だけを読み、版 1 は例外で落ちる。
 COCKPIT_STATE="${COCKPIT_STATE:-$HOME/.config/agent-harness/orca/plugins/cockpit/window/state.ts}"
-COCKPIT_MIGRATE="$(dirname "$COCKPIT_STATE")/migrate.ts"
 # 役割の文書（roles）は持ち主の環境の側に置く。hook は ~/.claude/hooks の symlink から呼ばれるので、自分の場所からの相対では辿れない
 CLAUDE_ROLES_DIR="${CLAUDE_ROLES_DIR:-$HOME/.config/nix-darwin/claude/roles}"
 cockpit_state() { node "$COCKPIT_STATE" "$1" 2>/dev/null; }
@@ -23,7 +22,7 @@ migrate_line() {
   # -s で全体を読む（後ろが壊れたファイルでも、先頭の値だけを出して版 1 と案内しないように）
   v=$(jq -rs 'if length == 1 and (.[0] | type) == "object" then (.[0].version // 1) else empty end' "$1/.orca/cockpit.json" 2>/dev/null)
   [ -n "$v" ] && [ "$v" != 2 ] &&
-    printf '\n【操縦席】cockpit.json が版 %s のままで、状態を読めない。移し替えが要る（中身の確かめは node %s %s。手順は cockpit skill の references/setup.md「移し替え」）\n' "$v" "$COCKPIT_MIGRATE" "$1"
+    printf '\n【操縦席】cockpit.json が版 %s のままで、状態を読めない。移し替えが要る（版 2 の cards が必要。cockpit skill の references/setup.md「移し替え」）\n' "$v"
 }
 pick() { printf '%s' "$state" | jq -r "$1" 2>/dev/null; }
 

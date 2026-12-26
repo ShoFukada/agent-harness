@@ -150,11 +150,11 @@ class Cockpit(unittest.TestCase):
         self.assertIn("「案件A」", self.start())
         for out in (self.start(), self.prompt()):
             self.assertIn("【操縦席】cockpit.json が版 1 のままで、状態を読めない。移し替えが要る", out)
-            self.assertIn("migrate.ts %s。手順は cockpit skill の references/setup.md「移し替え」" % self.dir, out)
+            self.assertIn("版 2 の cards が必要。cockpit skill の references/setup.md「移し替え」", out)
         self.write("cockpit.json", {})
         self.assertNotIn("移し替え", self.prompt())
         self.write("cockpit.json", '{"version": 1} garbage')
-        self.assertNotIn("移し替え", self.prompt(), "後ろが壊れたファイルに --write を案内しない")
+        self.assertNotIn("移し替え", self.prompt(), "後ろが壊れたファイルを版 1 と決めつけない")
 
     def test_no_cockpit_no_line(self):
         self.assertNotIn("【操縦席】", self.start())
@@ -226,7 +226,7 @@ class Cockpit(unittest.TestCase):
 
     def test_unpushed_is_quiet_while_a_task_runs_or_a_push_item_is_open(self):
         self.git_ahead_by_one()
-        self.write("cockpit.json", {"tasks": [task("t1", "run")]})
+        self.write("cockpit.json", {"tasks": [task("t1", "open")]})
         self.assertNotIn("push していない", self.prompt())
         self.write("cockpit.json", {"cards": [card("p1", "permit", scope="push", stream="s1")]})
         self.assertNotIn("push していない", self.prompt())
@@ -255,20 +255,20 @@ class Cockpit(unittest.TestCase):
         self.assertNotIn("未反映", self.prompt())
 
     def test_the_role_and_the_whole_picture_come_at_start_not_on_every_prompt(self):
-        # 件数は私の番の 5 種類だけ。届いた・話し中・報告と済んだカードは数えない
+        # 件数は私の番の 5 種類だけ。届いた・相談・報告と済んだカードは数えない
         self.write("cockpit.json", {
             "workspace": {"name": "案件A"},
             "cards": [full_card("d1", "decide"), card("a1", "report", stream="s1"), full_card("v1", "review"),
-                      card("d2", "decide", "done", stream="s1"), card("i1", "inbox"), card("c1", "talk", stream="s1"),
+                      card("d2", "decide", "done", stream="s1"), card("i1", "inbox"), full_card("c1", "consult", issue="論点", stance="案"),
                       card("w1", "send", "waiting", stream="s1", awaiting={"who": "先方の担当者", "what": "回答", "since": "2026-11-20T10:00:00+09:00"})],
-            "tasks": [task("t1", "run", title="画面の実装", worker={"task_id": "task_1", "dispatch_id": "ctx_1"}),
-                      task("t2", "run", title="メインの作業")]})
+            "tasks": [task("t1", "open", title="画面の実装", worker={"task_id": "task_1", "run_id": "run_1"}),
+                      task("t2", "open", title="メインの作業")]})
         env = self.fake_orca([], shows={"ctx_1": self.show("ready")})
         start = lambda: run(self.reminder, env=env, hook_event_name="SessionStart", source="startup", session_id=str(uuid.uuid4()), cwd=self.dir)
         out = start()
         self.assertIn("「案件A」のメイン（窓口）", out)
         self.assertIn("窓口の役割の本文", out)
-        # 種類の名前は窓の名前（R84）。版 3 の窓は kind: talk のカードを協議中に数えない（協議中は talk の op から決まる）
+        # 種類の名前は窓の名前（R84）。相談のカードは協議中に数えない（協議中は talk の op から決まる）
         self.assertIn("全体: 私の番 2 件（判断 1・確認 1）・話し中 0・顧客待ち 1・動いている worker 1（画面の実装）", out)
         # R184: 発言のたびに役割と件数を流すと、次にやることが薄れた
         out = self.prompt_with(env)
@@ -342,7 +342,7 @@ class Cockpit(unittest.TestCase):
         long = "とても長い名前の仕事でサイドバーで切れてしまうもの"
         self.write("cockpit.json", {
             "streams": [{"id": "s1", "title": "仕事"}, {"id": "s2", "title": long}],
-            "tasks": [task("t2", "run", stream="s2")],
+            "tasks": [task("t2", "open", stream="s2")],
             "routes": [{"id": "slack", "label": "Slack #dev", "error": "token expired"}],
             "cards": [card("d1", "decide"), card("d2", "decide", stream="s1"), card("i1", "inbox"),
                       card("w1", "send", "waiting", stream="s1", awaiting={"who": "先方の担当者", "what": "回答", "since": "2026-11-01T10:00:00+09:00",
@@ -419,7 +419,9 @@ class Cockpit(unittest.TestCase):
         with open(orca, "w", encoding="utf-8") as fh:
             fh.write('#!/bin/sh\necho "$*" >> "%s/calls"\n[ "$1" = terminal ] && exec cat "%s/terms.json"\n[ "$1" = plugin ] && exec cat "%s/plugins.json"\n'
                      '[ "$1" = agent ] && echo \'{"ok": true, "result": {"agents": []}}\' && exit 0\n'
-                     'if [ "$1" = orchestration ]; then\n  [ -f "%s/$4.json" ] && exec cat "%s/$4.json"\n'
+                     'if [ "$1" = orchestration ]; then\n  [ "$2" = task-list ] && echo \'{"ok":true,"result":{"tasks":[{"id":"task_\'"${4#run_}"\'","status":"running"}]}}\' && exit 0\n'
+                     '  [ "$2" = dispatch-show ] && echo \'{"ok":true,"result":{"dispatch":{"id":"ctx_\'"${4#task_}"\'"}}}\' && exit 0\n'
+                     '  [ -f "%s/$4.json" ] && exec cat "%s/$4.json"\n'
                      '  echo \'{"ok": false, "error": {"code": "dispatch_not_found", "message": "no dispatch"}}\'; exit 1\nfi\n'
                      'cat "%s/ps.json"\n'
                      % (self.dir, self.dir, self.dir, show_dir, show_dir, self.dir))
@@ -437,12 +439,12 @@ class Cockpit(unittest.TestCase):
         return run(self.reminder, env=env, hook_event_name="UserPromptSubmit", session_id=str(uuid.uuid4()), cwd=self.dir)
 
     def test_tasks_whose_worker_finished_long_ago_or_is_missing_are_named_with_the_fix(self):
-        w = lambda n: {"task_id": "task_" + n, "dispatch_id": "ctx_" + n}
+        w = lambda n: {"task_id": "task_" + n, "run_id": "run_" + n}
         self.write("cockpit.json", {
             "cards": [card("d1", "decide", stream="s1", tasks=["t6"])],
-            "tasks": [task("t1", "ok", worker=w("1")), task("t25", "run", worker=w("25")),
-                      task("t26", "run", worker=w("26")), task("t27", "run", worker=w("27")),
-                      task("t30", "run", worker=w("30")), task("t6", "wait", worker=w("6")), task("t7", "run")]})
+            "tasks": [task("t1", "ok", worker=w("1")), task("t25", "open", worker=w("25")),
+                      task("t26", "open", worker=w("26")), task("t27", "open", worker=w("27")),
+                      task("t30", "open", worker=w("30")), task("t6", "open", worker=w("6")), task("t7", "open")]})
         env = self.fake_orca([], shows={
             "ctx_25": self.show("succeeded", done_ms_ago=11 * 60000),
             "ctx_26": self.show("succeeded", done_ms_ago=5 * 60000),
@@ -450,13 +452,15 @@ class Cockpit(unittest.TestCase):
         out = self.prompt_with(env)
         self.assertIn("【操縦席】worker が終わったのに取り込んでいないタスク: t25\n", out)
         self.assertIn("missing_workers 1 件（t30）", out)
-        shows = ["orchestration worker-show --dispatch ctx_%s --full --json" % n for n in ("25", "26", "27", "30", "6")]
+        shows = [cmd for n in ("25", "26", "27", "30", "6") for cmd in (
+            f"orchestration task-list --run run_{n} --json", f"orchestration dispatch-show --task task_{n} --json",
+            f"orchestration worker-show --dispatch ctx_{n} --full --json")]
         self.assertEqual(sorted(self.calls()), sorted(["agent list --json", "plugin list --json", "terminal list --limit 500 --json", "worktree ps --limit 500 --json", *shows]),
                          "orca はそれぞれ 1 回だけ。済んだタスクの Dispatch は問い合わせない")
 
     def test_orca_is_not_called_without_a_task_given_to_a_worker(self):
-        self.write("cockpit.json", {"tasks": [task("t1", "ok", worker={"task_id": "task_1", "dispatch_id": "ctx_1"}),
-                                              task("t2", "run")]})
+        self.write("cockpit.json", {"tasks": [task("t1", "ok", worker={"task_id": "task_1", "run_id": "run_1"}),
+                                              task("t2", "open")]})
         out = self.prompt_with(self.fake_orca([]))
         self.assertNotIn("worker が", out)
         # 版 3 の窓は、止まったエージェントと担当の様子（放置の検出・一緒に作る仕事）を見るため、worker の無いときもエージェント・端末・worktree の一覧を 1 回ずつ読む。worker-show は呼ばない

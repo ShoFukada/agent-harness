@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { sample } from '../fixtures/sample.ts'
 import { askChoices, askWords, withoutChoices, draftFormat, escapeAskSections, latestAnswer, latestChoices, missingFields, unanswered, nextOp, overlay, parseCockpit, shownTask, UNDO_GRACE_MS, unappliedOps, upgradeCard, type Card, type Cockpit, type Op, type UserLog } from './model.ts'
-import { appendOp, notifyMain, readNotified, SIGNAL, signalPlan, signalText, splitLine, writeAtomic, writeNotified } from './store.ts'
+import { appendOp, emptyFiles, loadFiles, notifyMain, readNotified, SIGNAL, signalPlan, signalText, splitLine, writeAtomic, writeNotified } from './store.ts'
 
 const NOW = Date.parse('2026-11-21T10:00:00+09:00')
 const aoba = (): Cockpit => structuredClone(sample(NOW)[0]!.cockpit)
 const op = (o: Partial<Op> & Pick<Op, 'op_id' | 'item_id' | 'type'>): Op => ({ at: new Date(NOW).toISOString(), item_rev: 1, ...o })
 const statusOf = (c: Cockpit, log: UserLog, id: string) => overlay(c, log).find((v) => v.card.id === id)!
 
-test('操作が無ければ、開いたカードは私の番、開いた話し中（版 2 の talk）は相談として私の番、送ったものは顧客待ち、済んだものは片付いた', () => {
+test('操作が無ければ、開いたカードは私の番、送ったものは顧客待ち、済んだものは片付いた', () => {
   const c = parseCockpit(JSON.stringify(aoba()))
   const log = { ops: [] }
   assert.equal(statusOf(c, log, 'd21').status, 'mine')
@@ -114,12 +114,55 @@ test('送る文面の書式: format が先、無ければ経路、それでも�
   assert.equal(parseCockpit(JSON.stringify(c)).cards.find((x) => x.id === card.id)!.draft, undefined)
 })
 
-test('版 2 の古い形を読む: 開いた talk は相談、at が無ければ created_at、worker は dispatch_id だけでも run_id だけでも読む', () => {
+test('閉じた talk を残し、at が無ければ created_at を使う。worker は run_id と task_id で読む', () => {
   assert.equal(upgradeCard({ id: 'c', rev: 1, kind: 'talk', state: 'done', title: 't' }).kind, 'talk')
   assert.equal(upgradeCard({ id: 'p', rev: 1, kind: 'permit', state: 'open', title: 't', created_at: '2026-11-21T19:31:42+09:00' }).at, '2026-11-21T19:31:42+09:00')
   const c = aoba()
   c.tasks[0]!.worker = { task_id: 'task_1', run_id: 'run_1' }
   assert.deepEqual(parseCockpit(JSON.stringify(c)).tasks[0]!.worker, { task_id: 'task_1', run_id: 'run_1' })
+})
+
+test('loadFiles は古い行の理由を errors に出し、ほかの行と閉じた talk は残す。items に戻ったら前回の表示を保つ', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'cockpit-old-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dir = path.join(root, '.orca')
+  mkdirSync(dir)
+  const save = (name: string, data: unknown) => writeFileSync(path.join(dir, name), JSON.stringify(data))
+  const c = aoba()
+  c.cards = [c.cards.find((x) => x.id === 'c4')!]
+  c.cards[0]!.created_at = c.cards[0]!.at
+  delete c.cards[0]!.at
+  c.tasks[0]!.worker!.dispatch_id = 'ctx_old'
+  const task = { id: 't', title: '作業', phase: '確認', state: 'open' }
+  const talk = { id: 'x', kind: 'talk', rev: 1, title: '相談', state: 'open' }
+  const closed = { ...talk, id: 'closed', state: 'done' }
+  const oldWorker = { task_id: 'task_x', dispatch_id: 'ctx_old' }
+  const terminal = 'orca_session_id:chat'
+  const fields = ['status', 'waiting_on', 'waiting_since', 'check_on']
+  const states = ['run', 'idle', 'wait', 'stop']
+  save('cockpit.json', {
+    ...c, main: { terminal }, owners: [{ id: 'owner', terminal, worker: oldWorker }],
+    cards: [...c.cards, talk, closed, { ...talk, id: 'waiting', state: 'waiting' }],
+    tasks: [...c.tasks, ...fields.map((k) => ({ ...task, id: k, [k]: 'x' })),
+      ...states.map((state) => ({ ...task, id: state, state })), { ...task, worker: oldWorker }]
+  })
+  save('cockpit.archive.json', { cards: [talk, closed] })
+  const f = await loadFiles(root, emptyFiles())
+  assert.deepEqual(f.cockpit!.tasks, c.tasks)
+  assert.deepEqual(f.cockpit!.cards, [{ ...c.cards[0], at: c.cards[0]!.created_at }, closed])
+  assert.deepEqual(f.archive, [closed])
+  assert.deepEqual(f.cockpit!.owners, [{ id: 'owner' }])
+  assert.equal(f.cockpit!.main!.terminal, undefined)
+  const errors = f.errors.join('\n')
+  for (const k of [...fields, ...states]) assert.match(errors, new RegExp(`タスク ${k}（.*${k}`))
+  for (const why of [/カード x.*talk.*consult/, /カード waiting.*talk/, /archive.json.*カード x.*talk/, /タスク t（worker.*run_id/, /担当 owner.*worker.*run_id/, /担当 owner.*terminal.*session/, /main.terminal.*チャット/]) assert.match(errors, why)
+  save('cockpit.json', { version: 1, items: [talk] })
+  save('cockpit.archive.json', { items: [closed] })
+  const old = await loadFiles(root, f)
+  assert.equal(old.cockpit, f.cockpit)
+  assert.equal(old.archive, f.archive)
+  assert.equal(old.errors.length, 2, old.errors.join('\n'))
+  assert.ok(old.errors.every((e) => e.includes('items') && e.includes('cards')))
 })
 
 test('種類ごとの片付けの言葉: 許すは「許した」、送る前の送ったは「送った」、別の答えは本文', () => {
@@ -131,9 +174,9 @@ test('種類ごとの片付けの言葉: 許すは「許した」、送る前の
   assert.equal(statusOf(a, { ops: [op({ op_id: 2, item_id: 'd22', item_rev: 2, type: 'sent' })] }, 'd22').how, '送信済み')
 })
 
-test('cockpit.json は版 2 だけを読み、版 1 は移し替えの手順を添えて断る。形の誤りのカードはその 1 枚だけ外して名指しする', () => {
+test('cockpit.json は版 2 だけを読み、版 1 は理由を添えて断る。形の誤りのカードはその 1 枚だけ外して名指しする', () => {
   assert.doesNotThrow(() => parseCockpit(JSON.stringify(aoba())))
-  assert.throws(() => parseCockpit(JSON.stringify({ workspace: { name: 'x' }, streams: [], tasks: [], items: [] })), /migrate\.ts/)
+  assert.throws(() => parseCockpit(JSON.stringify({ workspace: { name: 'x' }, streams: [], tasks: [], items: [] })), /cards.*items/)
   const bad = { ...aoba(), cards: [{ id: 'x', rev: 1, kind: 'ask', title: 't', state: 'open' }, ...aoba().cards] }
   const problems: string[] = []
   assert.equal(parseCockpit(JSON.stringify(bad), problems).cards.length, aoba().cards.length)
@@ -225,7 +268,7 @@ test('path:行 をファイルと行に分ける', () => {
 })
 
 test('worker の記録があるタスクは Dispatch の様子から決め、記録の無いタスクと Orca を読んでいない画面では様子が無い（重ね方は state.ts の judgeTasks）', () => {
-  const t = { id: 't', stream: 's', phase: 'p', title: 't', state: 'open' as const, worker: { task_id: 'task_1', dispatch_id: 'ctx_1' } }
+  const t = { id: 't', stream: 's', phase: 'p', title: 't', state: 'open' as const, worker: { task_id: 'task_1', run_id: 'run_1' } }
   assert.deepEqual(shownTask(t, { state: 'dispatched', liveness: 'live' }), { state: 'run', why: 'working' })
   assert.deepEqual(shownTask(t, { state: 'succeeded' }), { state: 'wait', why: 'intake' })
   assert.deepEqual(shownTask(t, { state: 'dispatched', liveness: 'exited' }), { state: 'stop', why: 'stopped', stop: 'dead' })
@@ -263,7 +306,7 @@ test('操作は押した瞬間のファイルで確かめる: 画面が古くて
   assert.equal((await appendOp(root, shown, { root, item_id: '', item_rev: 0, type: 'repeat' })).ops.at(-1)!.type, 'repeat')
   await assert.rejects(appendOp(root, shown, { root, item_id: 'd21', item_rev: 1, type: 'repeat' }), /カードに付けません/)
   writeFileSync(path.join(root, '.orca', 'cockpit.json'), JSON.stringify({ workspace: { name: 'x' }, streams: [], tasks: [], items: [] }))
-  await assert.rejects(appendOp(root, shown, { root, item_id: 'd21', item_rev: 1, type: 'talk' }), /migrate\.ts/)
+  await assert.rejects(appendOp(root, shown, { root, item_id: 'd21', item_rev: 1, type: 'talk' }), /cards.*items/)
 })
 
 test('深田さんの返答で閉じたカードは、選択肢の記録が無くても種類ごとの返答の名前で出す（担当が片付けたと出さない）', () => {

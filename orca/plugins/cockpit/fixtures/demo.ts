@@ -7,7 +7,7 @@ import { createServer, type AskCmd, type Orca, type PsRow } from '../window/serv
 import { askTitle } from '../window/ask-tabs.ts'
 import type { InboxMessage } from '../window/orca-state.ts'
 import { taskSig, type Task, type Wait } from '../src/model.ts'
-import { sample, UNSEEN } from './sample.ts'
+import { sample, sampleChain, UNSEEN } from './sample.ts'
 
 /**
  * Claude Code の AskUserQuestion の画面（terminal read --screen の末尾）。問いの文の下に「❯ 1. …」の選択肢が並び、
@@ -75,7 +75,7 @@ export function writeSample(base: string, now = Date.now()): { roots: Record<str
   // 青葉物流に、窓口の Run と、AskUserQuestion で止まった地図の調査の worker を足す（止まった問いの見本）。
   const aobaC = ws.find((w) => w.dir === 'aoba')!.cockpit
   aobaC.main = { ...aobaC.main, run_id: 'run_aoba' }
-  aobaC.tasks.push({ id: 't5', stream: 's1', phase: '調査', title: '朝の地図の遅さの調査', state: 'open', next: '地図の読み込みを測って原因を絞る', worker: { task_id: 'task_aoba_map', dispatch_id: 'ctx_aoba_map' } })
+  aobaC.tasks.push({ id: 't5', stream: 's1', phase: '調査', title: '朝の地図の遅さの調査', state: 'open', next: '地図の読み込みを測って原因を絞る', worker: { task_id: 'task_aoba_map', run_id: 'run_aoba_map' } })
   // 見張る仕事（R152）。青葉物流は Orca に Bot があり、ハーネスは Orca に無い automation を指す（「Orca に設定が無い」の見本）。
   aobaC.streams.push({ id: 's5', title: '管理表と Slack の見回り', form: 'watch', watch: { automation: 'auto-aoba', targets: ['青葉の管理表', 'Slack #aoba-dev'], to: '青葉物流の窓口' } })
   ws.find((w) => w.dir === 'harness')!.cockpit.streams.push({ id: 'h3', title: '朝の定期確認', form: 'watch', watch: { automation: 'auto-gone', targets: ['全案件の操縦席'], to: 'ハーネスの窓口' } })
@@ -140,8 +140,7 @@ export function writeSample(base: string, now = Date.now()): { roots: Record<str
     switchTerminal: async (t) => void calls.push(['switch', t]),
     openFile: async (root, abs, line) => void calls.push(['open', root, abs, String(line ?? '')]),
     openUrl: async (url) => void calls.push(['url', url]),
-    runTasks: async () => [],
-    taskLink: async () => ({ dispatch: null, followUpOf: null })
+    ...sampleChain
   }
   return { roots, orca, calls }
 }

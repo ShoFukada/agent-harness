@@ -25,7 +25,7 @@
 | ワークスペースの root に push していない commit・変更がある（一任なし） | `push_check` | 深田の変更も含めて中身を確かめ、`scope: "push"` の許可のカードにして窓に出す。深田が選んでから commit・push する（references/cards.md「push の許可」）。今回だけの許可は一任に数えない |
 | 【worktree】取り込むか捨てるかの判断が要る worktree | 夜の定期確認（bin/worktree-sweep）の `sweep.json` | 取り込むか捨てるかを決める。残すなら `orca worktree set --worktree path:<path> --workspace-status completed` |
 | 判断材料が欠けている判断のカード | `missing_context` | references/cards.md「判断材料（context）」の 5 欄を埋める |
-| cockpit.json が版 1 のまま（移し替えが要る） | — | 未反映の操作を反映してから、references/setup.md「移し替え」の手順で移す |
+| cockpit.json が版 1 のまま（移し替えが要る） | — | 元の帳簿と操作ログを保ち、references/setup.md「移し替えが要ると出たとき」を読む |
 
 ## 開始・再開のときに流す文が長いとき
 hook の 1 つの出力は 10,000 字までで、超えると Claude Code は先頭 2,000 字だけを渡す。そこで `compaction-keep.py` が出力を約 9,500 字に収める。削った塊には `（長い行を N 字で切った。全文は …）` か `（N 字を省いた。全文は …）` が付くので、続きを進める前に全文をそのコマンドかファイルで読む。削る順は、開始・再開では作業メモと制約を同じ順で長い行から、圧縮のあとの組み直しでは発言・決定・制約と許可と却下の順（役割・件数・作業メモ・カードと再開の確かめは最後まで残す）。

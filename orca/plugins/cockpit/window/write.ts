@@ -21,7 +21,7 @@ export async function closeChecks(targets: CloseTarget[], orca: CloseOrca): Prom
     const asTasks = { tasks: targets.map((t) => ({ id: t.key, stream: '', phase: '', title: '', state: 'open', worker: t.worker })) } as unknown as Cockpit
     const { current } = await currentDispatches(asTasks, { tasks: orca.runTasks, link: orca.taskLink }, new Map())
     return Object.fromEntries(await Promise.all(targets.map(async (t): Promise<[string, CloseCheck]> => {
-      const dispatch = current[t.key] ?? t.worker.dispatch_id
+      const dispatch = current[t.key]
       const r = dispatch ? await orca.show(dispatch) : null
       return [t.key, { ...(dispatch && { dispatch }), fact: r ? dispatchFact(r) : null }]
     })))
@@ -36,18 +36,13 @@ async function readLedger(root: string): Promise<{ raw: Cockpit; log: UserLog; u
   if (text === undefined) throw new Error(`${root}/.orca/cockpit.json がない`)
   // 書き戻すのは読み込み（parseCockpit）を通す前の中身。読み込みは形の誤りのカードを外すので、通した中身を書くと消える。
   const raw = JSON.parse(text) as Cockpit
-  if (raw.version !== VERSION) throw new Error(`cockpit.json の version が ${String(raw.version)}。先に node window/migrate.ts で版 2 にする`)
+  if (raw.version !== VERSION) throw new Error(`cockpit.json の version が ${String(raw.version)}。版 ${VERSION} の cards が必要です。items は読めません`)
   const logText = await readInOrca(root, '.orca/cockpit.user.json')
   const uText = await readInOrca(root, '.orca/cockpit/utterances.jsonl')
   // 知らせ（hook が Orca の知らせを書く）と片付けたカード（承認で済になったタスクの判定に要る）も、窓と同じ判定のために読む。
   const nText = await readInOrca(root, '.orca/cockpit/notices.jsonl')
   const aText = await readInOrca(root, '.orca/cockpit.archive.json')
-  let archive: Card[] = []
-  try {
-    archive = aText ? parseArchive(aText).cards : []
-  } catch {
-    archive = []
-  }
+  const archive = aText ? parseArchive(aText).cards : []
   return { raw, log: logText ? parseUserLog(logText) : { ops: [] }, utterances: uText ? parseUtterances(uText) : [], notices: nText ? parseUtterances(nText) : [], archive }
 }
 
@@ -89,23 +84,15 @@ export async function write(root: string, change: unknown, check = false, lintOp
 
 /**
  * 版 3 へ移す。write なら元を cockpit.v2.json に控えて書く（控えが既にあれば上書きしない）。書かないときはロックも取らない。
- * Orca への問い合わせ（worker ごとに数秒）はロックの外で先に済ませる。ロックは 10 秒で外れるので、中で待つと
- * 並んで書いた変更を古い中身で上書きしうる。
  */
-export async function migrate(root: string, runOf: (dispatch: string) => Promise<string | undefined>, doWrite = false, now = Date.now()): Promise<MigrateV3> {
-  const runs: Record<string, string> = {}
-  for (const t of (await readLedger(root)).raw.tasks)
-    if (t.worker?.dispatch_id && !t.worker.run_id) {
-      const run = await runOf(t.worker.dispatch_id).catch(() => undefined)
-      if (run) runs[t.worker.dispatch_id] = run
-    }
+export async function migrate(root: string, doWrite = false, now = Date.now()): Promise<MigrateV3> {
   const release = doWrite ? await lockCockpit(root) : async () => {}
   try {
     const { raw, log, utterances } = await readLedger(root)
     if (raw.intake) throw new Error('すでに版 3 の形（intake がある）')
     const name = workspaceNameCheck(raw.workspace?.name)
     if (name && doWrite) throw new Error(`移し替えていない: ${name.message}`)
-    const r = migrateV3(raw, log, utterances, runs, now)
+    const r = migrateV3(raw, log, utterances, now)
     if (name) r.summary.unshift(`${name.message}（--write は直すまで断る）`)
     const problems: string[] = []
     parseCockpit(JSON.stringify(r.next), problems)
@@ -125,7 +112,7 @@ export async function migrate(root: string, runOf: (dispatch: string) => Promise
 
 /**
  * 待ちと済を事実から決める形（R204）へ移す（migrate-facts）。write なら元を cockpit.v3.json に控えて書く（控えが既にあれば上書きしない）。
- * 書かないときはロックも取らず、意味の変わる行の一覧だけを返す（窓口が原文と証拠で照合してから書く）。
+ * 書かないときはロックも取らず、照合する行の一覧だけを返す（窓口が原文と証拠で照合してから書く）。
  */
 export async function migrateToFacts(root: string, doWrite = false, now = Date.now()): Promise<MigrateFacts> {
   const release = doWrite ? await lockCockpit(root) : async () => {}
@@ -222,8 +209,7 @@ if (import.meta.main) {
       console.error('--write と --dry-run は一緒に使えない（書かずに確かめるなら --write を外す）')
       process.exit(2)
     }
-    const orca = orcaCli(process.env.COCKPIT_ORCA ?? 'orca')
-    migrate(path.resolve(plain[1] ?? '.'), async (d) => (await orca.show(d))?.dispatch?.runId ?? undefined, doWrite).then((r) => {
+    migrate(path.resolve(plain[1] ?? '.'), doWrite).then((r) => {
       console.log(r.summary.join('\n'))
       if (r.sort.length) console.log(`\n窓口が仕分ける古い依頼（id・題・タスク・最後の更新）:\n${r.sort.map((x) => `  ${x.id} ${x.title}｜${x.tasks}｜${x.last ?? '—'}`).join('\n')}`)
       console.log(doWrite ? '\n書き換えた。元は .orca/cockpit.v2.json' : '\n（書き換えていない。--write で書き換える）')
@@ -236,7 +222,7 @@ if (import.meta.main) {
     }
     migrateToFacts(path.resolve(plain[1] ?? '.'), doWrite).then((r) => {
       console.log(r.summary.join('\n'))
-      if (r.rows.length) console.log(`\n意味の変わる行（id・題｜前｜後｜理由）:\n${r.rows.map((x) => `  ${x.conflict ? '【決める】' : ''}${x.id} ${x.title}｜${x.before}｜${x.after}｜${x.why}`).join('\n')}`)
+      if (r.rows.length) console.log(`\n照合する行（id・題｜前｜後｜理由）:\n${r.rows.map((x) => `  ${x.id} ${x.title}｜${x.before}｜${x.after}｜${x.why}`).join('\n')}`)
       console.log(doWrite ? '\n書き換えた（元の控えは上の要約）。次の書き込みで、仕事の status を照合して全部渡す' : '\n（書き換えていない。照合してから --write で書き換える）')
     }, fail)
   } else if (plain[0] === 'init' && (plain.length === 2 || plain.length === 3)) {

@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, test } from 'node:test'
 import { writeSample } from '../fixtures/demo.ts'
 import { FAKE_LINT, OLD_M1 } from '../fixtures/drafts.ts'
-import { sample } from '../fixtures/sample.ts'
+import { sample, sampleChain } from '../fixtures/sample.ts'
 import { draftLinter } from '../src/lint.ts'
 import { boardsOf, keyOf, newUi, ROW_ACTS, rowSource, talkVia, type Board, type VRow } from '../src/view.ts'
 import { renderWindow, todoRows, todoSections } from '../src/window-view.ts'
@@ -70,8 +70,7 @@ function fakeOrca(rows: PsRow[], plugins: PluginRow[] = [{ pluginKey: 'local.coc
     closeTerminal: async (t) => void calls.push(['close', t]),
     openFile: async (root, abs, line) => void calls.push(line ? ['open', root, abs, String(line)] : ['open', root, abs]),
     openUrl: async (url) => void calls.push(['url', url]),
-    runTasks: async () => [],
-    taskLink: async () => ({ dispatch: null, followUpOf: null })
+    ...sampleChain
   }
   return { orca, calls, showCalls }
 }
@@ -1044,7 +1043,7 @@ function chatOwner(chatWorktree: string | undefined) {
   const { a, child, rows } = workspaces()
   const c = JSON.parse(readFileSync(path.join(a, '.orca/cockpit.json'), 'utf8'))
   c.owners[0] = { id: 'o1', title: '窓の版 3', stream: 's2', agent: 'claude', terminal: 'structworker_lead' }
-  c.tasks[1].worker = { task_id: 'task_lead', dispatch_id: 'ctx_lead' }
+  c.tasks[1].worker = { task_id: 'task_lead', run_id: 'run_lead' }
   writeFileSync(path.join(a, '.orca/cockpit.json'), JSON.stringify(c))
   const shows: Record<string, WorkerShow> = {
     ctx_lead: {
@@ -1196,11 +1195,11 @@ test('.orca の外を指すファイルがあっても起動し、そのワー�
   assert.ok(board(v, a)!.errors.some((e) => /cockpit.archive.json を読めません.*\.orca の外は読みません/.test(e)))
 })
 
-test('版 1 の cockpit.json は読まず、移し替えの手順をそのワークスペースのエラーに出す', async () => {
+test('版 1 の cockpit.json は読まず、読めない理由をそのワークスペースのエラーに出す', async () => {
   const a = workspace('a', { '.orca/cockpit.json': JSON.stringify({ workspace: { name: '古い' }, streams: [], tasks: [], items: [] }) })
   const { s, port } = await start([{ worktreeId: 'r::a', path: a, parentWorktreeId: null, agents: [] }], a)
   const v = await listen(port, s.token).until((w) => !!board(w, a)?.errors.length)
-  assert.match(board(v, a)!.errors[0]!, /古い形.*migrate\.ts/)
+  assert.match(board(v, a)!.errors[0]!, /古い形.*cards.*items/)
 })
 
 test('パネルと窓（別のプロセス）が同時に追記しても、両方の操作が残る', async () => {
@@ -1368,10 +1367,10 @@ test('窓口がチャットで端末が無く Run がある帳簿は、猶予が
   assert.notEqual(board(w, b)!.notifiedOp, 7, '送れなかった操作は送った記録に残さない')
 })
 
-test('worker は操縦席の task に記録された Dispatch の端末で task に結び、仕事の名前は task の名前にする', async () => {
+test('worker は操縦席の task の Run から引いた Dispatch の端末で task に結び、仕事の名前は task の名前にする', async () => {
   const { a, child, rows } = workspaces()
   const c = JSON.parse(readFileSync(path.join(a, '.orca/cockpit.json'), 'utf8'))
-  c.tasks[0].worker = { task_id: 'task_w1', dispatch_id: 'ctx_w1' }
+  c.tasks[0].worker = { task_id: 'task_w1', run_id: 'run_w1' }
   writeFileSync(path.join(a, '.orca/cockpit.json'), JSON.stringify(c))
   rows.find((r) => r.path === child)!.displayName = 'list｜表示名から推した名前'
   const shows = { ctx_w1: { projection: { stage: { worker: 'ready' }, liveness: { verdict: 'live' } }, terminal: { handle: 'term_w1' }, observation: { agentWait: null } } }
@@ -1385,8 +1384,8 @@ test('worker は操縦席の task に記録された Dispatch の端末で task 
 test('Orca に無い Dispatch は null で渡して詰まりの票にし、済んだタスクの Dispatch は問い合わせない', async () => {
   const { a, rows } = workspaces()
   const c = JSON.parse(readFileSync(path.join(a, '.orca/cockpit.json'), 'utf8'))
-  c.tasks[0].worker = { task_id: 'task_gone', dispatch_id: 'ctx_gone' }
-  c.tasks.push({ ...c.tasks[0], id: 't_old', state: 'ok', worker: { task_id: 'task_old', dispatch_id: 'ctx_old' } })
+  c.tasks[0].worker = { task_id: 'task_gone', run_id: 'run_gone' }
+  c.tasks.push({ ...c.tasks[0], id: 't_old', state: 'ok', worker: { task_id: 'task_old', run_id: 'run_old' } })
   writeFileSync(path.join(a, '.orca/cockpit.json'), JSON.stringify(c))
   const { s, port, showCalls } = await start(rows, a)
   const v = await listen(port, s.token).until((w) => ready(w) && !!board(w, a)?.dispatches)
@@ -1508,8 +1507,8 @@ test('窓の要対応（t176）: 件数の欄はタブの数と同じ行だけ�
   const file = path.join(roots.aoba!, '.orca', 'cockpit.json')
   const c = JSON.parse(readFileSync(file, 'utf8'))
   c.streams.find((x: { id: string }) => x.id === 's2').form = 'cowork'
-  c.tasks.push({ id: 't9', stream: 's1', phase: '作成', title: '帳票の出力', state: 'run', worker: { task_id: 'task_gone', dispatch_id: 'ctx_gone' } })
-  c.tasks.push({ id: 't8', stream: 's1', phase: '作成', title: '一覧の直し', state: 'run', worker: { task_id: 'task_done', dispatch_id: 'ctx_done' } })
+  c.tasks.push({ id: 't9', stream: 's1', phase: '作成', title: '帳票の出力', state: 'open', worker: { task_id: 'task_gone', run_id: 'run_gone' } })
+  c.tasks.push({ id: 't8', stream: 's1', phase: '作成', title: '一覧の直し', state: 'open', worker: { task_id: 'task_done', run_id: 'run_done' } })
   writeFileSync(file, JSON.stringify(c, null, 2))
   const logFile = path.join(roots.aoba!, '.orca', 'cockpit.user.json')
   const log = JSON.parse(readFileSync(logFile, 'utf8'))

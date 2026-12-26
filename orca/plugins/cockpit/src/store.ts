@@ -485,7 +485,7 @@ function check(cockpit: Cockpit, log: UserLog, input: Omit<OpInput, 'root'>): vo
   if (input.type === 'undo' && input.undo_of === undefined) throw invalid('取り消す操作がありません')
 }
 
-/** cockpit.user.json への追記と、移し替え（window/migrate.ts）が同じロックを取る。 */
+/** cockpit.user.json への追記を直列にする。 */
 export const lockLog = (root: string) => lock(path.join(root, '.orca', 'cockpit.user.json.lock'))
 /** cockpit.json を書く道具（window/write.ts）と移し替え（migrate-v3）が取るロック。 */
 export const lockCockpit = (root: string) => lock(path.join(root, '.orca', 'cockpit.json.lock'))

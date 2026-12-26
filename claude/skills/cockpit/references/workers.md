@@ -2,7 +2,7 @@
 
 cockpit skill の SKILL.md から分けた詳細。担当か worker を立てたときに帳簿へ書く欄（`worker`・`owners[]`）と、担当から判断の依頼が届いたときの受け方。
 
-立て方と知らせの受け方は worktree-flow skill の「窓口・担当・worker」。メインは窓口で、担当と自分で立てた worker の coordinator になる。帳簿を版 3 に移す前（帳簿に `intake` が無い間）は、下の `run_id`・`--cockpit-task` の代わりに references/setup.md の「版 3 の道具が入るまで」の書き方にする（`dispatch_id` を書き、続きで書き換える。`--title` で立てる）。
+立て方と知らせの受け方は worktree-flow skill の「窓口・担当・worker」。メインは窓口で、担当と自分で立てた worker の coordinator になる。
 
 - 立てる前に、仕事（`streams[]`）と形（`form`）を決めて帳簿に書く。形の無い仕事にはタスクも担当も結べず（cockpit-write が断る）、`orca-launch` も立てない（t159。形が決まらないまま立てると、窓・サイドバー・帳簿が別々の形を言う）
 - worker は `orca-launch --cockpit-task <タスクの id> --spec-file <brief>` で立てる（道具は cockpit.json を書かない。名前と親子関係は worktree-flow skill の references/sidebar.md の「worker を立てるとき」）。worker の既定は仕事の形によらず codex の GPT-6.3 Astra（R294）。受け取りの `agent` に立てた agent が出る。窓口は一緒に作る仕事（`cowork`）の worker を立てない（道具が断る）。一緒に作る仕事の作業は担当に `send` で渡し、担当が自分の Run と自分の worktree から worker を立てる（道具はその仕事の開いた担当の worktree からの起動だけを通す）

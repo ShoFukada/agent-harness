@@ -102,7 +102,7 @@ export type CockpitView = {
   errors: string[]
   /** メインを除く、このワークスペースのエージェント。 */
   workers: AgentRow[]
-  /** worker の記録（tasks[].worker.dispatch_id）ごとの Orca の様子。null は Orca に無い。パネルは読まないので undefined。 */
+  /** Run から引いた今の Dispatch ごとの Orca の様子。null は Orca に無い。パネルは読まないので undefined。 */
   dispatches?: Record<string, DispatchFact | null>
   /** 担当の今（session で引く）。パネルは持たない。 */
   owners?: OwnerLive[]
