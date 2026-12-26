@@ -73,3 +73,20 @@ test('無い番号は送らない。担当への返事は、Orca が預かった
   const q = await deliverAnswer({ via: 'reply', id: 'msg_1', copyTo: 'run:gone', who: 'worker（地図）', line: 'どちら？', how: 'worker と窓口' }, { text: 'A' }, c.deps)
   assert.deepEqual(q, { sent: true, text: 'A', to: ['msg_1'], note: 'worker（地図）には届けましたが、宛先への写しは送れませんでした: run_not_found' })
 })
+
+test('チャットの担当には、郵便受けを通さず会話に送る。作業中なら順番待ちだと添え、チャットが無ければ理由を日本語で返す', async () => {
+  const { calls, deps } = fake([])
+  let queued = false
+  deps.orca.tell = async (session, text) => {
+    calls.push(['tell', session, text])
+    if (session === 'gone') throw Object.assign(new Error('No agent'), { code: 'agent_unknown' })
+    return queued
+  }
+  deps.from = async () => assert.fail('郵便受けを作らない')
+  const chat = { via: 'chat', session: 'sess-aws', how: '担当' } as const
+  assert.deepEqual(await deliverAnswer(chat, { text: ' --先に\n費用 ' }, deps), { sent: true, text: '--先に\n費用', to: ['orca_session_id:sess-aws'] })
+  queued = true
+  assert.match(String(((await deliverAnswer(chat, { text: 'x' }, deps)) as { note?: string }).note), /作業中/)
+  assert.deepEqual(await deliverAnswer({ ...chat, session: 'gone' }, { text: 'x' }, deps), { sent: false, reason: '担当のチャットが Orca に見つかりません。窓口に知らせてください' })
+  assert.deepEqual(calls[0], ['tell', 'sess-aws', '--先に\n費用'])
+})

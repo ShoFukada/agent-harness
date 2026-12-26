@@ -202,7 +202,7 @@ function firstOfKind(r: VRow, ui: Ui, svg: Svg, now: number): string {
       // 頼んだ直しの原文は「出した指示」に出す（二重にしない）。依頼の原文は成果物と見比べるので最初に見せる。
       const links = [c.href && linkBtn('成果物を開く', c.href), c.diff && linkBtn('差分を開く', c.diff)].filter(Boolean).join('')
       // 見る対象（成果物・差分）は押す順に、ふつうのボタンの大きさで先頭に置く（初見 6）。
-      return [links ? `<div class="links main">${links}</div>` : '', fld('確認事項', points(c.look_for)), fld('依頼の原文', clampQuote(c.request, ui, `cont:${keyOf(r)}`)), sampleHtml(r, ui)].join('')
+      return [links ? `<div class="links main">${links}</div>` : '', fld('確認してほしい点', points(c.look_for)), fld('依頼の原文', clampQuote(c.request, ui, `cont:${keyOf(r)}`)), sampleHtml(r, ui)].join('')
     }
     case 'decide':
       return [fld('これは何か', rich(c.context?.what, c.repo)), optionsHtml(r, ui), compareParts(r, svg), fld('得られること', rich(c.context?.gain, c.repo)), fld('失うこと', rich(c.context?.cost, c.repo))].join('')

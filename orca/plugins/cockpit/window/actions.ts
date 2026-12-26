@@ -76,10 +76,12 @@ export function answers(ctx: {
     const self = (x: { session?: string; terminalId: string | null }) => (!!o.session && x.session === o.session) || (!!o.terminal && x.terminalId === o.terminal)
     const asked = agents.workers.find((x) => self(x) && !!x.ask && (x.stop === 'blocked' || x.stop === 'waiting'))
     if (asked) return keysTo(asked, `担当「${o.title}」`)
+    // 担当の Dispatch は、終わったあとや owners[] だけに記録があるときに引けない。チャットの会話は Dispatch に関係なく続く。
+    if (o.how === 'chat' && o.session) return { via: 'chat', session: o.session, how: `担当「${o.title}」` }
     const handle = o.owner?.terminal
-    const d = Object.entries(ctx.snap().facts.get(ws.root) ?? {}).find(([, f]) => f && ((!!o.session && f.session === o.session) || (!!handle && f.terminal === handle))
+    const d = Object.entries(ctx.snap().facts.get(ws.root) ?? {}).find(([, f]) => f && !!handle && f.terminal === handle
       && f.state !== 'succeeded' && f.state !== 'failed' && f.liveness !== 'exited')
-    if (!d) return { reason: `担当「${o.title}」の今の Dispatch が見つかりません。${o.how === 'chat' ? 'チャット' : '端末'}を開いて答えてください` }
+    if (!d) return { reason: `担当「${o.title}」の今の Dispatch が見つかりません。端末を開いて答えてください` }
     return { via: 'dispatch', to: `dispatch:${d[0]}`, how: `担当「${o.title}」` }
   }
 

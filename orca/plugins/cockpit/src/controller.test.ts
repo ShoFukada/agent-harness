@@ -566,7 +566,7 @@ for (const opts of [{ panel: true }, { window: true }]) test(`${opts.panel ? '�
   assert.equal(file.getAttribute('title'), 'Shift＋クリックでChrome')
   file.dispatchEvent(new s.w.MouseEvent('click', { bubbles: true, shiftKey: true }))
   assert.deepEqual(s.calls.at(-1), ['open', R, 'docs/一覧.md', { external: true, cardId: 'r5' }])
-  assert.equal(s.doc.body.textContent!.split('この案件専用のログインはまだありません').length, 2)
+  assert.equal(s.doc.body.textContent!.split('この案件用のログインは未設定です').length, 2)
   s.t.openUrl = async (...a) => (s.calls.push(['openUrl', ...a]), { opened: false, reason: 'タブを作れませんでした' })
   const link = `[data-url="${card.href}"]`
   s.click(link)

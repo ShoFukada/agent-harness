@@ -54,6 +54,8 @@ export type Orca = {
   reply?(from: string, id: string, body: string): Promise<void>
   /** orchestration の知らせを宛先（run:…・dispatch:…）に送る。Orca の注意書き（受け取りが遅れるなど）を返す。 */
   sendTo?(from: string, to: string, subject: string, body: string): Promise<string[]>
+  /** チャットの会話に、深田さんの発言として文を送る（agent send）。作業中で順番待ちになったら true を返す。 */
+  tell?(session: string, text: string): Promise<boolean>
   /** 窓口の Run に orchestration の知らせを送る（orchestration send --from <郵便受け> --to run:<id>）。Orca の注意書きを返す。 */
   notifyRun?(from: string, runId: string, subject: string, body: string): Promise<string[]>
   /** Run の受け口（run:<id>）宛ての新しい知らせ（orchestration inbox --terminal --full。既読にしない）。 */
@@ -212,6 +214,9 @@ export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
     reply: async (from, id, body) => void (await run(['orchestration', 'reply', '--id', id, '--from', from, '--body-file', '-'], body)),
     sendTo: async (from, to, subject, body) =>
       ((await run(['orchestration', 'send', '--from', from, '--to', to, '--type', 'status', '--subject', subject, '--body-file', '-'], body)).warnings as string[] | undefined) ?? [],
+    // 本文をファイルで渡す口が無い。「--」で始まる文を旗と読まれないよう = でつなぐ。
+    tell: async (session, text) =>
+      ((await run(['agent', 'send', '--id', `${CHAT_HANDLE}${session}`, `--text=${text}`])).receipt as { delivery?: string } | undefined)?.delivery === 'admitted_queued',
     notifyRun: async (from, runId, subject, body) =>
       ((await run(['orchestration', 'send', '--from', from, '--to', `run:${runId}`, '--type', 'status', '--subject', subject, '--body-file', '-'], body)).warnings as string[] | undefined) ?? [],
     runInbox: async (id) => {

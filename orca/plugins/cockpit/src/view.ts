@@ -31,6 +31,8 @@ export type Ui = {
   sideOpen?: boolean
   /** 開いている票（root#id）。 */
   sel?: string
+  /** 操作のあとに自動で開いた票（root#id）。押していないのに開いたことを票の頭に出す。 */
+  auto?: string
   /** 選んだ選択肢（root#id → option id）。 */
   picked: Record<string, string>
   /** 別の答えの書きかけ（root#id → 文）。 */
@@ -220,7 +222,7 @@ export function inlineRich(s: string, repo?: Repo, standalone = false): string {
 }
 
 export const loginNotice = (v: CockpitView | undefined, html: string) =>
-  v?.noBrowserProfile && /data-url="https?:/i.test(html) ? '<p class="mut login">この案件専用のログインはまだありません</p>' : ''
+  v?.noBrowserProfile && /data-url="https?:/i.test(html) ? '<p class="mut login">リンク先でログインを求められたら、窓口に知らせてください（この案件用のログインは未設定です）</p>' : ''
 
 /** 本文。keep は対象など帳簿の値をそのまま見せる欄（判断の記録の番号を除かない）。 */
 export function rich(text: string | undefined, repo?: Repo, keep = false): string {
@@ -476,7 +478,7 @@ export function cardContent(r: VRow, ui: Ui, svg: (raw: string) => string): { fi
       if (!c.next) return
       first.push(purpose, fld('承認のあと', linkedNote(c.next, c.repo)))
       if (c.href || c.diff) first.push(`<div class="links main">${c.href ? linkBtn('白紙で成果物を開く', c.href) : ''}${c.diff ? linkBtn('差分を開く', c.diff) : ''}</div>`)
-      first.push(fld('確認事項', points(c.look_for)), sampleHtml(r, ui))
+      first.push(fld('確認してほしい点', points(c.look_for)), sampleHtml(r, ui))
       more.push(fld('確認した結果', list(c.evidence)))
       break
     case 'send':
@@ -536,8 +538,8 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
   if (content) {
     const key = `more:${keyOf(r)}`
     const more = content.more ? `<details class="more" data-fold="${esc(key)}"${ui.open[key] ? ' open' : ''}><summary>根拠・原文</summary><div>${content.more}</div></details>` : ''
-    const fix = r.fix ? fld('依頼した修正', `<div class="quote">${esc(r.fix)}</div>`) : ''
-    return loginNotice(r.v, content.first + more) + content.first + fix + more + ownerHtml(r.owner, undefined, r.stream?.title) + otherHtml(r, ui)
+    const fix = r.fix || r.fixed ? fld('依頼した修正', `<div class="quote">${esc(r.fix ?? r.fixed)}</div>`) : ''
+    return content.first + fix + more + loginNotice(r.v, content.first + more) + ownerHtml(r.owner, undefined, r.stream?.title) + otherHtml(r, ui)
   }
   const parts: string[] = []
   // 何のためも、ほかの欄と同じ小見出しと値の形にする（Neon 初見 2 巡目の任意）。
@@ -556,9 +558,9 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
       if (c.draft) parts.push(`<div class="fld"><span class="lb">送る文面</span><div class="msg-to">宛先 <b>${esc(c.draft.to)}</b></div>${draftText(r, ui)}</div>`)
       break
     case 'review':
-      if (c.look_for?.length) parts.push(fld('確認事項', `<ul class="rich">${c.look_for.map((x) => `<li>${linkedNote(x, c.repo)}</li>`).join('')}</ul>`))
+      if (c.look_for?.length) parts.push(fld('確認してほしい点', `<ul class="rich">${c.look_for.map((x) => `<li>${linkedNote(x, c.repo)}</li>`).join('')}</ul>`))
       parts.push(sampleHtml(r, ui))
-      if (r.fix) parts.push(fld('依頼した修正', `<div class="quote">${esc(r.fix)}</div>`))
+      if (r.fix || r.fixed) parts.push(fld('依頼した修正', `<div class="quote">${esc(r.fix ?? r.fixed)}</div>`))
       break
     case 'permit':
       if (c.manual) {
@@ -590,7 +592,7 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
   ]
   if (links.length) parts.push(`<div class="links">${links.map((l) => linkBtn(l.label, l.href)).join('')}</div>`)
   parts.push(fld('返事が無いとき', linkedNote(c.fallback, c.repo)), detailsHtml(r, ui, svg, figures))
-  parts.unshift(loginNotice(r.v, parts.join('')))
+  parts.push(loginNotice(r.v, parts.join('')))
   parts.push(`<div>${ownerHtml(r.owner, undefined, r.stream?.title)}</div>`)
   parts.push(otherHtml(r, ui))
   return parts.filter(Boolean).join('')
@@ -625,6 +627,8 @@ export function lintHtml(r: VRow, ui?: Ui): string {
 }
 
 /** 送る前の「送った」のボタンの名前（コピーのあとの知らせもこれを案内する）。 */
+/** 直しを頼んだ操作の名前。直した版は私の番に戻るので、知らせの文を変える。 */
+export const FIX_SENT = '直しを伝えました'
 export const SENT_LABEL = '送信済みにする'
 
 export type RowSource = 'card' | 'agent' | 'ask' | 'dispatch' | 'cowork'
@@ -660,7 +664,7 @@ export function actsHtml(r: Row, ui: Ui, win = false): string {
   const decideBtn = c.options?.length || otherOpen ? b('decide', decideLabel, wide ? 'pri wide-choice' : 'pri', ready ? '' : 'disabled') : ''
   const other = b('other', otherOpen ? '別の回答を閉じる' : '別の回答', 'quiet')
   // 「直しを伝える」（R115）: 書いた文を担当に届け（直し待ちになる）、担当と話す画面も開ける。欄を開いているあいだは、伝える・話す・やめるだけを出す。
-  const fix = otherOpen ? [decideBtn, talk('担当と話す'), b('other', 'やめる', 'quiet')] : [b('other', '直しを伝える')]
+  const fix = otherOpen ? [decideBtn, talk('チャットで話す'), b('other', 'やめる', 'quiet')] : [b('other', '直しを伝える')]
   let btns: string[]
   // Orca から作った詰まり: 開いて直し、直したら「済ませた」で隠す（同じ失敗のあいだ。次に止まればまた出る）。
   const dismiss = dismissable(c) ? [b('dismiss', '対応済みにする', '', 'title="同じ停止のあいだは隠す。次に止まったときはまた出る"')] : []
@@ -677,7 +681,7 @@ export function actsHtml(r: Row, ui: Ui, win = false): string {
       break
     }
     case 'decide': btns = otherOpen ? fix : [decideBtn, ...fix]; break
-    case 'review': btns = otherOpen ? fix : [b('accept', '承認', 'pri'), ...fix, ...(c.href && !win && !c.next ? [b('url', '開く', 'quiet', isWebUrl(c.href) ? `data-url="${esc(c.href)}"` : `data-file="${esc(c.href)}"`)] : [])]; break
+    case 'review': btns = otherOpen ? fix : [b('accept', '承認', 'pri'), ...fix]; break
     case 'permit': btns = otherOpen ? fix : c.manual ? [b('sent', '対応済みにする', 'pri'), ...fix]
       : c.options?.length ? [decideBtn, ...fix] : [b('accept', '許可', 'pri'), b('delegate', `${c.scope ? `この案件の ${c.scope} は` : 'この案件では'}一任する`), ...fix, b('skip', '却下', 'quiet')]; break
     case 'stuck': btns = [...(decideBtn ? [decideBtn] : []), talk(c.options?.length ? '担当と協議' : '担当を開く'), ...dismiss, ...(dismiss.length ? [] : [other])]; break
@@ -701,7 +705,8 @@ export function actsHtml(r: Row, ui: Ui, win = false): string {
   const u = ui.undos.find((x) => x.root === r.root && x.itemId === c.id && x.rev === c.rev)
   if (u) btns = [`<button class="btn" type="button" data-act="undo" data-op="${u.opId}" data-root="${esc(u.root)}" title="${esc(u.label)}">この操作を元に戻す</button>`, ...btns]
   const hint = c.options?.length && !otherOpen && btns.some((x) => x.includes('data-act="decide"')) ? `<span class="hint"><kbd>1</kbd>〜<kbd>${Math.min(9, c.options.length)}</kbd> で選び <kbd>Enter</kbd></span>` : ''
-  return `<div class="acts">${btns.join('')}${hint}</div>`
+  const step = c.kind === 'send' && c.draft && !win && !otherOpen && r.status === 'mine' ? `<p class="mut step">コピーして送ったあとに「${SENT_LABEL}」を押します</p>` : ''
+  return `${step}<div class="acts">${btns.join('')}${hint}</div>`
 }
 
 /**
@@ -732,6 +737,8 @@ export function stripHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => st
   const fig = r.v?.figures ?? {}
   const meta = [
     `<span class="kind">${r.status === 'mine' ? actionVerb(c, r.agent?.ask?.kind) : KIND_LABEL[c.kind]}</span>`,
+    // 幅が足りないと末尾から省くので、印は前に置く。
+    r.fixed ? '<b class="fixed">直し済み</b>' : '',
     withId ? rowIdHtml(r) : '',
     showWs ? `<span class="ws">${esc(r.ws)}</span>` : '',
     r.stream && !c.title.includes(r.stream.title) ? `<span class="jobname">${esc(r.stream.title)}</span>` : '',
@@ -741,7 +748,7 @@ export function stripHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => st
     ${cleanupRow(r, `<button class="head" type="button" data-sel="${esc(k)}" aria-label="${esc(r.cleanup ? r.stream?.title : KIND_LABEL[c.kind])}: ${esc(c.title)}${r.excerpt ? `　${esc(r.excerpt)}` : ''}">
       <span class="meta">${meta}</span>${dueHtml(c.due, now)}<span class="title">${esc(c.title)}</span>${excerptHtml(r)}${open || r.cleanup || r.excerpt ? '' : `<span class="peek sp">${mono(peek(c, now))}</span>`}
     </button>`)}
-    ${open ? `<div class="body">${bodyHtml(r, ui, now, svg, fig)}${actsHtml(r, ui)}</div>` : ''}
+    ${open ? `<div class="body">${ui.auto === k ? '<p class="auto" role="status">前の件の操作が済んだので、次の件を開きました</p>' : ''}${bodyHtml(r, ui, now, svg, fig)}${actsHtml(r, ui)}</div>` : ''}
   </article>`
 }
 
@@ -883,8 +890,8 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
   return `<div class="ck${m.panel ? ' pnl' : ''}" data-theme="${ui.dark ? 'dark' : 'light'}">${top}
     <main class="board${m.panel ? ' panel' : ''}" data-pane="${ui.pane ?? 'queue'}">
       ${errs.length ? `<div class="errs" role="alert">${errs.map((e) => `<div>${esc(e)}</div>`).join('')}</div>` : ''}${choresHtml(shown.flatMap((b) => b.d.gaps), notes.filter(isSoft).length, 'chores')}
-      ${unseen.length ? `<button class="flag warn" type="button" data-act="unseen" aria-expanded="${!!ui.open.unseen}">見ていない ${unseen.length}</button>` : ''}
-      ${unseen.length && ui.open.unseen ? `<div class="notes warn" role="status"><b>見ていないもの</b>${unseen.map((x) => `<div>${esc(x)}</div>`).join('')}</div>` : ''}
+      ${unseen.length ? `<button class="flag warn" type="button" data-act="unseen" aria-expanded="${!!ui.open.unseen}">読めていない連絡・案件 ${unseen.length}</button>` : ''}
+      ${unseen.length && ui.open.unseen ? `<div class="notes warn" role="status"><b>窓口が読めていないもの</b>${unseen.map((x) => `<div>${esc(x)}</div>`).join('')}<div>窓口が直すので、ここで押すものはありません</div></div>` : ''}
       ${handoffHtml(shown, now)}
       ${m.panel ? '' : casesHtml(m, ui, now)}
       <div class="queue" aria-label="私の番">${coworkHtml(shown, ui, true, reading)}
@@ -906,7 +913,7 @@ export function toastsHtml(ui: Ui, now: number, root?: string): string {
   const html = ui.toast && ui.toast.until > now
     ? `<div class="toast" role="status"><span class="tx" title="${esc(ui.toast.text)}">${esc(ui.toast.text)}</span></div>`
     : undo
-      ? `<div class="toast undo" role="status"><span class="tm" title="${esc(`${undo.label}「${undo.title}」。${undo.to}に届けます${more ? `。前の${more}件は各カードの「この操作を元に戻す」で戻せます` : ''}`)}"><span class="tv">${esc(verb)}</span>${opt ? `<span>${esc(opt)}</span>` : ''}<span class="tt">「${esc(undo.title)}</span><span>」。${esc(undo.to)}に届けます</span></span>${more ? `<span class="more">前の${more}件は各カードの「この操作を元に戻す」で戻せます</span>` : ''}<button type="button" data-act="undo" data-op="${undo.opId}" data-root="${esc(undo.root)}">元に戻す</button></div>`
+      ? `<div class="toast undo" role="status"><span class="tm" title="${esc(`${undo.label}「${undo.title}」。${undo.to}に届けます${more ? `。前の${more}件は各カードの「この操作を元に戻す」で戻せます` : ''}`)}"><span class="tv">${esc(verb)}</span>${opt ? `<span>${esc(opt)}</span>` : ''}${undo.label === FIX_SENT ? '<span>。直ると、ここに戻ります</span>' : `<span class="tt">「${esc(undo.title)}</span><span>」。${esc(undo.to)}に届けます</span>`}</span>${more ? `<span class="more">前の${more}件は各カードの「この操作を元に戻す」で戻せます</span>` : ''}<button type="button" data-act="undo" data-op="${undo.opId}" data-root="${esc(undo.root)}">元に戻す</button></div>`
       : ''
   return html && `<div class="toasts">${html}</div>`
 }
@@ -996,7 +1003,7 @@ function otherBoards(m: Model, root: string | undefined, ui: Ui) {
   const row = (x: (typeof others)[number]) => `<button class="project-link" type="button" data-act="project" data-root="${esc(x.root)}"><span>${esc(x.name)}</span><span>${x.unreadable ? '読めません。' + esc(x.errors[0] ?? '') : `私の番 ${x.total}・返事待ち ${x.replies}`}</span></button>`
   const zero = others.filter((x) => !x.total && !x.unreadable)
   return `<section><h2 class="section-title">ほかの案件の私の番 ${others.reduce((n, x) => n + x.total, 0)}</h2>
-    ${others.filter((x) => x.total || x.unreadable).map(row).join('') || '<p class="mut">ありません</p>'}
+    ${others.filter((x) => x.total || x.unreadable).map(row).join('') || '<p class="mut">ありません</p>'}${others.some((x) => x.total) ? '<p class="mut">案件を押すと、その作業場所に切り替わります</p>' : ''}
     <details data-fold="zero"${ui.open.zero ? ' open' : ''}><summary>私の番が無い案件 ${zero.length}</summary>${zero.map(row).join('')}</details></section>`
 }
 

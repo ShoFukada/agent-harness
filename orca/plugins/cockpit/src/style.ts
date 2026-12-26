@@ -39,6 +39,8 @@ body { margin:0; }
 .ck .place, .ck .live-info, .ck .live-line b { font-size:var(--fs-xs); color:var(--ink2); }
 .ck .project-link { width:100%; border:0; border-bottom:1px solid var(--rule2); background:none; padding:8px 0; text-align:left; }
 .ck .project-link span + span { max-width:70%; overflow-wrap:anywhere; white-space:normal; }
+.ck .project-link span:first-child { flex:1; text-decoration:underline; text-underline-offset:3px; }
+.ck .project-link::after { content:'›' / ''; color:var(--ink3); }
 .ck .project-link:hover { background:var(--sunk); }
 .ck .section-title { display:flex; justify-content:space-between; gap:8px; align-items:baseline; flex-wrap:wrap; font-size:var(--fs-l); margin:16px 0 8px; }
 .ck .section-title span { color:var(--f-cowork); font-size:var(--fs-s); }
@@ -145,6 +147,12 @@ body { margin:0; }
 .ck .strip .kind { display:inline-flex; align-items:center; gap:4px; color:var(--kc); font-weight:700; }
 .ck .strip .ws { color:var(--ink2); font-weight:600; max-width:45%; overflow:hidden; text-overflow:ellipsis; }
 .ck .strip .title { grid-column:1 / -1; font-size:var(--fs-l); font-weight:600; line-height:1.45; color:var(--ink); }
+/* 行が押すと開くことの印。「根拠・原文」などの開閉の印と同じ向きにそろえる。 */
+.ck .strip .title::before { content:'▶' / ''; display:inline-block; width:1.5em; font-size:.65em; vertical-align:.2em; color:var(--ink3); }
+.ck .strip[aria-expanded="true"] .title::before { content:'▼' / ''; }
+.ck .strip .fixed { color:var(--ink); }
+.ck .strip .step { margin:8px 0 0; font-size:var(--fs-s); }
+.ck .strip .auto { font-size:var(--fs-s); color:var(--ink2); }
 .ck .strip .due { grid-row:1; grid-column:2; align-self:start; text-align:right; font-size:var(--fs-s); font-weight:400; color:var(--ink2); white-space:nowrap; }
 .ck .due.dover { color:var(--hot); font-weight:600; }
 .ck .due.dnext.soon { color:var(--ink); font-weight:600; }
@@ -241,7 +249,7 @@ body { margin:0; }
 .ck .owner b { color:var(--ink2); font-weight:600; }
 .ck .done-list .btn { display:block; white-space:normal; }
 .ck .materials .msg { max-height:none; }
-.ck .other textarea { width:100%; field-sizing:content; min-height:calc(6lh + 18px); max-height:50vh; resize:vertical; font:inherit; font-size:var(--fs-s); line-height:1.6; border:1px solid var(--ink3); border-radius:8px; padding:8px 8px; background:var(--surface); color:var(--ink); }
+.ck .other textarea { width:100%; field-sizing:content; min-height:calc(3lh + 18px); max-height:50vh; resize:vertical; font:inherit; font-size:var(--fs-s); line-height:1.6; border:1px solid var(--ink3); border-radius:8px; padding:8px 8px; background:var(--surface); color:var(--ink); }
 .ck .other .cnt { font-size:var(--fs-xs); color:var(--ink3); }
 
 /* 返答の列。低い窓でも見えるよう、開いた票の下に留める。 */

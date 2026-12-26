@@ -523,9 +523,9 @@ export const OP_TYPES: OpType[] = ['decide', 'accept', 'sent', 'skip', 'delegate
 export type TidyKind = 'workers' | 'cockpit' | 'inventory'
 export const TIDY_KINDS: TidyKind[] = ['workers', 'cockpit', 'inventory']
 export const TIDY_LABEL: Record<TidyKind, string> = { workers: 'workerとworktreeの整理', cockpit: '操縦席の整理', inventory: '棚卸し' }
-/** answer の届け方。reply は問いへの返事（と宛先への写し）、dispatch は担当の今の Dispatch への知らせ、keys は端末へのキー。 */
-export type AnswerVia = 'reply' | 'dispatch' | 'keys'
-export const ANSWER_VIA: AnswerVia[] = ['reply', 'dispatch', 'keys']
+/** answer の届け方。reply は問いへの返事（と宛先への写し）、dispatch は端末の担当の今の Dispatch への知らせ、chat は担当のチャットへの発言、keys は端末へのキー。 */
+export type AnswerVia = 'reply' | 'dispatch' | 'chat' | 'keys'
+export const ANSWER_VIA: AnswerVia[] = ['reply', 'dispatch', 'chat', 'keys']
 export const isAnswerItem = (id: string) => (id.startsWith('#ask:') && !isAskItem(id)) || id.startsWith('#agent:') || id.startsWith(COWORK_ID)
 /** 一緒に作る仕事の行の id の頭（R145）。帳簿のカードではなく、担当のチャットの Orca の様子から作る（state.ts の coworkRows）。 */
 export const COWORK_ID = '#cowork:'
@@ -871,6 +871,8 @@ export type CardView = {
   chosen?: Option
   /** 見ての「直してほしいことを書く」で頼んだ直し（本文つきの talk の操作の text）。 */
   fix?: string
+  /** 直しを頼んだあとの、書き直された版（前の版に頼んだ直しの文）。私の番に戻った行の印に使う。 */
+  fixed?: string
   /** 「担当と話す」を押してから、担当・窓口がカードを書き直すまで（同じ版のあいだ）。since は押した時刻、terminal はカードの相談のタブ。 */
   talking?: { since: string; terminal?: string }
 }
@@ -963,7 +965,10 @@ export function overlay(c: Cockpit, log: UserLog, archive: Card[] = [], live?: (
     // 最新の協議だけを見る（相談のタブを閉じたら、前に窓口へ回した協議の印を戻さない）。
     const last = talks.at(-1)
     const talk = last && (!last.terminal || !live || live(last.terminal)) ? last : undefined
-    out.push({ card, status: 'mine', pending: false, ...(talk && { talking: { since: talk.at, ...(talk.terminal && { terminal: talk.terminal }) }, when: talk.at, undoOp: applied.has(talk.op_id) ? undefined : talk }) })
+    // 直しを頼んだあとに深田さんが別の操作をした・さらに話したときは、最後の操作の話なので印を出さない。
+    const past = ops.at(-1)
+    const fixed = past?.type === 'talk' && past.item_rev < card.rev ? past.text?.trim() || undefined : undefined
+    out.push({ card, status: 'mine', pending: false, ...(fixed && { fixed }), ...(talk && { talking: { since: talk.at, ...(talk.terminal && { terminal: talk.terminal }) }, when: talk.at, undoOp: applied.has(talk.op_id) ? undefined : talk }) })
   }
   for (const card of archive) {
     const chosen = card.options?.find((x) => x.id === card.resolved_option)

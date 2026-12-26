@@ -630,6 +630,15 @@ test('窓口の Run への知らせ（追加 44）: 書いた文は引数にせ�
   assert.equal(readFileSync(path.join(dir, 'stdin'), 'utf8'), body)
 })
 
+test('チャットへの返事は、「--」で始まる文も改行も 1 つの引数のまま渡し、順番待ちかを返す', async () => {
+  const dir = tmp('cockpit-tell-')
+  const bin = path.join(dir, 'orca')
+  writeFileSync(bin, '#!/bin/sh\nprintf "%s\\0" "$@" > "$(dirname "$0")/args"\necho \'{"ok":true,"result":{"receipt":{"delivery":"admitted_queued"}}}\'\n')
+  chmodSync(bin, 0o755)
+  assert.equal(await orcaCli(bin).tell!('s-1', '--now\n"引用"'), true)
+  assert.deepEqual(readFileSync(path.join(dir, 'args'), 'utf8').split('\0'), ['agent', 'send', '--id', 'orca_session_id:s-1', '--text=--now\n"引用"', '--json', ''])
+})
+
 test('郵便受けの端末は、その worktree に題を付けて AI を動かさないコマンドで作り、handle を返す（追加 44 の補足）', async () => {
   const dir = tmp('cockpit-mailbox-')
   const bin = path.join(dir, 'orca')
@@ -1643,6 +1652,34 @@ test('止まった問いを要対応に 1 行で出す: 端末の AskUserQuestio
   assert.equal(hp.match(/class="btn pri"/g)?.length, 1, '塗りの主ボタンは今回だけの許可の 1 つ')
   assert.match(hp, /<span class="kd">許可待ち<\/span>/)
   assert.doesNotMatch(hp, /選択肢に無い答えを書く/)
+})
+
+test('一緒に作る仕事の返事は、担当の Dispatch が owners[] だけに記録されていても、終わっていても、チャットの会話に送る', async () => {
+  const now = Date.now()
+  const { roots, orca, calls } = writeSample(tmp('cockpit-cowork-'), now)
+  const file = path.join(roots.aoba!, '.orca', 'cockpit.json')
+  const c = JSON.parse(readFileSync(file, 'utf8'))
+  c.streams.find((x: { id: string }) => x.id === 's2').form = 'cowork'
+  c.owners.find((x: { stream?: string }) => x.stream === 's2').worker = { task_id: 'task_own', run_id: 'run_own' }
+  writeFileSync(file, JSON.stringify(c, null, 2))
+  const agents = await orca.agents()
+  orca.agents = async () => agents.map((a) => ({ ...a, state: 'done', updatedAt: now - 60_000 }))
+  orca.chatLast = async () => '費用と構成図のどちらを先に説明しますか？'
+  orca.tell = async (session, text) => (calls.push(['tell', session, text]), false)
+  const dir = tmp('cockpit-dir-')
+  writeFileSync(path.join(dir, 'focus.json'), JSON.stringify({ path: roots.aoba, at: new Date().toISOString() }))
+  const s = createServer({ port: 0, dir, orca })
+  servers.push(s)
+  const port = await s.listen()
+  const origin = `http://127.0.0.1:${port}`
+  const rows = (x: Parameters<typeof board>[0]) => boardsOf(x.boards, now).find((b) => b.root === roots.aoba)?.d.cowork ?? []
+  const v = await listen(port, s.token).until((x) => rows(x).some((r) => !!r.agent?.ask))
+  const row = rows(v).find((r) => r.agent?.ask)!
+  const r = await fetch(`${origin}/api/answer`, { method: 'POST', headers: { 'content-type': 'application/json', origin, 'x-cockpit-token': s.token }, body: JSON.stringify({ root: roots.aoba, item_id: row.card.id, rev: row.card.rev, text: '費用を先に' }) })
+  assert.equal(((await r.json()) as { sent: boolean }).sent, true)
+  assert.deepEqual(calls.filter((x) => ['tell', 'sendTo'].includes(x[0]!)), [['tell', 'sess-aws', '費用を先に']])
+  const op = (JSON.parse(readFileSync(path.join(roots.aoba!, '.orca', 'cockpit.user.json'), 'utf8')) as { ops: Op[] }).ops.at(-1)!
+  assert.deepEqual([op.type, op.via, op.to, op.text], ['answer', 'chat', ['orca_session_id:sess-aws'], '費用を先に'])
 })
 
 test('停止の行に窓から答える（R222・R223）: 端末の問いは画面を読み直して同じときだけ番号のキーを送り、orchestration の問いは worker に返して宛先に写す。届けてから op に原文を残す', async () => {

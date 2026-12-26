@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { sample } from '../fixtures/sample.ts'
 import { actionVerb, parseCockpit } from './model.ts'
 import type { CockpitView } from './protocol.ts'
-import { actsHtml, boardsOf, focusMessage, linkKind, newUi, openedMessage, ownerHtml, preface, render, rich, talkMessage, tighten, type Model, type Ui } from './view.ts'
+import { FIX_SENT, actsHtml, boardsOf, focusMessage, linkKind, newUi, openedMessage, ownerHtml, preface, render, rich, talkMessage, tighten, type Model, type Ui } from './view.ts'
 import { CSS } from './style.ts'
 
 const NOW = Date.parse('2026-11-21T10:00:00+09:00')
@@ -129,14 +129,14 @@ test('成果物・差分などを開いたら、窓は変わらないので何�
   assert.equal(openedMessage('成果物を開く', '/Users/fukada/orca-pages/aoba/plan.html', 'Chrome'), '「成果物」を Chrome で開きました')
 })
 
-test('見て: 「直しを伝える」で書く欄を開き、本文が空のうちは伝えられない。欄では伝える・担当と話す・やめるだけ。伝えたら直し待ちになり、伝えた文を出す（R115）', () => {
+test('見て: 「直しを伝える」で書く欄を開き、本文が空のうちは伝えられない。欄では伝える・チャットで話す・やめるだけ。伝えたら直し待ちになり、伝えた文を出す（R115）', () => {
   const k = '/ws/aoba#r5'
   const acts = (ui: Ui, vs = views()) => {
     const h = html(model({}, vs), ui)
     return [...h.slice(h.indexOf('class="queue"')).matchAll(/data-act="([a-z]+)"[^>]*>([^<]+)</g)].map((m) => `${m[1]}:${m[2]}`)
   }
   const open = { ...newUi(), sel: k, otherOpen: { [k]: true }, other: { [k]: ' ' } }
-  assert.deepEqual(acts(open), ['decide:伝える', 'talk:担当と話す', 'other:やめる'])
+  assert.deepEqual(acts(open), ['decide:伝える', 'talk:チャットで話す', 'other:やめる'])
   assert.match(html(model(), open), /data-act="decide"[^>]*disabled>伝える/)
   assert.match(html(model(), open), /<label class="lb" for="other-[^"]+">担当に伝える内容<\/label>/)
   const vs = views()
@@ -181,7 +181,7 @@ test('種類ごとの返答（R115）: 承認に当たるボタンと「直し�
     return [...h.slice(h.indexOf('class="queue"')).matchAll(/data-act="([a-z]+)"[^>]*>([^<]+)</g)].map((m) => `${m[1]}:${m[2]}`)
   }
   assert.deepEqual(acts('/ws/aoba#d22'), ['copy:コピーしてスレッドを開く', 'sent:送信済みにする', 'other:直しを伝える', 'skip:送信しない', 'polish:Neonで磨く'])
-  assert.deepEqual(acts('/ws/aoba#r5'), ['accept:承認', 'other:直しを伝える', 'url:開く'])
+  assert.deepEqual(acts('/ws/aoba#r5'), ['accept:承認', 'other:直しを伝える'])
   assert.deepEqual(acts('/ws/aoba#d21'), ['decide:図はこのまま、本文で説明するで決める', 'other:直しを伝える'])
   assert.deepEqual(acts('/ws/konan#p7'), ['accept:許可', 'delegate:この案件の 本番 は一任する', 'other:直しを伝える', 'skip:却下'])
   assert.deepEqual(acts('/ws/aoba#i3'), ['talk:担当と協議', 'skip:返信不要', 'url:元の連絡を開く'])
@@ -227,8 +227,8 @@ test('何もしなくてよいのは見ていないものが無いときだけ�
   assert.match(text(html(model({}, empty))), /私の番 0 ありません/)
   const t = text(html(model({ unseen: [{ name: '試し置き場', path: '/x' }] }, empty)))
   assert.match(t, /私の番 0 ありません/)
-  assert.match(t, /見ていない 1/)
-  // 一覧は上の帯の「見ていない n」から開き、案件の列には重ねて出さない。
+  assert.match(t, /読めていない連絡・案件 1/)
+  // 一覧は上の「読めていない連絡・案件 n」から開き、案件の列には重ねて出さない。
   assert.ok(!/Teams 病院の情報部: .* から読めていない/.test(text(html(model()))))
   assert.match(text(html(model(), { ...newUi(), open: { unseen: true } })), /Teams 病院の情報部: .* から読めていない/)
   // 案件で絞ったときは、ほかの案件の見ていないものでその案件を警告しない。
@@ -452,4 +452,23 @@ test('再14 ほかの案件の長い理由は幅70%以内で折り返す', () =>
   assert.match(rule, /max-width:70%/)
   assert.match(rule, /overflow-wrap:anywhere/)
   assert.match(rule, /white-space:normal/)
+})
+
+test('直しを頼むと、戻る先を知らせに書き、書き直されて戻った行に「直し済み」と頼んだ文を出す', () => {
+  const u = { root: '/ws/aoba', opId: 9, itemId: 'd22', rev: 2, label: FIX_SENT, title: '議事録', to: '窓口', until: NOW + 5000 }
+  assert.match(text(html(model(), { ...newUi(), undos: [u] })), /直しを伝えました ?。直ると、ここに戻ります/)
+  const vs = views()
+  const card = vs[0]!.cockpit!.cards.find((x) => x.id === 'd22')!
+  vs[0]!.log.ops.push({ op_id: 9, at: new Date(NOW).toISOString(), item_id: 'd22', item_rev: card.rev, type: 'talk', text: '日時を入れて' })
+  card.rev++
+  const m = model({}, vs)
+  assert.match(html(m), /<b class="fixed">直し済み<\/b>/)
+  assert.match(text(html(m, { ...newUi(), sel: '/ws/aoba#d22' })), /依頼した修正 日時を入れて/)
+})
+
+test('操作のあとに自動で開いた票には、次の件を開いたと出す。送る票には、送ったあとに押すボタンを書く', () => {
+  const k = '/ws/aoba#d22'
+  assert.match(text(html(model(), { ...newUi(), sel: k, auto: k })), /次の件を開きました/)
+  assert.doesNotMatch(text(html(model(), { ...newUi(), sel: k, auto: '/ws/aoba#r5' })), /次の件を開きました/)
+  assert.match(text(html(model(), { ...newUi(), sel: k })), /コピーして送ったあとに「送信済みにする」を押します/)
 })

@@ -3,7 +3,7 @@ import { copier } from './controller-copy.ts'
 import { cssEsc, type Ctx } from './controller-ctx.ts'
 import { draftFormat, DRAFT_FORMATS, OTHER, UNDO_GRACE_MS, type DraftFormat, type OpType } from './model.ts'
 import type { FocusResult, OpInput, TalkResult } from './protocol.ts'
-import { adminLink, selectedDraft, chosenOption, keyOf, openedMessage, preface, talkMessage, talkVia, type VRow } from './view.ts'
+import { adminLink, FIX_SENT, selectedDraft, chosenOption, keyOf, openedMessage, preface, talkMessage, talkVia, type VRow } from './view.ts'
 
 /** 帯の印（Orca で止まった worker）を開いた結果を、担当と話すと同じ知らせにする。 */
 const focusResult = (x: FocusResult, title: string): TalkResult =>
@@ -31,6 +31,7 @@ export function acts(c: Ctx): Acts {
     const i = c.order.indexOf(key)
     const next = c.order.filter((k) => k !== key)[Math.max(0, i)]
     ui.sel = next
+    ui.auto = next
   }
 
   async function act(type: OpType, r: VRow, extra: Partial<OpInput> = {}, label: string): Promise<void> {
@@ -79,7 +80,7 @@ export function acts(c: Ctx): Acts {
     const other = (ui.other[k] ?? '').trim()
     // 別の答えを開いている間は、その文だけで決める（空のままおすすめが決まらないように）。
     // 「直しを伝える」は片付けずに、本文つきの talk として渡す（カードは直し待ちになり、担当が書き換えると私の番に戻る。R115）。停止の別の回答だけは答えとして決める。
-    if (ui.otherOpen[k] && r.card.kind !== 'stuck') return other ? act('talk', r, { text: other }, '直しを伝えました') : undefined
+    if (ui.otherOpen[k] && r.card.kind !== 'stuck') return other ? act('talk', r, { text: other }, FIX_SENT) : undefined
     if (ui.otherOpen[k]) return other ? act('decide', r, { option_id: OTHER, text: other }, `別の答えで決めました`) : undefined
     const id = chosenOption(r, ui)
     const o = r.card.options?.find((x) => x.id === id)
@@ -190,7 +191,12 @@ export function acts(c: Ctx): Acts {
       const k = keyOf(r)
       ui.otherOpen[k] = !ui.otherOpen[k]
       c.draw()
-      if (ui.otherOpen[k]) c.app.querySelector<HTMLTextAreaElement>(`textarea[data-other="${cssEsc(k)}"]`)?.focus()
+      if (ui.otherOpen[k]) {
+        const ta = c.app.querySelector<HTMLTextAreaElement>(`textarea[data-other="${cssEsc(k)}"]`)
+        ta?.focus()
+        // 書いた文を送るボタンまで見せる（欄だけが見えて、送る所が画面の下に隠れた）。
+        ta?.closest('.strip')?.querySelector('.acts')?.scrollIntoView({ block: 'nearest' })
+      }
     },
     revert: (r, el) => void act('revert', r, { target: Number(el.dataset.target) }, '戻すよう依頼しました'),
     dismiss: (r) => void act('dismiss', r, {}, '対応済みにしました'),

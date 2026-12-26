@@ -49,7 +49,10 @@ export function select(c: Ctx, k: string | undefined): void {
   else if (tb === 'asks') ui.thread = k
   else if (task) pickWhole(ui, { task: k })
   // 窓の要対応は詳細を常に開くので、押し直しても閉じない。全体の受信の票は開け閉めする。
-  else ui.sel = c.win && tb === 'todo' ? k : ui.sel === k ? undefined : k
+  else {
+    ui.sel = c.win && tb === 'todo' ? k : ui.sel === k ? undefined : k
+    ui.auto = undefined
+  }
   c.draw()
   const shown = task ? `[data-task="${cssEsc(k)}"]` : tb === 'asks' ? k && `[data-thread="${cssEsc(k)}"]` : tb === 'done' ? k && `[data-dsel="${cssEsc(k)}"]` : ui.sel && `[data-strip="${cssEsc(ui.sel)}"],[data-sel="${cssEsc(ui.sel)}"].cardrow`
   if (shown) c.app.querySelector(shown)?.scrollIntoView({ block: 'nearest' })

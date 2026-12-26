@@ -1,4 +1,5 @@
 // 停止の行に窓から答えを届ける（R222・R223）。どこへ届けるか（AnswerPlan）は actions.ts が Orca の様子から決め、ここは届けるだけ。
+import { CHAT_HANDLE } from '../src/model.ts'
 import type { Ask } from '../src/protocol.ts'
 import { screenAsk } from './orca-state.ts'
 import type { Orca } from './orca-cli.ts'
@@ -7,10 +8,11 @@ export type AnswerPlan =
   | { via: 'keys'; terminal: string; kind: Ask['kind']; how: string }
   | { via: 'reply'; id: string; copyTo: string; who: string; line: string; how: string }
   | { via: 'dispatch'; to: string; how: string }
+  | { via: 'chat'; session: string; how: string }
 export type AnswerIn = { text?: string; choice?: number; sig?: string }
 export type Delivered = { sent: true; text: string; to: string[]; key?: number; note?: string } | { sent: false; reason: string }
 export type AnswerDeps = {
-  orca: Pick<Orca, 'keys' | 'reply' | 'sendTo' | 'screen'>
+  orca: Pick<Orca, 'keys' | 'reply' | 'sendTo' | 'screen' | 'tell'>
   /** 送り手の郵便受けの handle（Orca の外のプロセスは送り手の端末が要る。mail.ts）。 */
   from: () => Promise<string>
   sleep?: (ms: number) => Promise<void>
@@ -84,6 +86,11 @@ export async function deliverAnswer(plan: AnswerPlan, input: AnswerIn, deps: Ans
       return { sent: true, text: said, to: [plan.terminal], key }
     }
     if (!text) return { sent: false, reason: '答えを書いてください' }
+    if (plan.via === 'chat') {
+      if (!orca.tell) return { sent: false, reason: 'Orca に送る口がありません' }
+      const queued = await orca.tell(plan.session, text)
+      return { sent: true, text, to: [`${CHAT_HANDLE}${plan.session}`], ...(queued && { note: '担当はいま作業中なので、区切りが付くと届きます' }) }
+    }
     if (!orca.sendTo || (plan.via === 'reply' && !orca.reply)) return { sent: false, reason: 'Orca に送る口がありません' }
     const from = await deps.from()
     if (plan.via === 'dispatch') {
@@ -100,6 +107,7 @@ export async function deliverAnswer(plan: AnswerPlan, input: AnswerIn, deps: Ans
       return { sent: true, text, to: [plan.id], note: `${plan.who}には届けましたが、宛先への写しは送れませんでした: ${(e as Error).message}` }
     }
   } catch (e) {
+    if ((e as { code?: string }).code === 'agent_unknown') return { sent: false, reason: '担当のチャットが Orca に見つかりません。窓口に知らせてください' }
     return { sent: false, reason: `届けられませんでした: ${(e as Error).message}` }
   }
 }
