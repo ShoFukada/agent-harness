@@ -464,7 +464,7 @@ class LaunchTest(unittest.TestCase):
         r = self.run_launch("--agent", "claude", FAKE_ACCOUNTS=json.dumps(accounts))
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
-        self.assertTrue(create[create.index("--command") + 1].startswith("env ORCA_WORKER=1 CLAUDE_CONFIG_DIR=/p/b/home ORCA_WORKER_SETTINGS=/s/worker.json claude "))
+        self.assertTrue(create[create.index("--command") + 1].startswith("ORCA_WORKER=1 CLAUDE_CONFIG_DIR=/p/b/home ORCA_WORKER_SETTINGS=/s/worker.json claude "))
 
     def launch_command(self, *extra, env=None):
         r = subprocess.run([sys.executable, self.launch, "--worktree", "path:" + self.wt, "--title", "t", "--spec-file", self.spec, *extra],
@@ -472,6 +472,19 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         return create[create.index("--command") + 1]
+
+    def test_shell_assigns_the_seat_and_settings_with_special_characters(self):
+        # shlex.split だけでは、名前ごと引用してシェルが代入と読まない誤りを見分けられない。
+        base = "/Library/Application Support/席 '日本語' \"$HOME\""
+        home, settings = base + "/home", base + "/設定.json"
+        cmd = self.launch_command("--agent", "claude", "--settings", settings, env={**self.env, "CLAUDE_CONFIG_DIR": home})
+        probe = Path(self.tmp) / "claude"
+        probe.write_text('#!/bin/sh\nprintf "%s\\n" "$ORCA_WORKER" "$CLAUDE_CONFIG_DIR" "$ORCA_WORKER_SETTINGS" "$@"\n')
+        probe.chmod(0o755)
+        r = subprocess.run([shutil.which("zsh") or "/bin/sh", "-f", "-c", cmd], env={"PATH": self.tmp, "HOME": self.tmp},
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["1", home, settings, "--model", "opus", "--settings", settings])
 
     def test_given_settings_reach_helper_bins_over_the_default(self):
         # claude/bin の入口は denyRead を $ORCA_WORKER_SETTINGS から読むので、選んだ設定を --settings と同じ絶対パスで渡す
@@ -498,7 +511,7 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         cmd = create[create.index("--command") + 1]
-        self.assertTrue(cmd.startswith("env ORCA_WORKER=1 ORCA_WORKER_SETTINGS=/s/worker.json claude "), cmd)
+        self.assertTrue(cmd.startswith("ORCA_WORKER=1 ORCA_WORKER_SETTINGS=/s/worker.json claude "), cmd)
         self.assertNotIn("CLAUDE_CONFIG_DIR", cmd)
 
     def test_blocked_prompt_does_not_dispatch(self):
@@ -1017,11 +1030,11 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(setw[setw.index("--parent-worktree") + 1], "path:" + root)
 
     def started_agent(self, r):
-        """立てた端末の起動コマンドの先頭（env を除く）と、受け取りの agent。"""
+        """立てた端末の起動コマンドの先頭（環境変数の代入を除く）と、受け取りの agent。"""
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         argv = shlex.split(create[create.index("--command") + 1])
-        self.assertEqual(argv[:2], ["env", "ORCA_WORKER=1"])
+        self.assertEqual(argv[0], "ORCA_WORKER=1")
         argv = argv[next(i for i, x in enumerate(argv[1:], 1) if "=" not in x):]
         return argv[:3], json.loads(r.stdout)["agent"]
 
@@ -1110,8 +1123,8 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         argv = shlex.split(create[create.index("--command") + 1])
-        self.assertEqual(argv[:2], ["env", "ORCA_WORKER=1"])
-        return argv[2:]
+        self.assertEqual(argv[0], "ORCA_WORKER=1")
+        return argv[1:]
 
     def test_codex_worker_runs_without_sandbox_and_trusts_repo_root(self):
         main, wt = self.git_worktree()

@@ -188,16 +188,18 @@ def model_help():
 
 def command(a, home, path, place):
     agent = AGENTS[a.agent]
-    env = ["env", "ORCA_WORKER=1"]
+    env = {"ORCA_WORKER": "1"}
     argv = agent.worker_args(a, path, place)
     if home:
-        env.append("CLAUDE_CONFIG_DIR=" + home)
+        env["CLAUDE_CONFIG_DIR"] = home
     settings = worker_settings(a) if agent.accepts_settings else None
     if settings:
         # sandbox の外で動く claude/bin の入口は、このファイルから denyRead を読む。
-        env.append("ORCA_WORKER_SETTINGS=" + settings)
+        env["ORCA_WORKER_SETTINGS"] = settings
         argv += ["--settings", settings]
-    return shlex.join(env + argv + a.extra)
+    # env を先頭に置くと Orca が CLI を判別できず MCP を渡さない。シェルが代入と読めるよう値だけを引用する。
+    assignments = " ".join(f"{name}={shlex.quote(value)}" for name, value in env.items())
+    return assignments + " " + shlex.join(argv + a.extra)
 
 
 def own_cockpit():
