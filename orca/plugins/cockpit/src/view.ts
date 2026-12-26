@@ -960,7 +960,7 @@ export function coworkHtml(boards: Board[], ui: Ui, panel = false, reading?: Mod
     const options = !answerWay(r) && ask?.options?.length ? `<ul class="rich">${ask.options.map((o) => `<li>${esc(o)}</li>`).join('')}</ul>` : ''
     const at = summary?.at ?? r.card.since ?? (agent?.since ? new Date(agent.since).toISOString() : undefined)
     const time = at ? `${fmtDate(at)}${r.staleSummary ? 'の要約' : ' 更新'}` : ''
-    const status = r.cleanup ? '片付け候補' : agent?.ask ? '返事待ち' : r.ownerUnknown ? '状況不明' : '作業中'
+    const status = r.cleanup ? '片付け候補' : agent?.ask ? '返事待ち' : r.ownerUnknown ? '状況不明' : r.leadTurn ? '担当の番' : '作業中'
     return `<article class="live-row${agent?.ask ? ' reply' : ''}" data-card="${esc(keyOf(r))}">
       <div class="live-head"><b>${esc(r.card.title)}</b><strong>${status}</strong></div>
       ${summary ? line('決定済み', summary.decided) : ''}

@@ -1177,3 +1177,34 @@ test('残っている worker（t176）: 済んでいない担当と本線のエ�
   assert.deepEqual(d.leftover.map((a) => a.title), ['一覧の worker', '前の調べもの'])
   assert.ok(!d.queue.some((r) => r.agent?.terminalId === 'term_k1'), '残っている worker の中断は詰まりの行にしない')
 })
+
+test('担当の番で終えたターンは返事待ちに数えない。問い・協議・古い要約・読めない返事は返事待ちに倒す', () => {
+  const w = ws(0)
+  w.cockpit.streams.find((x) => x.id === 's2')!.form = 'cowork'
+  w.cockpit.cards = w.cockpit.cards.filter((x) => x.stream !== 's2')
+  type Over = { last?: string; started?: number; ball?: 'you' | 'lead'; at?: number; live?: null; more?: Partial<OrcaFacts>; log?: typeof w.log; cards?: Card[] }
+  const see = ({ last = '図を直しました。\n\n### 次\n凡例を足して見せます。', started = NOW - 600_000, ball = 'lead', at = NOW - 120_000, live, more, log = w.log, cards = [] }: Over = {}) => {
+    const facts: OrcaFacts = {
+      workers: [], live: { s2: live === null ? null : { decided: '入口は2つ', now: '凡例を足している', ball, at: new Date(at).toISOString() } },
+      owners: [{ session: 'sess-aws', kind: 'chat', state: 'done', updatedAt: NOW - 60_000, ...(started && { turnStartedAt: started }), ...(last && { last }) }], ...more
+    }
+    const d = derive({ ...w.cockpit, cards: [...w.cockpit.cards, ...cards] }, log, [], '/a', facts, NOW)
+    return { d, row: d.cowork[0]!, label: d.jobs.find((j) => j.id === 's2')!.label, orca: report(w.cockpit, log, [], facts, 'ok', NOW).jobs.find((j) => j.id === 's2')!.orca.status }
+  }
+  const lead = see()
+  assert.deepEqual([lead.d.replies, lead.row.agent?.ask, lead.row.leadTurn, lead.row.excerpt], [0, undefined, true, '凡例を足している'])
+  assert.notEqual(lead.label, REPLY_LABEL)
+  assert.notEqual(lead.orca, ORCA_STATUS.mine)
+  const waits: Record<string, Over> = {
+    '深田さんの番と書いた': { ball: 'you' }, '最後が問い': { last: 'どちらにしますか？' }, '回答の依頼': { last: '番号で選んでください。' },
+    '前のターンの要約': { at: NOW - 900_000 }, '要約が読めない': { live: null }, '返事が読めない': { last: '' }, 'ターンの始まりが不明': { started: 0 }
+  }
+  for (const [name, over] of Object.entries(waits)) assert.equal(see(over).d.replies, 1, name)
+  const asked = see({ more: { workers: [agent({ terminalId: null, chat: true, session: 'sess-aws', state: 'waiting', stop: 'waiting', ask: { kind: 'question', text: 'A と B のどちらにしますか？' } })] } })
+  assert.equal(asked.d.replies, 1, '止まった問い')
+  const rep: Card = { id: 'p2', rev: 1, state: 'open', stream: 's2', kind: 'report', title: '構成図の報告', at: new Date(NOW - 600_000).toISOString(), done: [{ what: 'x' }] }
+  const talk = { ops: [...w.log.ops, { op_id: 21, at: new Date(NOW - 60_000).toISOString(), item_id: 'p2', item_rev: 1, type: 'talk' as const }] }
+  assert.equal(see({ cards: [rep], log: talk }).d.replies, 1, '協議中のカード')
+  // 見出しの記号は、段落の途中の行でも読む文に残さない。
+  assert.equal(lastParagraph('済みました。\n### 確定した内容\n凡例を足す'), '済みました。 確定した内容 凡例を足す')
+})
