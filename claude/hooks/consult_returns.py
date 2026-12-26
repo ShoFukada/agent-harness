@@ -7,6 +7,7 @@ compaction-keep.py の hook と道具（consult-context・consult-return・ask-c
   切り替え前の相談のメモの返しの取り込み（card_returns）。返しの未反映の判定は cockpit の src/unreflected.ts に置き、ここでは window/state.ts の出力を読む（returns_report）
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -14,7 +15,7 @@ import re
 import subprocess
 import sys
 from cockpit_records import (
-    ASK_ID, BINDING, CARD_ID, KEEPER, RETURN_ID, active_rulings, append_jsonl, append_utterance, cockpit, cockpit_root_at, is_relay, iso,
+    ASK_ID, BINDING, CARD_ID, KEEPER, NOTICE_PREFIX, RETURN_ID, active_rulings, append_jsonl, append_utterance, cockpit, cockpit_root_at, is_relay, iso,
     load_keep, locked, norm, now, open_lines, out, path_of, read_json, read_jsonl, ruling_line, ruling_num, rulings, run_orca, save_keep,
     state_report, write_json
 )
@@ -67,13 +68,19 @@ def related_rulings(rows, card_id, stream, tasks, since=None):
     ① 全体の制約（constraint）② カード id か仕事の id を本文か dec に含む行 ③ 結ばれたタスクを affects に持つ行と、
     それらを置き換え・撤回した行。since が無ければ今も有効なものだけ、あれば R<since> より後に足された行を撤回も含めて全部。"""
     touches = touches_card(card_id, stream, tasks)
-    hit = set()
+    specific, hit = set(), set()
     for r in rows:  # 置き換えは前の行を指すので、前から 1 回たどれば連鎖も拾える
-        if r.get("kind") == "constraint" or touches(r) or set(r.get("supersedes") or []) & hit:
+        replaced = set(r.get("supersedes") or [])
+        if touches(r) or replaced & specific:
+            specific.add(r.get("id"))
+        if r.get("kind") == "constraint" or r.get("id") in specific or replaced & hit:
             hit.add(r.get("id"))
     if since is None:
-        live = {r["id"] for r in active_rulings(rows)}
-        return [r for r in rows if r.get("id") in hit and r.get("id") in live]
+        live = [r for r in active_rulings(rows) if r["id"] in hit]
+        if not card_id and stream:
+            # 仕事の質問は、仕事の判断（名指しのない置き換え先も含む）を全体の制約より先に詰める。
+            live.sort(key=lambda r: (r["id"] not in specific, -ruling_num(r)))
+        return live
     return [r for r in rows if r.get("id") in hit and ruling_num(r) > since]
 
 
@@ -150,13 +157,35 @@ def consult_card_env():
     return root, card
 
 
-# consult --card が Orca のチャットで立てた相談の、最初の指示の 1 行（claude/bin/consult の CHAT_MARK と同じ書式）
-CHAT_MARK = re.compile(r"^相談の印: ([A-Za-z0-9_]+)#([0-9a-f]{32})$", re.M)
+# consult-marks が起動側に渡す書式から、受け取る側の正規表現も作る。
+CHAT_MARK = "相談の印: %s#%s"
+CHAT_MARK_RE = re.compile(re.escape(CHAT_MARK) % ("(" + CARD_ID.pattern + ")", r"([0-9a-f]{32})"))
 
 
 def chats_path(root):
     """Orca の会話 id（ORCA_AGENT_SESSION_ID）→ カードの相談の対応。periodic-reminder.sh と consult も読む。"""
     return os.path.join(root, ".orca", "consult", "chats.json")
+
+
+def register_chat(root, card_id, sid, token=None):
+    """起動直後の consult と最初の発言を受けた hook のどちらが先でも、同じロックで登録して合言葉を使い切る。
+    発言からの登録では、窓口に起動の指示を貼り直しても窓口を登録しないように、合言葉を照合する。"""
+    path = os.path.join(root, ".orca", "consult", ".%s.chat-token" % card_id)
+    with locked(root):
+        reg = read_json(chats_path(root), {})
+        if token is not None:
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    matches = fh.read().strip() == token
+            except OSError:
+                matches = False
+            if not matches:
+                return (reg.get(sid) or {}).get("card")
+        reg[sid] = {"card": card_id, "at": iso()}
+        write_json(chats_path(root), reg)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(path)
+        return card_id
 
 
 def chat_card(cwd, inp=None):
@@ -168,23 +197,10 @@ def chat_card(cwd, inp=None):
         return None
     card = (read_json(chats_path(root), {}).get(sid) or {}).get("card")
     head = ((inp or {}).get("prompt") or "").split("\n", 2)
-    m = (CHAT_MARK.fullmatch(head[1]) if not card and (inp or {}).get("hook_event_name") == "UserPromptSubmit" and len(head) > 1
-         and head[0].startswith("【相談の知らせ】カードの相談を始める") else None)
+    m = (CHAT_MARK_RE.fullmatch(head[1]) if not card and (inp or {}).get("hook_event_name") == "UserPromptSubmit" and len(head) > 1
+         and head[0].startswith(NOTICE_PREFIX + "カードの相談を始める") else None)
     if m:
-        token = os.path.join(root, ".orca", "consult", ".%s.chat-token" % m.group(1))
-        # 合言葉は 1 回で使い切る（起動の指示を窓口に貼り直しても、窓口を相談として登録しない）
-        with locked(root):
-            reg = read_json(chats_path(root), {})
-            try:
-                with open(token, encoding="utf-8") as fh:
-                    ok = fh.read().strip() == m.group(2)
-            except OSError:
-                ok = False
-            if ok:
-                reg[sid] = {"card": m.group(1), "at": iso()}
-                write_json(chats_path(root), reg)
-                os.remove(token)
-            card = (reg.get(sid) or {}).get("card")
+        card = register_chat(root, m.group(1), sid, m.group(2))
     return "%s#%s" % (root, card) if isinstance(card, str) and CARD_ID.fullmatch(card) else None
 
 
@@ -194,7 +210,7 @@ REV_LINE = re.compile(r"^rev: (\d+)$", re.M)
 ASK_QUESTION_HEAD = "--- 深田さんの質問（窓から） ---\n"
 # 窓の「A で返す」「書いたことを窓口に返す」は、深田さんの言葉のあとに改行して「返しを書いて」の知らせを付け、1 回の入力で送る
 # （agent-harness の orca/plugins/cockpit/window/ask-tabs.ts の askMessage）。言葉は発言として残し、末尾の知らせの行は発言に入れない
-ASK_REPLY_TAIL = re.compile(r"\n+【相談の知らせ】返しを書いて（op (\d+)）\s*\Z")
+ASK_REPLY_TAIL = re.compile(r"\n+" + re.escape(NOTICE_PREFIX) + r"返しを書いて（op (\d+)）\s*\Z")
 
 
 def ask_reply_words(root, ask_id, prompt):
@@ -489,31 +505,56 @@ def ask_returns_path(root, ask_id):
     return os.path.join(root, ".orca", "consult", "ask-%s.returns.jsonl" % ask_id)
 
 
-ASK_BIND = re.compile(r"^- (カード|タスク|仕事): ([A-Za-z0-9_]+)$", re.M)
+ASK_BIND = re.compile(r"^- (カード|タスク|仕事): (%s)$" % CARD_ID.pattern, re.M)
 
 
 def ask_binding(root, ask_id):
-    """質問に結ばれた (カード id, タスク id, 仕事 id)。consult --ask が控えの頭（最初の ### より前）に書いた行から読む（結び先は 1 つまで）。"""
+    """質問に結ばれた {カード・タスク・仕事のラベル: id}。consult --ask が控えの頭（最初の ### より前）に書いた行から読む（結び先は 1 つまで）。"""
     try:
         with open(ask_memo_path(root, ask_id), encoding="utf-8") as fh:
             head = fh.read().split("\n###", 1)[0]
     except OSError:
-        return None, None, None
-    got = dict(ASK_BIND.findall(head))
-    return got.get("カード"), got.get("タスク"), got.get("仕事")
+        return {}
+    return dict(ASK_BIND.findall(head))
 
 
-def stream_tasks(root, stream_id):
-    return [t["id"] for t in cockpit(root).get("tasks") or [] if isinstance(t, dict) and t.get("stream") == stream_id and isinstance(t.get("id"), str)]
+def stream_tasks(ledger, stream_id):
+    return [t for t in ledger.get("tasks") or [] if isinstance(t, dict) and t.get("stream") == stream_id and isinstance(t.get("id"), str)]
+
+
+def stream_context(root, ledger, stream_id, tasks):
+    """仕事に結んだ質問の文脈。帳簿の仕事（題・形・概要・状況）と、その下のタスク（状態は state.ts の判定）。"""
+    stream = next((s for s in ledger.get("streams") or [] if isinstance(s, dict) and s.get("id") == stream_id), None)
+    if stream is None:
+        return []
+    report = state_report(root) or {}
+    judged = {t.get("id"): t for t in report.get("tasks") or [] if isinstance(t, dict)}
+    job = next((j for j in report.get("jobs") or [] if isinstance(j, dict) and j.get("id") == stream_id), {})
+    stale = any(isinstance(x, dict) and x.get("id") == stream_id for x in (report.get("checks") or {}).get("stale_status") or [])
+    view = {k: stream[k] for k in ("id", "title", "form", "summary", "status") if stream.get(k)}
+    if job:
+        view["judged"] = {k: job[k] for k in ("state", "label", "next") if job.get(k)}
+    out = ["", "--- 仕事に結んだ質問の文脈 ---", "## 聞いている仕事 %s（帳簿 .orca/cockpit.json の streams[]。judged は state.ts の判定%s）"
+           % (stream_id, "" if report else "。state.ts を読めなかったので判定は無い"),
+           "```json", json.dumps(view, ensure_ascii=False, indent=1), "```"]
+    if stale:
+        out.append("- status は元の事実が変わって古い（state.ts の checks.stale_status）。今の様子はタスクの状態で確かめる")
+    out += ["", "## この仕事のタスク（帳簿の tasks[] の stream が %s のもの。状態は%s）" % (stream_id, "state.ts の判定" if report else "帳簿の手書きの値")]
+    for t in tasks:
+        state = (judged.get(t.get("id")) or {}).get("state") or t.get("state") or "-"
+        out.append("- %s %s。状態: %s。次: %s" % (t.get("id"), norm(t.get("title")), state,
+                                               norm(t.get("next")) or "-"))
+    if not tasks:
+        out.append("- なし")
+    return out
 
 
 def ask_related(root, rows, card_id, stream_id, since):
-    """結んだ質問に関係する、R<since> より後の判断。カードはカードの相談と同じ、仕事は仕事の id とその下のタスクで引く
-    （consult の stream_rulings と同じ引き方に、全体の制約と撤回を足したもの。related_rulings に仕事だけを渡す）。"""
+    """結んだ質問に関係する、R<since> より後の判断。カードはカードの相談と同じ、仕事は仕事の id とその下のタスクで引く。"""
     if card_id:
         stream, tasks, _ = consult_scope(root, find_card(root, card_id) or {})
         return related_rulings(rows, card_id, stream, tasks, since)
-    return related_rulings(rows, None, stream_id, stream_tasks(root, stream_id), since)
+    return related_rulings(rows, None, stream_id, [t["id"] for t in stream_tasks(cockpit(root), stream_id)], since)
 
 
 def git_log(root):
@@ -525,15 +566,17 @@ def git_log(root):
     return done.stdout.strip().splitlines() if done.returncode == 0 else []
 
 
-def ask_context(root, ask_id):
-    """質問の相手に最初に渡す文脈（11.1・11.6 の 1・6）。カード付きはカードの相談と同じ束、カードの無い質問は有効な判断を新しい順に全部
-    （上限を超えた古いものは id とパスだけ）。rulings_seen は実際に渡した判断の最後の id。最後に git の最近の履歴を付ける。"""
-    card_id, task_id, stream_id = ask_binding(root, ask_id)
+def ask_context(root, ask_id, *, fit=None):
+    """質問の相手に最初に渡す文脈（11.1・11.6 の 1・6）。カード付きはカードの相談と同じ束、仕事付きは仕事とタスクと関係する判断、ほかは有効な判断を新しい順に全部
+    （上限を超えた古いものは id とパスだけ）。rulings_seen は実際に渡した判断の最後の id。git の最近の履歴も付ける。"""
+    bound = ask_binding(root, ask_id)
+    card_id, task_id, stream_id = bound.get("カード"), bound.get("タスク"), bound.get("仕事")
+    log = git_log(root)
+    history = ["", "## git の最近の履歴（%s。git log --oneline -15）" % root] + ["- " + l for l in log] if log else []
     if card_id:
         out = [consult_context(root, card_id)]
     else:
         c = cockpit(root)
-        # 仕事に結んだ質問の仕事・タスク・関係する判断は consult --ask が足す（nix-darwin の claude/bin/consult の stream_context）
         out = ["# 質問 %s の文脈（%s 時点。%s）" % (ask_id, now().strftime("%Y-%m-%d %H:%M"),
                                               "仕事 %s に結ばれた質問" % stream_id if stream_id else "カードに結ばれていない質問")]
         if task_id:
@@ -544,10 +587,17 @@ def ask_context(root, ask_id):
                     "```json", json.dumps(shorten({**(row or {"id": task_id, "note": "帳簿に無い"}), **({"state": shown["state"]} if shown.get("state") else {})},
                                                   "帳簿のタスク %s の欄 " % task_id), ensure_ascii=False, indent=1), "```"]
         out += ["", "## 開いているカードと済んでいないタスク（帳簿の手書きの値）"] + (open_lines(c) or ["- なし"])
-        # 仕事に結んだ質問は、仕事に関係する判断だけを数えて詰める（ほかの仕事の判断で上限が埋まり、関係する判断が落ちないように）。
+        # 仕事とタスクの詳細は従来の consult と同じく枠の外。タスクが多い仕事でも判断に使える字数を減らさない。
+        body, size, dropped, seen = [], len("\n".join(out)), [], 0
         rows = rulings(root)
-        act = sorted(ask_related(root, rows, None, stream_id, None) if stream_id else active_rulings(rows), key=ruling_num, reverse=True)
-        body, size, dropped = [], len("\n".join(out)), []
+        if stream_id:
+            tasks = stream_tasks(c, stream_id)
+            details = stream_context(root, c, stream_id, tasks)
+            act = related_rulings(rows, None, stream_id, [t["id"] for t in tasks])
+            heading = "仕事に関係する有効な判断（仕事の判断、全体の制約の順に、それぞれ新しい順。原文つき）"
+        else:
+            act = sorted(active_rulings(rows), key=ruling_num, reverse=True)
+            heading = "有効な判断（新しい順。原文つき）"
         for r in act:
             line = "- " + ruling_line(r)
             if size + len(line) + 1 > CONTEXT_LIMIT:
@@ -555,22 +605,32 @@ def ask_context(root, ask_id):
                 continue
             body.append(line)
             size += len(line) + 1
-        passed = [r for r in act if r["id"] not in dropped]
-        out += ["rulings_seen: R%d" % max([ruling_num(r) for r in passed] + [0]),
-                "", "## %s（新しい順。原文つき）" % ("仕事に関係する有効な判断" if stream_id else "有効な判断")] + (body or ["- なし"])
+            seen = max(seen, ruling_num(r))
+        decisions = ["rulings_seen: R%d" % seen, "", "## " + heading] + (body or ["- なし"])
         if dropped:
-            out.append("- ほか %d 件（%s）は長さの上限で省いた。要るときに %s の同じ id の行を読む" % (len(dropped), "・".join(dropped), path_of(root, "rulings.jsonl")))
-    log = git_log(root)
-    if log:
-        out += ["", "## git の最近の履歴（%s。git log --oneline -15）" % root] + ["- " + l for l in log]
-    return "\n".join(out)
+            decisions.append("- ほか %d 件（%s）は長さの上限で省いた。要るときに %s の同じ id の行を読む"
+                             % (len(dropped), "・".join(dropped), path_of(root, "rulings.jsonl")))
+        if stream_id:
+            if fit:
+                # 圧縮後は hook の出力上限がある。判断の行と読んだ id は残し、履歴・全体像・仕事の詳細の順で縮める。
+                ledger = os.path.join(root, ".orca", "cockpit.json")
+                blocks = [(out[0], None, 0), ("\n".join(out[1:]), ledger, 2)]
+                if history:
+                    blocks.append(("\n".join(history), "git log --oneline -15", 3))
+                if details:
+                    blocks.append(("\n".join(details), ledger, 1))
+                return fit(blocks + [("\n".join(decisions), None, 0)])
+            return "\n".join(out + history + details + decisions)
+        out += decisions
+    return "\n".join(out + history)
 
 
 def ask_since(root, ask_id, since, own=None):
     """質問の返しの rulings_seen より後に増えた判断（窓口が反映する直前の確かめ。own の返しから書いた行は除く）。
     カード付きはカードの相談と同じ関係する判断、仕事付きは仕事とその下のタスクに関係する判断、どちらにも結ばれていない質問は全部。"""
     rows = rulings(root)
-    card_id, _, stream_id = ask_binding(root, ask_id)
+    bound = ask_binding(root, ask_id)
+    card_id, stream_id = bound.get("カード"), bound.get("仕事")
     card = find_card(root, card_id) if card_id else None
     if card is not None or stream_id:
         new = ask_related(root, rows, card_id if card is not None else None, stream_id, since)
@@ -754,13 +814,13 @@ def notify_main(root, owner, row, ask):
     return None, why
 
 
-def on_ask_session_start(root, ask_id, inp):
+def on_ask_session_start(root, ask_id, inp, fit):
     """圧縮のあと、質問の相手に文脈を流し直す（相手はコマンドを使えないので、hook が出す）。"""
     if inp.get("source") != "compact":
         return
     with locked(root):
         keep = load_keep(root)
-        text = ask_context(root, ask_id)
+        text = ask_context(root, ask_id, fit=fit)
         m = SEEN_LINE.search(text)
         if m:
             keep.setdefault("asks", {})[ask_id] = {**keep.get("asks", {}).get(ask_id, {}), "seen": int(m.group(1)), "at": iso()}

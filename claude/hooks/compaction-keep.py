@@ -30,6 +30,9 @@ hook（標準入力に Claude Code の hook の JSON）:
                                                      （--since は、その判断より後に増えた関係する判断だけ。--return の返しから書いた行は除く）
   compaction-keep.py consult-return root カード < 返しの JSON  カードの相談の返しを、番号を付けて返しの記録 <カード id>.returns.jsonl に
                                                      保存し、窓口の Run に送る（return_id と送信の結果を 1 行ずつ出す）
+  compaction-keep.py consult-marks                   consult が使う印と id の書式（JSON）
+  compaction-keep.py register-chat root カード 会話id  起動したチャットをカードの相談として登録する
+  compaction-keep.py ask-binding root 質問            控えの頭の結び先（JSON）
   compaction-keep.py ask-context root 質問 [--since R<n> [--return <return_id>]]  窓からの質問の文脈（--since は増えた判断だけ）
   compaction-keep.py switch [root] [--agent antigravity]  窓口を替える。新しい窓口の会話の中で 1 回打つ（Run の引き継ぎ・窓口の種類と
                                                      会話 id の記録・再開の確かめ・受信箱の読み直し。main_switch.py。Claude は --agent を付けない。
@@ -69,14 +72,14 @@ import time
 # nix-darwin は ~/.claude/hooks にこの clone の hooks のフォルダを張る。同じフォルダのモジュールを読む
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from cockpit_records import (  # noqa: E402
-    ASK_ID, BINDING, CARD_ID, KEEPER, RELAY_HEAD, RETURN_ID, active_rulings, add_ruling, append_jsonl, append_notice, append_utterance,
+    ASK_ID, BINDING, CARD_ID, KEEPER, NOTICE_PREFIX, RELAY_HEAD, RETURN_ID, active_rulings, add_ruling, append_jsonl, append_notice, append_utterance,
     cockpit, cockpit_root_at, cockpit_state_path, done_decisions, is_relay, iso, live_workers, load_keep, locked, mtime, norm, now,
     open_lines, orca, orca_result, out, path_of, read_json, read_jsonl, ruling_line, rulings, run_orca, save_keep, state_report, ts, utterances,
     write_json
 )
 from consult_returns import (  # noqa: E402
-    ask_binding, ask_context, ask_since, chat_card, check_return, consult_ask_env, consult_card_env, consult_context, consult_scope,
-    find_card, notify_main, on_ask_session_start, on_ask_stop, on_thread_prompt, related_rulings, returns_report, save_return,
+    ASK_QUESTION_HEAD, CHAT_MARK, ask_binding, ask_context, ask_since, chat_card, check_return, consult_ask_env, consult_card_env, consult_context, consult_scope,
+    find_card, notify_main, on_ask_session_start, on_ask_stop, on_thread_prompt, register_chat, related_rulings, returns_report, save_return,
     unreflected_lines, unreflected_returns
 )
 from main_switch import (  # noqa: E402
@@ -981,12 +984,12 @@ def hook():
         root, ask_id = consult_ask_env()
         try:
             if root and event == "UserPromptSubmit":
-                card_id, _, stream_id = ask_binding(root, ask_id)
-                on_thread_prompt(root, inp, "ask", ask_id, card_id, stream_id)
+                bound = ask_binding(root, ask_id)
+                on_thread_prompt(root, inp, "ask", ask_id, bound.get("カード"), bound.get("仕事"))
             elif root and event == "Stop":
                 on_ask_stop(root, ask_id, inp)
             elif root and event == "SessionStart":
-                on_ask_session_start(root, ask_id, inp)
+                on_ask_session_start(root, ask_id, inp, fit)
         except (OSError, ValueError) as e:
             print("compaction-keep: %s" % e, file=sys.stderr)
         return
@@ -1017,6 +1020,10 @@ def hook():
 
 def tool(argv):
     cmd, rest = argv[0], [a for a in argv[1:] if a != "--json"]
+    if cmd == "consult-marks":
+        out({"notice": NOTICE_PREFIX, "chat": CHAT_MARK, "question": ASK_QUESTION_HEAD,
+             "card_id": CARD_ID.pattern, "ask_id": ASK_ID.pattern})
+        return
     if cmd == "relay":
         try:
             inp = json.loads(sys.stdin.read() or "{}")
@@ -1055,6 +1062,19 @@ def tool(argv):
     if cmd in ("rule", "resume", "switch") and chat_card(root):
         sys.exit(thread)
     session = os.environ.get("CLAUDE_SESSION_ID") or ""
+    if cmd == "register-chat":
+        if len(rest) != 3 or not CARD_ID.fullmatch(rest[1]) or not rest[2]:
+            sys.exit("compaction-keep: register-chat <root> <カード id> <会話 id>")
+        try:
+            register_chat(root, rest[1], rest[2])
+        except OSError as e:
+            sys.exit("compaction-keep: チャットを登録できなかった: %s" % e)
+        return
+    if cmd == "ask-binding":
+        if len(rest) != 2 or not ASK_ID.fullmatch(rest[1]):
+            sys.exit("compaction-keep: ask-binding <root> <質問 id（ask3）>")
+        out(ask_binding(root, rest[1]))
+        return
     if cmd == "consult-context":
         if len(rest) < 2 or not CARD_ID.fullmatch(rest[1]):
             sys.exit("compaction-keep: consult-context <root> <カード id> [--since R<n> [--return <return_id>]]")
@@ -1165,7 +1185,7 @@ def tool(argv):
         if failures >= 2:
             print("2 回続けて合わないため、その日の最初の発言の前に新しいチャットへ引き継ぎます（それまではこのチャットで、読み直してから進める）")
         sys.exit(1)
-    sys.exit("compaction-keep: 知らないコマンド %s（rule / rulings / slots / relay / resume / switch / consult-context / consult-return / ask-context / unreflected）" % cmd)
+    sys.exit("compaction-keep: 知らないコマンド %s（rule / rulings / slots / relay / resume / switch / consult-marks / register-chat / consult-context / consult-return / ask-binding / ask-context / unreflected）" % cmd)
 
 
 if __name__ == "__main__":

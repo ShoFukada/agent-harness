@@ -112,6 +112,18 @@ class ConsultCard(ConsultBase):
         self.assertEqual(list(self.chats()), ["chat-1"])
         self.assertFalse(os.path.exists(os.path.join(self.root, ".orca", "consult", ".d21.chat-token")))
 
+    def test_consult_and_the_hook_can_register_in_either_order(self):
+        marks = json.loads(subprocess.check_output([HOOK, "consult-marks"], text=True, env=self.env()))
+        self.chat_launch()
+        for sid in ("chat-1", "chat-2"):
+            done = self.tool_args("register-chat", "d21", sid)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        prompt = marks["notice"] + "カードの相談を始める\n" + marks["chat"] % ("d21", self.TOKEN)
+        self.chat_say(prompt, chat="chat-2")
+        self.chat_say(prompt, chat="main")
+        self.assertEqual({k: v["card"] for k, v in self.chats().items()}, {"chat-1": "d21", "chat-2": "d21"})
+        self.assertNotEqual(self.tool_args("register-chat", "../bad", "chat-3").returncode, 0)
+
     def test_a_wrong_token_or_a_mark_without_the_launch_head_registers_nothing(self):
         self.chat_launch(token="f" * 32)
         self.chat_say("相談の印: d21#%s" % self.TOKEN, chat="chat-2")
@@ -929,6 +941,42 @@ class AskFromWindow(Base):
         self.assertNotIn("t9 の話", first)
         self.assertIn("R5 [decision] 入口を描く", first)
         self.assertIn("rulings_seen: R6", first)
+
+    def test_stream_context_keeps_replacements_and_task_rulings_ahead_of_new_global_constraints(self):
+        self.cockpit["tasks"][0]["stream"] = "s7"
+        self.write_cockpit()
+        self.rule(kind="decision", text="s7 の旧案")
+        self.rule(kind="decision", text="新案", supersedes=["R3"], from_return="d21-1")
+        self.rule(kind="constraint", text="s7 の期限", affects=["t1"], quote="明日")
+        self.rule(kind="decision", text="実装", affects=["t1"], from_return="ask3-1")
+        for i in range(5):
+            self.rule(kind="constraint", text="全体" * 1000, quote="原文")
+        self.assertEqual(json.loads(self.tool_args("ask-binding", "ask3").stdout), {"仕事": "s7"})
+        text = self.tool_args("ask-context", "ask3").stdout
+        self.assertIn("## 聞いている仕事 s7", text)
+        self.assertIn("- t1 hook を書く。状態:", text)
+        self.assertIn("新案 置き換え: R3 相談の返し d21-1", text)
+        self.assertIn("影響するタスク: t1 質問の返し ask3-1", text)
+        self.assertNotIn("R3 [", text)
+        self.assertEqual(re.findall(r"^- (R\d+) \[", text, re.M)[:4], ["R6", "R5", "R4", "R11"])
+        self.assertEqual(text.count("R5 ["), 1)
+        self.assertIn("長さの上限で省いた", text)
+        self.assertIn("rulings_seen: R11", text)
+        compact = json.loads(self.hook("SessionStart", env=self.ask_env("ask3"), source="compact"))
+        self.assertIn(text.strip(), compact["hookSpecificOutput"]["additionalContext"])
+
+    def test_compact_keeps_stream_rulings_even_with_a_long_task_list(self):
+        self.cockpit["tasks"] += [{"id": "t%d" % i, "stream": "s7", "title": "完了" * 80, "state": "ok"} for i in range(3, 80)]
+        self.write_cockpit()
+        self.rule(kind="decision", text="s7 の判断", from_return="ask3-1")
+        full = self.tool_args("ask-context", "ask3").stdout
+        self.assertGreater(len(full), 10000)
+        compact = self.hook("SessionStart", env=self.ask_env("ask3"), source="compact")
+        self.assertLess(len(compact), 10000)
+        text = json.loads(compact)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("rulings_seen: R3", text)
+        self.assertIn("R3 [decision] s7 の判断 質問の返し ask3-1", text)
+        self.assertIn("全文は", text)
 
     def test_rulings_seen_of_a_question_without_a_card_stops_at_what_it_passed(self):
         self.launch("R2")

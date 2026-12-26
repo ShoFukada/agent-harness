@@ -224,10 +224,11 @@ RELAY_HEAD = re.compile(r"──── From: \S+ \([^)\s]+\)(?: \[(?:URGENT|HIGH
 # 操縦席の窓・パネルが、深田さんの操作のあとに窓口の端末へ打つ合図（agent-harness の orca/plugins/cockpit/src/store.ts の SIGNAL）。
 # 入力の全体が合図の形のときだけ除く（括弧の中には深田さんの書いた直しの文の頭 60 字が入り、改行も含みうる）
 PANEL_SIGNAL = re.compile(r"【操縦席】未反映の操作があります(?:（.*）)?", re.S)
-# カードの相談と質問のタブへ、consult（起動の指示・引き継ぎ）・窓口（版の差し戻し・反映済み）・窓（「この答えを窓口に返す」）が送る知らせの先頭の印。送る側は claude/bin/consult の CONSULT_NOTICE と
+# カードの相談と質問のタブへ、consult（起動の指示・引き継ぎ）・窓口（版の差し戻し・反映済み）・窓（「この答えを窓口に返す」）が送る知らせの先頭の印。送る側は consult-marks と
 # cockpit skill の references/consult.md の「カードの相談」の 7・「窓から質問する」で、この書式だけを使う。入力に打たれるのは起動の指示と質問のタブ宛てだけで、カードの相談へは orchestration の知らせで届く（R191）。
 # 印のあとの種類まで見る（深田さんが「【相談の知らせ】って何？」と書いた発言を落とさないため）
-CONSULT_NOTICE = re.compile(r"【相談の知らせ】\s*(?:カードの相談を始める|質問を始める|返しを書いて|引き継ぎ\s*[:：]|反映済み\s*[A-Za-z0-9_]+-\d+|"
+NOTICE_PREFIX = "【相談の知らせ】"
+CONSULT_NOTICE = re.compile(re.escape(NOTICE_PREFIX) + r"\s*(?:カードの相談を始める|質問を始める|返しを書いて|引き継ぎ\s*[:：]|反映済み\s*[A-Za-z0-9_]+-\d+|"
                             r"rev\s*\d+\s*に変わった|R\d+(?:\s*・\s*R\d+)*\s*が増えた)")
 # Claude Code が背景の作業（subagent・Bash・Monitor）の知らせを人の入力として差し込む本文。
 # 入力の全体がこのタグ 1 つのときだけ除く（深田さんが文の途中や頭にタグの名前を書いた発言を落とさないため）
