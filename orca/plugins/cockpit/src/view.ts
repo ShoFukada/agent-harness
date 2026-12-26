@@ -15,6 +15,7 @@ export type Model = {
   errors: string[]
   /** パネル（Orca の右のサイドバー、前面の案件 1 つ）。 */
   panel?: boolean
+  allTotal?: number
 }
 export type Theme = 'light' | 'dark' | 'auto'
 export type Ui = {
@@ -599,25 +600,33 @@ function unseenList(m: Model, now: number): string[] {
   ]
 }
 
-function jobsHtml(b: Board, now: number, label: string): string {
-  const c = b.v.cockpit!
-  const ms = upcomingMilestones(c.workspace.milestones, now).slice(0, 3)
-  const live = b.d.jobs.filter((j) => j.state !== 'done')
-  const done = b.d.jobs.length - live.length
+function jobHtml(j: JobView): string {
   const ownerText = (j: JobView) => {
     const o = j.owner
     if (!o) return ''
     const st = o.state ? OWNER_STATE[o.state] ?? o.state : ''
     return o.title === j.title ? st : st ? `${o.title}（${st}）` : o.title
   }
-  const job = (j: JobView) => {
-    const who = ownerText(j)
-    return `<li class="job ${j.state === 'outside' ? 'customer' : j.state}"><span class="js" aria-hidden="true"></span><span class="t">${esc(j.title)}</span><span class="st">${esc(j.label)}${j.since ? `（${esc(fmtDate(j.since.slice(0, 10)))} から）` : ''}</span>
+  const who = ownerText(j)
+  return `<li class="job ${j.state === 'outside' ? 'customer' : j.state}"><span class="js" aria-hidden="true"></span><span class="t">${esc(j.title)}</span><span class="st">${esc(j.label)}${j.since ? `（${esc(fmtDate(j.since.slice(0, 10)))} から）` : ''}</span>
     ${j.next || who ? `<span class="nx sp">${sp([j.next && `<b class="pl">次</b>${mono(note(j.next))}`, who && `<span class="nw"><b class="pl">担当</b>${esc(who)}</span>`])}</span>` : ''}</li>`
-  }
+}
+
+/** 狭いパネルでも、私の番と案件の今のどちらを開いていても見える位置に置く。 */
+function workspaceHeading(b: Board): string {
+  const jobs = b.d.jobs.filter((j) => b.v.here?.includes(j.id))
+  return `<section class="pane"><h2>${esc(b.v.cockpit!.workspace.name)}${jobs.length ? ' <small>この作業場所の仕事</small>' : ''}</h2>
+    ${jobs.length ? `<ul class="jobs">${jobs.map(jobHtml).join('')}</ul>` : ''}</section>`
+}
+
+function jobsHtml(b: Board, now: number, label: string): string {
+  const c = b.v.cockpit!
+  const ms = upcomingMilestones(c.workspace.milestones, now).slice(0, 3)
+  const live = b.d.jobs.filter((j) => j.state !== 'done' && !b.v.here?.includes(j.id))
+  const done = b.d.jobs.filter((j) => j.state === 'done').length
   return `<section class="pane" aria-label="案件の今"><h2>${esc(c.workspace.name)} <small>${esc(label)}</small></h2>
     ${ms.length ? `<ul class="ms">${ms.map((x) => `<li><b>${x.left === 0 ? '今日' : `あと ${x.left} 日`}</b><span>${esc(x.label)}</span></li>`).join('')}</ul>` : ''}
-    ${live.length ? `<ul class="jobs">${live.map(job).join('')}</ul>` : '<p class="mut">動いている仕事はありません</p>'}
+    ${live.length ? `<ul class="jobs">${live.map(jobHtml).join('')}</ul>` : b.v.here?.length ? '' : '<p class="mut">動いている仕事はありません</p>'}
     ${done ? `<p class="mut" style="margin:6px 0 0;font-size:var(--fs-xs)">済んだ仕事 ${done}</p>` : ''}</section>`
 }
 
@@ -631,6 +640,11 @@ function miniList(name: string, title: string, rows: VRow[], ui: Ui, now: number
 }
 
 export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => string): string {
+  if (m.panel && !m.boards.length && !m.unseen.length) {
+    return `<div class="ck pnl" data-theme="${ui.dark ? 'dark' : 'light'}">
+      ${m.errors.length ? `<div class="errs" role="alert">${m.errors.map((e) => `<div>${esc(e)}</div>`).join('')}</div>` : ''}
+      <div class="calm"><b>この作業場所には操縦席がありません</b><p>全案件の私の番 <strong>${m.allTotal ?? 0} 件</strong></p></div></div>`
+  }
   const shown = ui.filter ? m.boards.filter((b) => b.root === ui.filter) : m.boards
   const showWs = !m.panel && !ui.filter && m.boards.length > 1
   const all = <K extends 'queue' | 'talking' | 'fixing' | 'waiting' | 'reports' | 'closed'>(k: K) => shown.flatMap((b) => b.d[k].map((r) => ({ ...r, v: b.v })))
@@ -664,12 +678,13 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
   ].join('')
   const toast = toastsHtml(ui, now)
   const empty = !m.boards.length && !m.unseen.length
-    ? `<div class="calm${m.panel ? '' : ' warn'}"><b>${m.panel ? 'この案件には操縦席がありません' : '操縦席のある案件がありません'}</b><p>メインに「操縦席を作って」と依頼すると、ここに私の番が並びます。</p></div>`
+    ? `<div class="calm warn"><b>操縦席のある案件がありません</b><p>メインに「操縦席を作って」と依頼すると、ここに私の番が並びます。</p></div>`
     : queueHtml(queue, m, ui, now, svg, [
         ...shown.flatMap((b) => (b.v.cockpit?.routes ?? []).map((r) => routeProblem(r, now)).filter((x): x is string => !!x)),
         ...(ui.filter ? [] : m.unseen.map((u) => `${u.name}: ${u.why ?? '操縦席がない'}`))
       ], showWs)
   return `<div class="ck${m.panel ? ' pnl' : ''}" data-theme="${ui.dark ? 'dark' : 'light'}">${top}
+    ${m.panel && focusBoard?.v.here ? workspaceHeading(focusBoard) : ''}
     <main class="board${m.panel ? ' panel' : ''}" data-pane="${ui.pane ?? 'queue'}">
       ${errs.length ? `<div class="errs" role="alert">${errs.map((e) => `<div>${esc(e)}</div>`).join('')}</div>` : ''}${choresHtml(shown.flatMap((b) => b.d.gaps), notes.filter(isSoft).length, 'chores')}
       ${unseen.length && ui.open.unseen ? `<div class="notes warn" role="status"><b>見ていないもの</b>${unseen.map((x) => `<div>${esc(x)}</div>`).join('')}</div>` : ''}

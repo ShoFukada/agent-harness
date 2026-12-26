@@ -7,7 +7,8 @@ import { draftLinter } from '../src/lint.ts'
 import type { AutomationFact, CockpitView, WindowView } from '../src/protocol.ts'
 import { returnedUtterances } from '../src/unreflected.ts'
 import { emptyFiles, loadFiles, readAskSent, readNotified, type Files } from '../src/store.ts'
-import { CHAT_HANDLE, descendants, type PsRow } from './orca-state.ts'
+import { resolveWorkspace, workspaceMap } from './workspace.ts'
+import { CHAT_HANDLE, type PsRow } from './orca-state.ts'
 import { TERMINAL_LIMIT, type Orca } from './orca-cli.ts'
 import { agentsIn, automationFact, emptyCache, emptySnapshot, readSnapshot, type OrcaSnapshot } from './orca-snapshot.ts'
 import type { AskWs } from './ask-tabs.ts'
@@ -58,12 +59,11 @@ export function createBoards(opts: {
   const cache = emptyCache()
   const hasCockpit = (root: string) => !!wss.get(root)?.files.cockpit || existsSync(path.join(root, '.orca', 'cockpit.json'))
 
-  /** Orca の前面に当たる行。前面が担当や worker の worktree（窓口の子・孫）なら、操縦席のある祖先。 */
-  function followRoot(p?: string): string | undefined {
+  const mapping = workspaceMap(opts.dir)
+  function followRoot(p?: string, rows = snap.ps): string | undefined {
     if (!p) return undefined
-    const { ps } = snap
-    const owner = ps.find((r) => !r.parentWorktreeId && hasCockpit(r.path) && descendants(ps, r).some((x) => x.path === p))
-    return owner?.path ?? p
+    const roots = new Set([...wss.values()].filter((ws) => !ws.files.missing).map((ws) => ws.root))
+    return resolveWorkspace(p, rows, roots, mapping)?.root ?? p
   }
 
   function autoFacts(c: Cockpit | undefined): AutomationFact[] | undefined {
@@ -192,9 +192,9 @@ export function createBoards(opts: {
     }
   }
 
-  /** 見張る案件を Orca の本線の行に合わせる。 */
+  /** 見張る案件を Orca にある帳簿に合わせる。 */
   async function sync(ps: PsRow[]): Promise<void> {
-    return syncRoots(opts.roots?.() ?? new Set(ps.filter((r) => !r.parentWorktreeId && hasCockpit(r.path)).map((r) => r.path)))
+    return syncRoots(opts.roots?.() ?? new Set(ps.filter((r) => hasCockpit(r.path)).map((r) => r.path)))
   }
 
   async function syncRoots(want: Set<string>): Promise<void> {

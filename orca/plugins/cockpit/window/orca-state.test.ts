@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { busyWorker, carryLast, coordinating, currentDispatches, openQuestions, readRuns, orcaAgents, orcaDispatches, pluginProblem, questionFacts, screenAsk, stopReason, toolAsk, type PluginRow, type PsAgent, type PsRow, type RunPage, type RunWorker, type TaskLink, type WorkerShow } from './orca-state.ts'
+import { busyWorker, carryLast, coordinating, currentDispatches, openQuestions, readRuns, orcaAgents, orcaDispatches, ownerPaths, workspaceStreams, pluginProblem, questionFacts, screenAsk, stopReason, toolAsk, type PluginRow, type PsAgent, type PsRow, type RunPage, type RunWorker, type TaskLink, type WorkerShow } from './orca-state.ts'
 
 const row = (o: Partial<PluginRow>): PluginRow => ({ pluginKey: 'local.cockpit', status: 'running', needsReconsent: false, isDev: false, ...o })
 
@@ -277,4 +277,29 @@ test('11/28 13:44 の誤報: 200 字で切れた要約に上限の引用があ�
   const [ok] = orcaAgents('/ws', [{ worktreeId: 'r::ws', path: '/ws', parentWorktreeId: null, agents: [] }, { worktreeId: 'r::w', path: '/ws/w', parentWorktreeId: 'r::ws', agents: [main] }], new Map(), undefined).workers
   assert.equal(ok!.stop, undefined)
   assert.equal(ok!.reset, undefined)
+})
+
+test('一覧から消えた担当は受け取りから続きをたどり、孫は直接のタスクがあるときだけ担当よりそちらを優先する', async () => {
+  const { sample } = await import('../fixtures/sample.ts')
+  const c = sample()[0]!.cockpit
+  c.owners![0]!.worker = { run_id: 'run_aws', task_id: 'first' }
+  const ps: PsRow[] = [
+    { worktreeId: 'lead', path: '/lead', parentWorktreeId: null, agents: [] },
+    { worktreeId: 'kid', path: '/kid', parentWorktreeId: 'lead', agents: [] }
+  ]
+  const chain = {
+    tasks: async () => ['first', 'next'].map((id) => ({ id, status: 'done' })),
+    link: async (id: string) => ({ dispatch: 'ctx_' + id, followUpOf: id === 'first' ? null : 'ctx_first' })
+  }
+  const paths = await ownerPaths(c, [], new Map(), chain, new Map(), async (id) => {
+    assert.equal(id, 'ctx_next')
+    return { projection: { workspace: { id: 'repo::/lead' } } }
+  })
+  const from = (active: string, current: Record<string, string> = {}) =>
+    workspaceStreams(c, '/main', active, ps, new Map(), { workers: [], current, dispatches: { ctx_task: { state: 'dispatched', worktree: '/kid' } } }, paths)
+  assert.deepEqual(from('/lead'), ['s2'])
+  assert.deepEqual(from('/kid'), ['s2'])
+  assert.deepEqual(from('/kid', { t1: 'ctx_task' }), ['s1'])
+  c.owners![0]!.state = 'done'
+  assert.deepEqual(from('/kid'), [])
 })

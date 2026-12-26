@@ -240,6 +240,19 @@ test('パネルは前面の案件 1 つ: 案件の列と地の色の切り替え
   assert.match(text(h), /港南病院 予約（運用保守） 案件の今/)
 })
 
+test('子では案件の見出しとこの場所の仕事が私の番より前。仕事の重複や、未対応で空になるタブを出さない', () => {
+  const v = { ...views()[0]!, here: ['s2'] }
+  const panel = model({ panel: true }, [v])
+  const h = html(panel)
+  assert.match(text(h), /青葉物流 配車アプリ この作業場所の仕事 AWS 構成案/)
+  assert.ok(h.indexOf('AWS 構成案') < h.indexOf('class="queue"'))
+  assert.ok(h.indexOf('AWS 構成案') < h.indexOf('配車画面の改修'))
+  assert.equal(h.match(/class="t">AWS 構成案<\/span>/g)?.length, 1)
+  const noMatch = html(model({ panel: true, allTotal: 17 }, []), { ...newUi(), pane: 'side' })
+  assert.match(text(noMatch), /この作業場所には操縦席がありません 全案件の私の番 17 件/)
+  assert.ok(!noMatch.includes('data-pane='))
+})
+
 test('ファイルの文字列は HTML として解釈しない。URL と #123 は押せる形にし、「- 」は箇条にする', () => {
   const vs = views()
   vs[2]!.cockpit!.cards[2]!.title = '<img src=x onerror=alert(1)>'

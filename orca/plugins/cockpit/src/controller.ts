@@ -93,7 +93,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       .filter((v) => v.root && !v.cockpit && v.state === 'ok')
       .map((v) => ({ name: v.root!.split('/').pop() ?? v.root!, path: v.root!, why: v.errors[0] ?? '操縦席が読めません' }))
     // 窓は 1 案件だけを描き、操縦席の無いワークスペースは並べない（R39）。読めない操縦席だけ理由つきで出す。
-    const m: Model = { boards, focused: feed.focused, unseen: win ? unreadable : [...(feed.unseen ?? []), ...unreadable], live: feed.live, errors: feed.errors ?? [], panel: opts.panel }
+    const m: Model = { boards, allTotal: feed.allTotal, focused: feed.focused, unseen: win ? unreadable : [...(feed.unseen ?? []), ...unreadable], live: feed.live, errors: feed.errors ?? [], panel: opts.panel }
     if (win) {
       const b = boardOf(m, ui.filter)
       c.shownRoot = b?.root

@@ -1,8 +1,9 @@
 // Orca の worktree ps・terminal list・orchestration worker-show から、ワークスペースのメインと worker と、worker の記録の様子を決める。
 // 窓の常駐のプロセスと CLI（state.ts）が使う。
 import path from 'node:path'
-import { busyDispatch, CHAT_HANDLE, type Cockpit } from '../src/model.ts'
-import type { IdleOwner } from '../src/state.ts'
+import { busyDispatch, CHAT_HANDLE, type Cockpit, type TaskWorker } from '../src/model.ts'
+import { lineage, type Worktree } from './workspace.ts'
+import type { IdleOwner, OrcaFacts } from '../src/state.ts'
 import type { AgentRow, Ask, DispatchFact, OwnerLive, QuestionFact, StopReason } from '../src/protocol.ts'
 
 export type PsAgent = {
@@ -114,6 +115,64 @@ export function openQuestions(messages: InboxMessage[], carry: OpenQuestion[] = 
   return out
 }
 
+export const terminalPaths = (ps: PsRow[], terms: Map<string, string>) =>
+  new Map(ps.flatMap((r) => r.agents.map((a) => [terms.get(a.paneKey) ?? '', r.path] as const)).filter(([h]) => h))
+
+// チャットは agent list、端末は terminal list と worktree ps の paneKey で居場所を引く。
+function agentPath(who: { session?: string; terminal?: string | null }, owners: Pick<OwnerLive, 'session' | 'worktree'>[], termAt: Map<string, string>) {
+  return (who.session ? owners.find((x) => x.session === who.session)?.worktree : undefined) ?? (who.terminal ? termAt.get(who.terminal) : undefined)
+}
+
+// 会話を閉じた担当は一覧から消える。居場所だけを受け取りから補い、会話が開いているとは扱わない。
+export async function ownerPaths(c: Cockpit, owners: OwnerLive[], termAt: Map<string, string>, chain: Chain, cache: Map<string, TaskLink>, show: (id: string) => Promise<WorkerShow | null>) {
+  const missing = (c.owners ?? []).filter((o) => o.stream && o.state !== 'done' && o.worker && !agentPath(o, owners, termAt))
+  const paths = new Map<string, string>()
+  if (!missing.length) return paths
+  const { current } = await workerDispatches(missing, chain, cache)
+  for (const o of missing) {
+    const id = current[o.id]
+    const row = id && await show(id)
+    const wt = row && dispatchFact(row).worktree
+    if (wt) paths.set(o.worker!.task_id, wt)
+  }
+  return paths
+}
+
+function ownerStreams(c: Cockpit, owners: Pick<OwnerLive, 'session' | 'worktree'>[], termAt: Map<string, string>, paths?: Map<string, string>) {
+  const at = new Map<string, string[]>()
+  for (const o of c.owners ?? []) {
+    if (o.state === 'done' || !o.stream) continue
+    const wt = agentPath(o, owners, termAt) ?? (o.worker && paths?.get(o.worker.task_id))
+    if (wt) at.set(wt, [o.stream, ...(at.get(wt) ?? [])])
+  }
+  return at
+}
+
+/** 今の Dispatch の仕事と担当の仕事。直接の記録が無い worker は最寄りの担当から引く。 */
+export function workspaceStreams(c: Cockpit, root: string, active: string, ps: PsRow[], terms: Map<string, string>, facts: OrcaFacts, paths?: Map<string, string>): string[] {
+  const termAt = terminalPaths(ps, terms)
+  // 初回の agent list が届く前にも、worktree ps でセッションが分かるチャットは結べる。
+  const owners = ps.flatMap((r) => r.agents.flatMap((a) =>
+    a.orcaSessionId ? [{ session: a.orcaSessionId, worktree: r.path }] : []))
+  for (const { session, worktree } of facts.owners ?? []) if (worktree) owners.push({ session, worktree })
+  const at = ownerStreams(c, owners, termAt, paths)
+  const here = new Set<string>()
+  for (const t of c.tasks) {
+    const id = t.worker && facts.current?.[t.id]
+    const d = id && facts.dispatches?.[id]
+    if (t.state !== 'ok' && d && (d.worktree ?? agentPath(d, owners, termAt)) === active) here.add(t.stream)
+  }
+  for (const s of at.get(active) ?? []) here.add(s)
+  if (!here.size) {
+    for (const parent of lineage(ps, active).slice(1)) {
+      if (parent.path === root) break
+      const streams = at.get(parent.path)
+      if (streams) return [...new Set(streams)]
+    }
+  }
+  return [...here]
+}
+
 /**
  * question を案件に結ぶ。窓口の Run（cockpit.json の main.run_id）宛ては窓口宛て。それ以外は担当の Run 宛てで、聞いた worker の worktree が
  * この案件の本線の子孫にあるものだけを拾う。聞いた Dispatch が終わった・落ちたものは、もう答えを待っていないので除く。
@@ -121,19 +180,12 @@ export function openQuestions(messages: InboxMessage[], carry: OpenQuestion[] = 
  */
 export async function questionFacts(
   c: Cockpit, root: string, ps: PsRow[], questions: OpenQuestion[], dispatches: Record<string, DispatchFact | null>, current: Record<string, string>, owners: OwnerLive[],
-  show: (dispatch: string) => Promise<WorkerShow | null>, termAt: Map<string, string> = new Map(), ended?: Set<string>
+  show: (dispatch: string) => Promise<WorkerShow | null>, termAt: Map<string, string> = new Map(), ended?: Set<string>, places?: Map<string, string>
 ): Promise<QuestionFact[]> {
   const row = ps.find((r) => r.path === root)
   if (!row || !questions.length) return []
   const paths = new Set(descendants(ps, row).map((r) => r.path))
-  // 担当のいる worktree → 担当の仕事。担当の worker は担当の worktree の子に立つので、聞いた worker の先祖をたどって引く。
-  // チャットの担当は orca agent list の居場所、端末の担当は termAt（端末の handle → worktree）で引く。
-  const ownerAt = new Map<string, string>()
-  for (const o of c.owners ?? []) {
-    if (o.state === 'done' || !o.stream) continue
-    const wt = (o.session ? owners.find((x) => x.session === o.session)?.worktree : undefined) ?? (o.terminal ? termAt.get(o.terminal) : undefined)
-    if (wt) ownerAt.set(wt, o.stream)
-  }
+  const ownerAt = ownerStreams(c, owners, termAt, places)
   // 問い合わせは並べて行う（1 本が 15 秒待たせても、ほかの問いの分を待たせない）。
   const looked = await Promise.all(questions.map(async (q) => {
     // 担当（チャットの worker）は payload を付けずに送るので、送り主の handle を Dispatch の受け口と突き合わせる。
@@ -152,7 +204,7 @@ export async function questionFacts(
     if (to === 'owner' && !(f?.worktree && paths.has(f.worktree))) continue
     const task = d ? c.tasks.find((t) => t.worker && current[t.id] === d) : undefined
     let stream = task?.stream
-    for (let r = ps.find((x) => x.path === f?.worktree); r && !stream; r = ps.find((x) => x.worktreeId === r!.parentWorktreeId)) stream = ownerAt.get(r.path)
+    if (!stream && f?.worktree) stream = lineage(ps, f.worktree).map((r) => ownerAt.get(r.path)?.[0]).find(Boolean)
     const byOwner = !!f?.session && !!c.owners?.some((o) => o.session === f.session)
     const at = f?.worktree ? ps.find((r) => r.path === f.worktree) : undefined
     out.push({
@@ -261,7 +313,7 @@ export function screenAsk(lines: string[], kind: Ask['kind'] = 'question'): Ask 
 export const screenSig = (a: Pick<Ask, 'kind' | 'text' | 'body' | 'choices' | 'free'>) =>
   JSON.stringify([a.kind, a.text, a.body ?? [], (a.choices ?? []).map((c) => [c.n, c.label, c.note ?? '']), a.free ?? 0])
 
-export type PsRow = { worktreeId: string; path: string; parentWorktreeId: string | null; displayName?: string | null; comment?: string | null; agents: PsAgent[] }
+export type PsRow = Worktree & { displayName?: string | null; comment?: string | null; agents: PsAgent[] }
 // 道具の入力の 1 行を窓に渡すときの上限（server.ts の orcaCli が切る）。
 export const SHORT = 400
 // Orca の失敗の detail の文に当てる。bin/stallwatch の LIMIT と同じ形にそろえる（Claude Code の上限の 1 行は「You've hit your 5-hour limit · resets …」「You've reached your Fable limit.」）。
@@ -395,7 +447,11 @@ export type Chain = { tasks(run: string): Promise<RunTask[]>; link(task: string)
  * 返すのは、タスクの id → 今の Dispatch と、Dispatch → Orca のタスクの状態。
  */
 export async function currentDispatches(c: Cockpit | undefined, chain: Chain, cache: Map<string, TaskLink>): Promise<{ current: Record<string, string>; status: Record<string, string> }> {
-  const live = (c?.tasks ?? []).filter((t) => t.worker?.run_id && t.state !== 'ok')
+  return workerDispatches((c?.tasks ?? []).filter((t) => t.state !== 'ok'), chain, cache)
+}
+
+async function workerDispatches(records: { id: string; worker?: TaskWorker }[], chain: Chain, cache: Map<string, TaskLink>) {
+  const live = records.filter((t) => t.worker?.run_id)
   const current: Record<string, string> = {}
   const status: Record<string, string> = {}
   for (const run of new Set(live.map((t) => t.worker!.run_id))) {

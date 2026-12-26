@@ -22,7 +22,7 @@ export type Transport = {
   askTab?(root: string, ask: string): Promise<OpenResult>
   answer?(input: AnswerInput): Promise<AnswerResult>
 }
-export type Feed = { views: CockpitView[]; focused?: string; unseen?: Model['unseen']; live?: number; errors?: string[] }
+export type Feed = { views: CockpitView[]; allTotal?: number; focused?: string; unseen?: Model['unseen']; live?: number; errors?: string[] }
 
 /**
  * mount が 1 つ作り、操作のまとまりに渡す。feed・rows・order・shownRoot は描くたびに mount が差し替えるので、使うときに読む（控えて持たない）。

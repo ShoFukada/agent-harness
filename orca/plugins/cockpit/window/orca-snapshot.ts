@@ -4,7 +4,7 @@ import type { Files } from '../src/store.ts'
 import type { Ask, AutomationFact, AutomationRun, DispatchFact, OwnerLive, QuestionFact } from '../src/protocol.ts'
 import { coworkIdle, coworkSessions } from '../src/state.ts'
 import {
-  carryLast, CHAT_HANDLE, chatHandles, coordinating, currentDispatches, failuresOf, liveChats, openQuestions, orcaAgents, orcaDispatches, pluginProblem, questionFacts, readRuns, screenAsk,
+  carryLast, CHAT_HANDLE, chatHandles, coordinating, currentDispatches, failuresOf, liveChats, openQuestions, orcaAgents, orcaDispatches, ownerPaths, pluginProblem, questionFacts, readRuns, screenAsk, terminalPaths,
   type Failure, type OpenQuestion, type PsRow, type TaskLink, type WorkerShow
 } from './orca-state.ts'
 import { readStuckBand } from './undelivered.ts'
@@ -19,6 +19,8 @@ export type OrcaSnapshot = {
   /** 開いているチャットの相談の handle。 */
   chats: Set<string>
   owners: OwnerLive[]
+  /** 案件の root → 一覧にいない担当の最初の Task → 今の作業場所。 */
+  ownerPaths: Map<string, Map<string, string>>
   /** orca agent list を読めなかった。チャットが「無い」と言い切らないために持つ。 */
   ownersStale: boolean
   /** 見張る仕事の Bot（読めていなければ undefined）と、automation の id → 最後の実行（読んだときの lastRunAt を添える）。 */
@@ -43,7 +45,7 @@ export type OrcaSnapshot = {
 }
 
 export const emptySnapshot = (): OrcaSnapshot => ({
-  at: 0, ps: [], terms: new Map(), chats: new Set(), autoRuns: new Map(), owners: [], ownersStale: false, failures: {}, questions: [], screens: new Map(),
+  at: 0, ps: [], terms: new Map(), chats: new Set(), autoRuns: new Map(), owners: [], ownerPaths: new Map(), ownersStale: false, failures: {}, questions: [], screens: new Map(),
   facts: new Map(), currents: new Map(), questionsBy: new Map(), coordinatingBy: new Map(), stuckBy: new Map()
 })
 
@@ -109,24 +111,31 @@ export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, pre
   next.facts = new Map(next.facts)
   next.currents = new Map(next.currents)
   next.questionsBy = new Map(next.questionsBy)
+  next.ownerPaths = new Map(next.ownerPaths)
   await d.sync(next.ps)
   // 帳簿を読んだあとに読む（見張る仕事のある案件だけ問い合わせるため）。
   if (!next.error) Object.assign(next, await readAutomations(orca, d.workspaces(), next.autoRuns))
   // 1 回の読み直しの中では、同じ Dispatch の worker-show を案件ごとに問い合わせ直さない。
   const shown = new Map<string, Promise<WorkerShow | null>>()
   const showOnce = (id: string) => shown.get(id) ?? (shown.set(id, orca.show(id)), shown.get(id)!)
-  const termAt = new Map(next.ps.flatMap((r) => r.agents.map((a) => [next.terms.get(a.paneKey) ?? '', r.path] as const)).filter(([h]) => h))
+  const termAt = terminalPaths(next.ps, next.terms)
   const ended = new Set<string>()
   const stuck = new Map<string, string>()
   if (!next.error)
     for (const ws of d.workspaces()) {
       const c = ws.files.cockpit
       if (!c) continue
+      const chain = { tasks: orca.runTasks, link: orca.taskLink }
       try {
-        const { current, status } = await currentDispatches(c, { tasks: orca.runTasks, link: orca.taskLink }, cache.links)
+        if (!next.ownersStale) next.ownerPaths.set(ws.root, await ownerPaths(c, next.owners, termAt, chain, cache.links, showOnce))
+      } catch (e) {
+        console.error(`担当の作業場所: ${(e as Error).message}`)
+      }
+      try {
+        const { current, status } = await currentDispatches(c, chain, cache.links)
         next.currents.set(ws.root, current)
         next.facts.set(ws.root, await orcaDispatches(c, showOnce, current, status))
-        next.questionsBy.set(ws.root, await questionFacts(c, ws.root, next.ps, next.questions, next.facts.get(ws.root)!, current, next.owners, showOnce, termAt, ended))
+        next.questionsBy.set(ws.root, await questionFacts(c, ws.root, next.ps, next.questions, next.facts.get(ws.root)!, current, next.owners, showOnce, termAt, ended, next.ownerPaths.get(ws.root)))
       } catch (e) {
         console.error(`orchestration: ${(e as Error).message}`)
       }

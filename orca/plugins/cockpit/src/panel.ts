@@ -20,8 +20,8 @@ const ctl = mount(
   { panel: true }
 )
 
-const feed = subscribe((root) => orca.plugin.request('cockpit.get', { root }), (v, errors) => {
-  ctl.receive({ views: v ? [v] : [], errors: v && !v.cockpit && v.state !== 'missing' ? [...errors, ...v.errors] : errors })
+const feed = subscribe((root) => orca.plugin.request('cockpit.get', { root }), (v, errors, allTotal) => {
+  ctl.receive({ allTotal, views: v ? [v] : [], errors: v && !v.cockpit && v.state !== 'missing' ? [...errors, ...v.errors] : errors })
   ctl.draw()
 })
 orca.plugin.on('cockpit.changed', (change) => void feed.changed(change))

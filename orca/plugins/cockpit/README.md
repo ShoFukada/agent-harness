@@ -291,6 +291,7 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
 | `src/controller.ts` | クリックやキーボード入力を操作につなぐ。パネルと窓のページが共有する。画面の組み立てとイベントの結線だけを持つ |
 | `src/controller-*.ts` | 操作の中身。`-acts`（票の返答のボタンの表）・`-nav`（選ぶ・タブ・移る）・`-asks`（窓から質問する）・`-tidy`（整理・棚卸し）・`-copy`（送る文面のコピー）・`-ctx`（共有する文脈 `Ctx`）。窓で使うので `window/server.ts` の `SERVED` にも載せる |
 | `src/controller.test.ts` | 偽のDOM（happy-dom、`orca/` で `pnpm install` すると入る）で窓とパネルを押し、送る操作・選ぶ行・知らせを確かめる |
+| `window/workspace.ts` | パネル・下の帯・窓が、前面の作業場所から案件を引く順番と対応表 |
 | `src/worker.ts` | 全案件の変更をパネルに知らせ、前面の案件の下の帯を更新し、前面が変わるたびに `focus.json` を書く |
 | `src/panel.ts`・`src/feed.ts` | パネルが前面の案件だけを取り寄せる。読み込みの途中で案件が変わったら古い返事を使わない |
 | `src/delivery.ts` | 案件の集計、送る中身の絞り込みと Orca の返事の上限の検査 |
@@ -324,12 +325,33 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
 </details>
 
 <details>
+<summary>子の作業場所でどの案件を出すか</summary>
+
+チャットでも端末でも、パネルと下の帯は前面の作業場所から同じ案件を引きます。窓が追う `focus.json` の `path` と `main_terminal` はその案件のものです。`workspace_id` は実際に開いている作業場所を指します。
+
+1. その場所の `.orca/cockpit.json` を使います。
+2. 無ければ Orca の親を順にたどり、最初に帳簿のある案件を使います。別リポジトリに資料を作るときも、依頼元の案件が先です。親が消えていたり、同じ親に戻ったりしたら次に進みます。
+3. 同じリポジトリの本線を見ます。
+4. 作業場所の上位フォルダを近い順に見ます。外に切った worktree は本線の上位フォルダも見ます。
+5. 最後に対応表で、作業場所、本線の順に引きます。Orca にあるローカルの帳簿だけが対象です。
+
+対応表は `~/Library/Application Support/cockpit/workspaces.json`（`COCKPIT_DIR` を指定したときはその中）です。窓とパネルが共有し、案件ごとの帳簿やプラグインの更新から独立しているため、ここに集めます。起動時に読みます。ファイルが無いときの対応は次の1件で、置いたときはファイルの内容だけを使います。
+
+```json
+{ "~/.config/agent-harness": "~/.config/nix-darwin" }
+```
+
+子では案件名の下にその場所の仕事を出し、私の番は案件全体の期限順を保ちます。担当はチャットと端末、居場所が分からない担当とタスクの worker は帳簿の受け取りから今の Dispatch を引きます。直接の記録がない子は最寄りの担当の仕事を出します。仕事が分からなければ案件名だけを見出しにし、案件にも着かなければパネルと下の帯に全案件の私の番の合計を出します。
+
+</details>
+
+<details>
 <summary>パネルへの配信</summary>
 
 - worker は Host API 1.10 の `workspace.list` と `agents.list({ workspaceId })` を使う。ローカルの帳簿を案件ごとに見張り、変更が届いた案件だけを読み直す。操作とファイルの参照先は、Orca が列挙した案件のうち、押したカードの `root` で決める
-- `cockpit.changed` は変わった案件のパスと、前面が変わったときのパスだけを100ミリ秒ごとにまとめて知らせる。パネルは開くたびに `cockpit.summary` で全案件の件数と状態を受け取り、前面の案件だけを `cockpit.get` で読む。`cockpit.card` で案件とカードの ID を指定すると、その1枚と図・文面の検査結果を読める
+- `cockpit.changed` は変わった案件のパスと、前面が変わったときの案件のパスを100ミリ秒ごとにまとめて知らせる。該当する案件が無ければ全案件の私の番の合計も知らせる。パネルは開くたびに `cockpit.summary` で全案件の件数と状態を受け取り、前面の案件だけを `cockpit.get` で読む。`cockpit.card` で案件とカードの ID を指定すると、その1枚と図・文面の検査結果を読める
 - 片付いたカードは窓と同じ14日分と未完了タスクに必要なもの、依頼は記入漏れのあるものに絞る。タスクの済んだ作業と出典、質問の控えや Bot の出力は送らない。返事が Orca の上限（1 MiB、配列を含むオブジェクト1万個、深さ100）に近づくと理由を表示する。収まらない場合にも、操作直後の取り消しに使う番号は残す
-- パネルが表示されている間だけ `cockpit.refresh` で担当のチャットや Dispatch、問いを Orca CLI から読む。間隔は60秒以上、同時に起こすのは4本まで。ページを閉じると要求が中断され、worker は次の要求まで CLI を呼ばない。窓が使う未配達の帯、Bot、プラグインの承認状態はパネルからは問い合わせない
+- パネルが表示されている間だけ `cockpit.refresh` で担当のチャットや Dispatch、問いを Orca CLI から読む。間隔は60秒以上、同時に起こすのは4本まで。ページを閉じるとこの要求は中断される。前面に帳簿が無いときは、パネルを閉じていても切り替え時に `worktree ps` で親子関係を読む（`workspace.list` に親の ID が無いため）。窓が使う未配達の帯、Bot、プラグインの承認状態はパネルからは問い合わせない
 
 </details>
 
@@ -338,7 +360,7 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
 
 ```
 Orca ──workspace.changed / agent.status.changed──▶ パネルの worker
-                                                     │ focus.json（前面のパス・メインの端末・エージェントの変化の時刻）
+                                                     │ focus.json（前面の案件のパス・メインの端末・エージェントの変化の時刻）
                                                      ▼  ~/Library/Application Support/cockpit/
    各ワークスペースの .orca/ ──fs.watch──▶ 常駐のプロセス（127.0.0.1:47231）──SSE──▶ 窓のページ
                                           │  orca worktree ps / terminal list / agent list / orchestration worker-show

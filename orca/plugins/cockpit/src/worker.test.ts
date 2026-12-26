@@ -5,6 +5,7 @@ import path from 'node:path'
 import { sample } from '../fixtures/sample.ts'
 import * as main from './worker.ts'
 import type { Changed } from './protocol.ts'
+import type { Orca } from '../window/orca-cli.ts'
 import { writeSample } from '../fixtures/demo.ts'
 import { signals } from '../window/notify.ts'
 import { emptyFiles, loadFiles } from './store.ts'
@@ -52,6 +53,14 @@ function host(root: string, terminals = ['term_main']) {
       'statusBar.update': { ok: true }
     }
   })
+}
+
+function withOrca(h: ReturnType<typeof host>, orca: Orca) {
+  let close!: () => void
+  return mountWorker({
+    default(api) { close = main.startWorker(api, () => orca) },
+    deactivate() { close() }
+  }, { host: h })
 }
 
 const withMain = (terminal: string) => {
@@ -191,11 +200,11 @@ test('ワークスペースが切り替わったら、そのワークスペー�
     ],
     truncated: false
   })
-  const w = await mountWorker(main, { host: h })
+  const w = await withOrca(h, writeSample(workspace()).orca)
   assert.equal((await w.request('cockpit.get')).state, 'ok')
   await w.emit('workspace.changed', { context: { workspaceId: 'w2', branch: 'b', displayName: 'b', terminals: [] } })
   const last = await waitFor(() => w.posts.at(-1)?.payload as Changed | undefined, (post) => post?.focused === b)
-  assert.deepEqual(last, { roots: [], focused: b })
+  assert.deepEqual(last, { roots: [], focused: b, allTotal: 4 })
   assert.equal((await w.request('cockpit.get', { root: b })).state, 'missing')
 })
 
@@ -210,7 +219,7 @@ test('前面のワークスペースが変わったら、パスとメインの�
     ],
     truncated: false
   })
-  const w = await mountWorker(main, { host: h })
+  const w = await withOrca(h, writeSample(workspace()).orca)
   await w.request('cockpit.get')
   const focus = () => JSON.parse(readFileSync(path.join(FOCUS_DIR, 'focus.json'), 'utf8'))
   assert.deepEqual([focus().workspace_id, focus().path, focus().main_terminal], ['w1', a, 'term_main'])
@@ -314,17 +323,13 @@ test('11 案件の集計と詳細を分け、読めない案件が混ざって�
   assert.deepEqual(sent, ['run_3'])
 })
 
-test('パネルから要求があるまで CLI を起動せず、続けて要求されても同じ読み直しを使う', async () => {
+test('本線はパネルから要求があるまで CLI を起動せず、続けて要求されても同じ読み直しを使う', async () => {
   const { roots, orca } = writeSample(workspace())
   const root = roots.aoba!
   let calls = 0
   const ps = orca.ps
   orca.ps = () => { calls++; return ps() }
-  let close!: () => void
-  const w = await mountWorker({
-    default(api) { close = main.startWorker(api, () => orca) },
-    deactivate() { close() }
-  }, { host: host(root) })
+  const w = await withOrca(host(root), orca)
   await w.request('cockpit.summary')
   await w.request('cockpit.get', { root })
   assert.equal(calls, 0)
@@ -337,4 +342,86 @@ test('パネルから要求があるまで CLI を起動せず、続けて要求
   assert.equal(v.asks, undefined)
   assert.equal(v.utterances, undefined)
   assert.equal(v.cockpit?.tasks.some((t) => 'done' in t || 'sources' in t), false)
+})
+
+test('子のチャット・孫・端末の間を移っても案件と帯と窓は同じ。先頭の仕事は担当と今の Dispatch に従う', async () => {
+  const { roots, orca } = writeSample(workspace())
+  const ps = await orca.ps()
+  const root = roots.aoba!
+  const h = host(root)
+  h.respond('workspace.list', {
+    workspaces: ps.map((r) => ({ id: r.worktreeId, kind: 'worktree', name: r.path, path: r.path, branch: 'b', hostId: 'local' })),
+    truncated: false
+  })
+  h.respond('agents.list', { agents: [] })
+  const w = await withOrca(h, orca)
+  const move = (workspaceId: string) => w.emit('workspace.changed', { context: { workspaceId, branch: 'b', displayName: 'w', terminals: [] } })
+  const focus = () => JSON.parse(readFileSync(path.join(FOCUS_DIR, 'focus.json'), 'utf8'))
+  const bar = () => h.callsOf('statusBar.update').at(-1) as { text: string; tooltip: string }
+  await move('wt-aoba-aws-fig')
+  const summary = await w.request('cockpit.summary')
+  assert.equal(summary.focused, root)
+  assert.deepEqual((await w.request('cockpit.get')).here, ['s2'])
+  assert.deepEqual([focus().workspace_id, focus().path, focus().main_terminal], ['wt-aoba-aws-fig', root, 'term_aoba_main'])
+  assert.equal(bar().text, `私の番 ${summary.boards.find((b) => b.root === root)!.total}`)
+  assert.match(bar().tooltip, /青葉物流/)
+  await w.request('cockpit.refresh')
+  for (const [id, stream] of [['wt-aoba-aws-fig', 's2'], ['wt-aoba-aws', 's2'], ['wt-aoba-map', 's1'], ['wt-aoba-list', 's1']] as const) {
+    await move(id)
+    const v = await w.request('cockpit.get')
+    assert.equal(v.root, root)
+    assert.deepEqual(v.here, [stream])
+    assert.equal(focus().path, root)
+    assert.match(bar().tooltip, /青葉物流/)
+  }
+  const after = await w.request('cockpit.op', { root, item_id: 'r5', item_rev: 1, type: 'accept' })
+  assert.deepEqual(after.view.here, ['s1'])
+  assert.equal(existsSync(path.join(ps.find((r) => r.worktreeId === 'wt-aoba-list')!.path, '.orca')), false)
+  await move('wt-aoba')
+  assert.equal((await w.request('cockpit.get')).here, undefined)
+  const bare = ps.find((r) => !r.parentWorktreeId && !existsSync(path.join(r.path, '.orca/cockpit.json')))!
+  await move(bare.worktreeId)
+  const total = (await w.request('cockpit.summary')).boards.reduce((n, b) => n + b.total, 0)
+  assert.equal(bar().text, `全案件の私の番 ${total}`)
+  assert.equal((await w.request('cockpit.get')).state, 'missing')
+  assert.equal(focus().path, bare.path)
+})
+
+test('初回に親を読めなくても、読み直しで案件・帯・窓を直す。閉じた担当は受け取りで結ぶ', async () => {
+  const base = workspace()
+  const { roots, orca } = writeSample(base)
+  const root = roots.aoba!
+  const child = path.join(base, 'aoba-aws')
+  mkdirSync(child)
+  const ledger = path.join(root, '.orca/cockpit.json')
+  const c = JSON.parse(readFileSync(ledger, 'utf8'))
+  c.owners[0].worker = { run_id: 'run_lead', task_id: 'task_lead' }
+  writeFileSync(ledger, JSON.stringify(c))
+  const h = host(child)
+  h.respond('workspace.list', {
+    workspaces: [child, root].map((path, i) => ({ id: 'w' + (i + 1), kind: 'worktree', name: path, path, branch: 'b', hostId: 'local' })),
+    truncated: false
+  })
+  const rows = await orca.ps()
+  rows.find((r) => r.path === child)!.agents = []
+  let first = true
+  orca.ps = async () => {
+    if (first) {
+      first = false
+      throw new Error('Orca を読めない')
+    }
+    return rows
+  }
+  orca.agents = async () => []
+  const show = orca.show
+  orca.show = async (id) => id === 'ctx_lead' ? { projection: { workspace: { id: 'repo::' + child } } } : show(id)
+  const w = await withOrca(h, orca)
+  assert.equal((await w.request('cockpit.get')).state, 'missing')
+  await w.request('cockpit.refresh')
+  const v = await w.request('cockpit.get')
+  assert.equal(v.root, root)
+  assert.deepEqual(v.here, ['s2'])
+  assert.equal(JSON.parse(readFileSync(path.join(FOCUS_DIR, 'focus.json'), 'utf8')).path, root)
+  assert.match((h.callsOf('statusBar.update').at(-1) as { tooltip: string }).tooltip, /青葉物流/)
+  await waitFor(() => w.posts.at(-1)?.payload as Changed | undefined, (post) => post?.focused === root)
 })

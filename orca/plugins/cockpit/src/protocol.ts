@@ -90,6 +90,8 @@ export type OwnerLive = {
 
 /** 1 つの案件の操縦席。 */
 export type CockpitView = {
+  /** パネルで別の作業場所から見ているとき、その場所の仕事の id。特定できなければ空。 */
+  here?: string[]
   /** no-workspace: どのワークスペースも開いていない。missing: cockpit.json が無い。 */
   state: 'no-workspace' | 'missing' | 'ok'
   root?: string
@@ -210,7 +212,7 @@ export type BoardSummary = {
   errors: string[]
 }
 export type Summary = { focused?: string; boards: BoardSummary[]; errors: string[] }
-export type Changed = { roots: string[]; focused?: string | null }
+export type Changed = { roots: string[]; focused?: string | null; allTotal?: number }
 export type CardDetail = { card?: Card; figure?: string; draft?: DraftCheck; errors: string[] }
 
 declare module 'orca' {

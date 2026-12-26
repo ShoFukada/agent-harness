@@ -1,4 +1,4 @@
-// 前面の案件は Host API と帳簿だけでも表示する。Orca の CLI を読むのはパネルからの要求の間だけ。
+// 前面に帳簿が無いときは worktree ps で親を引く。Dispatch などの読み直しはパネルからの要求の間だけ。
 import { existsSync, promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,6 +14,7 @@ import { countsText, derive, ownerOf, type OrcaFacts } from './state.ts'
 import { appendOpOnce, splitLine, writeAtomic } from './store.ts'
 import { boardReply, cardReply, related, summaryOf, summaryReply } from './delivery.ts'
 import { createBoards, type Ws } from '../window/boards.ts'
+import { workspaceStreams, type PsRow } from '../window/orca-state.ts'
 import { recordOp } from '../window/actions.ts'
 import { orcaCli, type Orca } from '../window/orca-cli.ts'
 
@@ -35,19 +36,25 @@ export function deactivate(): void {
 
 export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) => Orca) {
   let workspaceId: string | undefined
-  let focused: string | undefined
+  let active: string | undefined // 実際に開いている作業場所
+  let focused: string | undefined // 表示する案件。見つからなければ active
+  // 切り替え時の親子関係。端末の一覧や画面と対で読んだ snap.ps は上書きしない。
+  let worktrees: PsRow[] = []
+  let allTotal: number | undefined
   let agentsAt: number | undefined
   let truncated = false
   let disposed = false
   const agentVersion = new Map<string, number>()
   const ids = new Map<string, string>()
   const hostAgents = new Map<string, AgentRow[]>()
-  const roots = () => new Set([...ids.keys()].filter((root) => root === focused || existsSync(path.join(root, '.orca/cockpit.json'))))
+  const roots = () => new Set([...ids.keys()].filter((root) => root === active || existsSync(path.join(root, '.orca/cockpit.json'))))
   const boards = createBoards({
     dir: cockpitDir(), orca: source(), roots,
     async changed(ws) {
-      announce(ws.root)
-      if (ws.root === focused) await status()
+      await ready
+      const changed = await follow()
+      announce(ws.root, changed)
+      if (changed || ws.root === focused || missing()) await status()
     }
   })
 
@@ -71,7 +78,9 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
         pending.delete(path)
         roots.push(path)
       }
-      orca.panels.post('cockpit.changed', { roots, ...(moved && { focused: focused ?? null }) })
+      orca.panels.post('cockpit.changed', {
+        roots, ...(moved && { focused: focused ?? null }), ...(allTotal !== undefined && { allTotal })
+      })
       moved = false
       if (pending.size) announce()
     }, 100)
@@ -92,11 +101,31 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     const ws = boards.knownWs(root)
     const f = facts(ws)
     const v = await boards.cockpitView(root)
-    return { ...v, ...f, log: log ?? v.log }
+    const here = root === focused && active && active !== root && v.cockpit
+      ? workspaceStreams(v.cockpit, root, active, worktrees, boards.snap.terms, f, boards.snap.ownerPaths.get(root)) : undefined
+    return { ...v, ...f, here, log: log ?? v.log }
+  }
+
+  const missing = () => !focused || !!boards.wss.get(focused)?.files.missing
+  function summaries() {
+    const now = Date.now()
+    return [...boards.wss.values()].filter((ws) => ws.files.cockpit || ws.files.errors.length).map((ws) => summaryOf(ws, facts(ws), now))
   }
 
   async function status() {
     try {
+      if (missing()) {
+        const n = summaries().reduce((n, b) => n + b.total, 0)
+        // 日付だけが変わったときもパネルへ帯と同じ数を渡す。
+        if (n !== allTotal) announce()
+        allTotal = n
+        await orca.host.call('statusBar.update', {
+          id: 'mine', visible: true, text: `全案件の私の番 ${n}`, tone: n ? 'warning' : 'neutral',
+          tooltip: `この作業場所には操縦席がありません。全案件の私の番 ${n} 件`
+        })
+        return
+      }
+      allTotal = undefined
       const ws = focused && boards.wss.get(focused)
       if (!ws || !ws.files.cockpit) return void (await orca.host.call('statusBar.update', { id: 'mine', visible: false }))
       const now = Date.now()
@@ -110,6 +139,15 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     } catch (e) {
       orca.log(`statusBar.update failed: ${(e as Error).message}`)
     }
+  }
+
+  // 帳簿の追加・削除や親の付け替えでも、開いている作業場所から引き直す。
+  async function follow() {
+    const next = boards.followRoot(active, worktrees)
+    if (next === focused) return false
+    focused = next
+    await writeFocus()
+    return true
   }
 
   async function writeFocus() {
@@ -149,19 +187,32 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     ids.clear()
     for (const w of list.workspaces) if (w.path && (!w.hostId || w.hostId === 'local')) ids.set(w.path, w.id)
     workspaceId = id
-    focused = [...ids].find(([, key]) => key === id)?.[0]
+    active = [...ids].find(([, key]) => key === id)?.[0]
     const want = roots()
     const added = [...want].filter((r) => !boards.wss.has(r))
     for (const root of hostAgents.keys()) if (!want.has(root)) hostAgents.delete(root)
     await boards.syncRoots(want)
-    for (const root of new Set([...added, ...(focused ? [focused] : [])])) await refreshAgents(root)
+    // workspace.list には親が無い。下の帯と窓はパネルを閉じていても追従させる。
+    if (active && boards.wss.get(active)?.files.missing && want.size > 1) {
+      try {
+        worktrees = await source(AbortSignal.timeout(3000)).ps()
+      } catch (e) {
+        orca.log(`worktree ps failed: ${(e as Error).message}`)
+      }
+    }
+    focused = boards.followRoot(active, worktrees)
+    for (const root of new Set([...added, ...(focused ? [focused] : [])]))
+      if (!boards.wss.get(root)?.files.missing) await refreshAgents(root)
   }
 
   let ready: Promise<void> | undefined
   function focus(id: Promise<string | undefined> | string | undefined) {
     const run = async () => {
       await sync(await id)
-      if (!disposed) await writeFocus()
+      if (!disposed) {
+        await writeFocus()
+        await status()
+      }
     }
     ready = (ready ?? Promise.resolve()).then(run, run)
     return ready
@@ -171,7 +222,6 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
   orca.events.on('workspace.changed', async ({ context }) => {
     await focus(context?.workspaceId)
     announce(undefined, true)
-    await status()
   })
   orca.events.on('agent.status.changed', async (event) => {
     await ensure()
@@ -179,7 +229,7 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     if (root && boards.wss.has(root)) {
       await refreshAgents(root)
       announce(root)
-      if (root === focused) await status()
+      if (root === focused || missing()) await status()
     }
     agentsAt = Date.now()
     await writeFocus()
@@ -187,9 +237,8 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
 
   orca.panels.handle('cockpit.summary', async () => {
     await ensure()
-    const now = Date.now()
     return summaryReply({
-      focused, boards: [...boards.wss.values()].filter((ws) => ws.files.cockpit || ws.files.errors.length).map((ws) => summaryOf(ws, facts(ws), now)),
+      focused, boards: summaries(),
       errors: truncated ? ['Orca の案件一覧が上限で切れています'] : []
     })
   })
@@ -201,14 +250,20 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
       last = Date.now()
       const prev = new Map([...boards.wss].map(([root, ws]) => [root, facts(ws)]))
       const versions = new Map(agentVersion)
+      const before = worktrees
       const cli = source(signal)
       // 窓だけが使う承認の案内・Bot の出力・未配達の帯のための問い合わせを省く。
       await boards.refreshOrca({ ...cli, plugins: async () => [], runInbox: undefined, automations: undefined })
       if (!disposed && !signal.aborted) {
         // CLI の応答を待つ間に Host から届いた新しい状態は消さない。
         if (!boards.snap.error) {
+          if (worktrees === before) worktrees = boards.snap.ps
           for (const root of hostAgents.keys()) if (versions.get(root) === agentVersion.get(root)) hostAgents.delete(root)
         }
+        await ensure()
+        if (await follow()) announce(undefined, true)
+        // 親子関係だけ変わっても、先頭に出す仕事を引き直す。
+        else if (active !== focused) announce(focused)
         for (const [root, ws] of boards.wss) if (!isDeepStrictEqual(prev.get(root), facts(ws))) announce(root)
         await status()
       }
@@ -229,7 +284,7 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     const ws = boards.knownWs(input.root)
     const log = await recordOp(ws, input)
     announce(ws.root)
-    if (ws.root === focused) await status()
+    if (ws.root === focused || missing()) await status()
     return { view: boardReply(await view(ws.root, log)) }
   })
   orca.panels.handle('cockpit.notify', async () => ({ sent: false, reason: '窓口への合図は操縦席の窓から送ります' }))
@@ -265,7 +320,7 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
       const chat = o.session && boards.snap.owners.find((x) => x.session === o.session)
       const target = chat && chat.worktree || root
       const tab = (chat && chat.title) || (o.how === 'main' ? '窓口' : o.owner ? ownerName(c, o.owner) : o.title)
-      res = target === focused ? { opened: false, how: 'このワークスペース', tab }
+      res = target === active ? { opened: false, how: 'このワークスペース', tab }
         : await openWorkspace(target) ? { opened: true, how: '作業場所', tab }
         : { opened: false, how: '作業場所', reason: 'チャットの作業場所を開けませんでした' }
     }

@@ -102,8 +102,9 @@ export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
   }
   return {
     ps: async () =>
-      ((await run(['worktree', 'ps', '--limit', '500'])).worktrees as PsRow[]).map((r) => ({
-        worktreeId: r.worktreeId, path: r.path, parentWorktreeId: r.parentWorktreeId, displayName: r.displayName, comment: r.comment,
+      ((await run(['worktree', 'ps', '--limit', '500'])).worktrees as (PsRow & { hostId?: string })[]).filter((r) => !r.hostId || r.hostId === 'local').map((r) => ({
+        worktreeId: r.worktreeId, path: r.path, parentWorktreeId: r.parentWorktreeId, repoId: r.repoId, isMainWorktree: r.isMainWorktree,
+        displayName: r.displayName, comment: r.comment,
         agents: r.agents.map((a) => ({
           paneKey: a.paneKey, state: a.state, agentType: a.agentType, conversationName: a.conversationName,
           displayName: a.displayName, taskTitle: a.taskTitle, stateStartedAt: a.stateStartedAt, interrupted: a.interrupted,
