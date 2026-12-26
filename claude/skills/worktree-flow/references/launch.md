@@ -4,7 +4,8 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 
 ## orca-launch がすること
 - `orca-launch`（`~/.config/agent-harness/bin/orca-launch`、`~/.local/bin` に symlink）は次の処理を 1 回で行う。最後に `runId`・`taskId`・`dispatchId`・`terminal`・`state`・`turnStart`（Orca が見たターンの始まり）・`turnStarted`（orca-launch が確かめた結果）を JSON で出力する
-- どの agent でも worker の起動コマンドに `ORCA_WORKER=1` を付ける。破壊的な操作を止める hook が worker を見分けるために使う。担当（`--lead`）には付けない。Orca が CLI を見分けて MCP の引数を足せるように、先頭に `env` を置かず、環境変数の値だけを引用する
+- どの agent でも worker の起動コマンドに `ORCA_WORKER=1` を付ける。破壊的な操作を止める hook が worker を見分けるために使う。担当（`--lead`）には付けない。Orca が端末の CLI を見分けられるように、先頭に `env` を置かず、環境変数の値だけを引用する
+- Orca に登録した MCP のうち context7 と cua-driver を、`orca-launch` が Codex と Claude の worker に `orca mcp connect` で渡す（Orca が登録を自動で渡すのは `orca agent launch` の端末だけで、`orca terminal create` の端末には渡らない）。agy は Orca が書いた `~/.gemini/config/mcp_config.json` を読む
 - 端末を「作業｜<短い題>」の題で作り、claude の worker は `ORCA_WORKER=1 CLAUDE_CONFIG_DIR='<Orca で選んだ席の home>' ORCA_WORKER_SETTINGS='<設定の絶対パス>' claude --model opus --settings '<設定の絶対パス>'` で起動する。`$ORCA_WORKER_SETTINGS` は home.nix が settings.worker.json を指す。`--settings <ファイル>` を渡すとそれで起動する（下の「worker の設定」）。codex と agy の起動の形は下の「codex と agy の worker」
 - 表示名「作業｜<短い題>」が上限を超えたら、何も起こさずに exit 非 0 で断る。頭の語と上限は操縦席の names.ts の `WORKER_HEAD`・`NAME_MAX` から読む（値の文書の置き場所は references/sidebar.md）
 - worktree の表示名を「作業｜<短い題>」、状態を in-progress にする（呼んだエージェントと同じ worktree に立てるときは変えない）。親は、`--cockpit-task` を指定したときは仕事の担当（いなければ窓口）、それ以外は作成時の記録とし、記録が無ければ立てる人の worktree（`$ORCA_WORKTREE_ID`）にする

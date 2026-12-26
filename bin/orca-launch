@@ -48,6 +48,8 @@ CHROME_TOOLS = [
 ]
 CHROME_ARGS = ["--yes", "chrome-devtools-mcp@1.16.0", "--headless", "--isolated", "--redactNetworkHeaders",
                "--no-file-navigations", "--no-javascript-evaluation", "--no-source-maps", "--no-usage-statistics"]
+# worker に渡す MCP。ほかの登録（notion・xmcp など）は hook が worker の呼び出しを止めるので渡さない。
+WORKER_MCP = ("context7", "cua-driver")
 NAMES_TS = os.path.join(ROOT, "orca", "plugins", "cockpit", "src", "names.ts")
 # どの worker にも渡す決まりの文言の置き場所。文言はここだけが持ち、brief に人が手で書かない。
 WORKER_RULES = os.path.join(ROOT, "claude", "skills", "worktree-flow", "references", "worker-rules.md")
@@ -113,6 +115,18 @@ def codex_model_given(extra):
     return any(x in ("-m", "--model") or x.startswith(("-m=", "--model=")) for x in extra)
 
 
+def worker_mcp(agent, workspace):
+    """Orca に登録した MCP のうち、worker に渡すものの {名前: 起動の引数}。Orca が登録を自動で渡すのは agent launch の端末だけで、
+    terminal create の端末には渡らない。中継で渡し、URL とサインインは Orca の登録だけに持つ。"""
+    servers = (orca("mcp", "list").get("result") or {}).get("servers") or []
+    ids = {x.get("name"): x.get("id") for x in servers if agent not in (x.get("agentsOff") or [])}
+    missing = [name for name in WORKER_MCP if not ids.get(name)]
+    if missing:
+        sys.stderr.write("orca-launch: Orca の MCP の登録に %s が無いので、付けずに立てる\n" % "・".join(missing))
+    return {name: ["mcp", "connect", ids[name], "--agent", agent, "--workspace", workspace]
+            for name in WORKER_MCP if ids.get(name)}
+
+
 def codex_args(a, path, place):
     argv = ["codex", *([] if codex_model_given(a.extra) else ["--model", a.model]),
             "--sandbox", "danger-full-access", "--ask-for-approval", "never"]
@@ -123,6 +137,8 @@ def codex_args(a, path, place):
     # npx が worktree の .npmrc や node_modules を拾わないよう、起動場所を固定する。
     argv += ["-c", 'mcp_servers.chrome-devtools={command="npx",cwd="/",args=%s,enabled_tools=%s,default_tools_approval_mode="approve"}'
              % (json.dumps(CHROME_ARGS), json.dumps(CHROME_TOOLS))]
+    for name, args in a.mcp.items():
+        argv += ["-c", 'mcp_servers.%s={command="orca",args=%s}' % (name, json.dumps(args))]
     return argv
 
 
@@ -133,7 +149,8 @@ def agy_args(a, path, place):
 
 
 def claude_args(a, path, place):
-    return ["claude", "--model", a.model]
+    servers = {name: {"command": "orca", "args": args} for name, args in a.mcp.items()}
+    return ["claude", "--model", a.model, *(["--mcp-config=" + json.dumps({"mcpServers": servers})] if servers else [])]
 
 
 def check_gemini(model, extra):
@@ -149,11 +166,12 @@ class Agent:
     reads_seat: bool = False
     refuses_main: bool = False
     accepts_settings: bool = False
+    takes_mcp: bool = False
 
 
 AGENTS = {
-    "claude": Agent(models.CLAUDE, claude_args, reads_seat=True, accepts_settings=True),
-    "codex": Agent(models.CODEX, codex_args, refuses_main=True),
+    "claude": Agent(models.CLAUDE, claude_args, reads_seat=True, accepts_settings=True, takes_mcp=True),
+    "codex": Agent(models.CODEX, codex_args, refuses_main=True, takes_mcp=True),
     "antigravity": Agent(models.ANTIGRAVITY, agy_args, check_model=check_gemini),
 }
 
@@ -197,7 +215,7 @@ def command(a, home, path, place):
         # sandbox の外で動く claude/bin の入口は、このファイルから denyRead を読む。
         env["ORCA_WORKER_SETTINGS"] = settings
         argv += ["--settings", settings]
-    # env を先頭に置くと Orca が CLI を判別できず MCP を渡さない。シェルが代入と読めるよう値だけを引用する。
+    # Orca が端末の CLI を見分けられるよう env を先頭に置かない。シェルが代入と読めるよう値だけを引用する。
     assignments = " ".join(f"{name}={shlex.quote(value)}" for name, value in env.items())
     return assignments + " " + shlex.join(argv + a.extra)
 
@@ -529,6 +547,8 @@ def main():
             sys.stderr.write("orca-launch: worktree %s に親が無く、立てる人の作業場所も分からないので、親を付けていない\n" % a.worktree)
         orca("worktree", "set", "--worktree", a.worktree, "--display-name", name, "--workspace-status", "in-progress", *meta)
     home, email = seat() if agent.reads_seat else (None, None)
+    # agy は Orca が ~/.gemini の設定に書いた登録を読む
+    a.mcp = worker_mcp(a.agent, wt["id"]) if agent.takes_mcp and wt.get("id") else {}
     created = orca("terminal", "create", "--worktree", a.worktree, "--title", name, "--command", command(a, home, wt["path"], place))
     handle = ((created.get("result") or {}).get("terminal") or {}).get("handle")
     if not handle:

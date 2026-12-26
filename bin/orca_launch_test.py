@@ -33,6 +33,11 @@ if args[:2] == ["worktree", "show"]:
     out({"worktree": {"path": os.environ["FAKE_WT"], "id": "r::wt", "parentWorktreeId": os.environ.get("FAKE_PARENT")}})
 elif args[:2] == ["worktree", "set"]:
     out({})
+elif args[:2] == ["mcp", "list"]:
+    if os.environ.get("FAKE_MCP") == "error":
+        print(json.dumps({"ok": False, "error": {"message": "runtime_unavailable"}}))
+        sys.exit(1)
+    out({"servers": json.loads(os.environ.get("FAKE_MCP") or "[]")})
 elif args[:2] == ["reference", "add"]:
     if os.environ.get("FAKE_REFERENCE_ERROR"):
         print(json.dumps({"ok": False, "error": {"message": os.environ["FAKE_REFERENCE_ERROR"]}}))
@@ -1134,6 +1139,38 @@ class LaunchTest(unittest.TestCase):
                                 "--ask-for-approval", "never", "-c", 'projects={"%s"={trust_level="trusted"}}' % main,
                                 "-c", chrome, "--search"])
         self.assertEqual([c for c in self.calls() if c[:2] == ["account", "list"]], [], "codex は Claude の席を読まない")
+
+    MCP = [{"id": "id-c7", "name": "context7", "agentsOff": []}, {"id": "id-cua", "name": "cua-driver", "agentsOff": ["opencode"]},
+           {"id": "id-n", "name": "notion", "agentsOff": []}]
+
+    def relay(self, i, agent):
+        return ["mcp", "connect", i, "--agent", agent, "--workspace", "r::wt"]
+
+    def test_worker_gets_registered_mcp_through_orca(self):
+        # terminal create の端末には Orca が登録を渡さず、worker で context7 と cua-driver が見えなかった（12/26）
+        argv = self.launched("--agent", "codex", FAKE_MCP=json.dumps(self.MCP))
+        for name, i in (("context7", "id-c7"), ("cua-driver", "id-cua")):
+            given = 'mcp_servers.%s={command="orca",args=%s}' % (name, json.dumps(self.relay(i, "codex")))
+            self.assertEqual(argv[argv.index(given) - 1], "-c")
+        self.assertNotIn("mcp_servers.notion", " ".join(argv))
+        os.remove(self.log)
+        argv = self.launched("--agent", "claude", FAKE_MCP=json.dumps(self.MCP))
+        config, = [x for x in argv if x.startswith("--mcp-config=")]
+        self.assertEqual(json.loads(config.split("=", 1)[1]), {"mcpServers": {
+            "context7": {"command": "orca", "args": self.relay("id-c7", "claude")},
+            "cua-driver": {"command": "orca", "args": self.relay("id-cua", "claude")}}})
+        os.remove(self.log)
+        self.assertNotIn("mcp", " ".join(self.launched("--agent", "antigravity", FAKE_MCP=json.dumps(self.MCP))))
+
+    def test_worker_starts_without_mcp_that_is_off_or_unreadable(self):
+        off = [{**x, "agentsOff": ["codex"]} if x["name"] == "context7" else x for x in self.MCP]
+        for given, names in ((json.dumps(off), "context7"), ("error", "context7・cua-driver")):
+            r = self.run_launch("--agent", "codex", FAKE_MCP=given)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("登録に %s が無い" % names, r.stderr)
+            create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
+            self.assertNotIn("mcp_servers.context7", create[create.index("--command") + 1])
+            os.remove(self.log)
 
     def test_codex_model_given_after_the_dashes_is_not_doubled(self):
         # 前の呼び方。codex は --model を 2 回受けると「cannot be used multiple times」で起動しない
