@@ -76,5 +76,5 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 - sandbox で止まったときの決まりは orca-launch が brief に足す（references/worker-rules.md）
 
 ## Orca のプラグインを触る worker
-- `orca plugin dev load` / `dev watch` で読み込むと、同じ名前の本物のプラグイン（操縦席なら `local.cockpit`）を置き換える。読み込み元の worktree を消すとプラグインの worker が止まり、元に戻った本物は承認待ちになる（操縦席の窓が Orca の前面に合わせて切り替わらなくなる）
-- 確認は、まず `orca plugin test .`・`orca plugin check .`・窓なら別ポートで動かした常駐プロセスで済ませる。Orca に読み込まないと確かめられないときだけ dev load し、報告の前に `orca plugin dev unload <dir>` で外す。外したことを報告に書く
+- `orca plugin dev load` / `dev watch` で読み込むと、同じ名前の本物のプラグイン（操縦席なら `local.cockpit`）を置き換える。外すと（`dev unload` でも、読み込み元の worktree を消しても）本物の承認も外れて承認待ちになり、右のパネルが止まり、操縦席の窓も Orca の前面に合わせて切り替わらなくなる。元に戻すには深田の承認が 1 回要る
+- 確認は、まず `orca plugin test .`・`orca plugin check .`・窓なら別ポートで動かした常駐プロセスで済ませる。Orca に読み込まないと確かめられないときだけ、外したあとの承認まで含めて許可を取ってから dev load し、報告の前に `orca plugin dev unload <dir>` で外す。外したことを報告に書く
