@@ -6,7 +6,6 @@ from importlib.machinery import SourceFileLoader
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import shutil
 import subprocess
@@ -14,6 +13,8 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+
+from check_model_names import find_model_names
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAUNCH = os.path.join(HERE, "orca-launch")
@@ -124,61 +125,45 @@ os.execv(os.environ["REAL_GIT"], ["git", *args])
 '''
 
 
-# 指示文の表示名（Opus 5.6 など）とコマンドの ID の両方を読む。日本語に続く名前も拾う。
-MODEL = re.compile(r"(?<![a-z0-9])(?:claude[ -])?(opus|sonnet|haiku|fable|gpt|gemini)[ -]?(\d+(?:[.-]\d+)*)"
-                   r"(?:[ -](astra|sol|neon|carbon|pro|flash))?", re.I)
-
-
-def model_key(match):
-    family, version, name = match.groups()
-    return family.lower(), version.replace("-", "."), (name or "").lower()
-
-
-def current_models():
-    defaults = {m for agent in ol.AGENTS.values() for m in agent.models.values()}
-    defaults.update((ol.models.CLAUDE_RO, ol.models.CODEX_RO, ol.models.AGY_DEFAULT))
-    return {model_key(hit) for m in defaults if (hit := MODEL.match(m))}
-
-
-def outdated_models(path, text):
-    """既定として使われる版だけを許し、経緯や選択肢の記録は検査から外す。"""
-    if {"testdata", "tests", "fixtures"} & set(path.parts) or path.name.endswith(("_test.py", "_testing.py", ".test.ts")):
-        return
-    current = current_models()
-    section = ""
-    for n, line in enumerate(text.splitlines(), 1):
-        if path.suffix == ".md" and re.match(r"^#+ ", line):
-            section = line.lstrip("# ").strip()
-        if path.suffix == ".toml" and line.startswith("["):
-            section = line.strip()
-        if section in ("経緯", "変更履歴", "モデル一覧", "モデルの一覧",
-                       "[notice]", "[notice.model_migrations]", "[tui.model_availability_nux]"):
-            continue
-        # Claude の modelSettings は選べるモデル別の effort。既定を決める model の値は検査する。
-        if path.name == "settings.json" and re.match(r'^\s*"claude-[^"]+"\s*:\s*\{', line):
-            continue
-        if "model-history:" in line:  # 経緯が手順と同じ節にあるときは、該当する行だけに理由を添える
-            continue
-        for hit in MODEL.finditer(line):
-            family, version, name = model_key(hit)
-            if not any((family, version) == (f, v) and (not name or name == label) for f, v, label in current):
-                yield "%s:%d: %s" % (path, n, hit.group())
-
-
 class ModelDefaults(unittest.TestCase):
-    def test_current_instructions_use_current_models(self):
-        root = Path(HERE).parent
-        files = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")
-        problems = []
-        for name in files:
-            path = Path(name)
-            file = root / path
-            if not file.is_file() or file.is_symlink() or path.name.startswith(".env"):
-                continue
-            if path.suffix not in ("", ".py", ".sh", ".ts", ".js", ".md", ".txt", ".html", ".json", ".toml", ".yaml", ".yml"):
-                continue
-            problems.extend(outdated_models(path, file.read_text(encoding="utf-8")))
-        self.assertFalse(problems, "既定と違うモデル名が残っている\n" + "\n".join(problems))
+    def test_models_only_in_slots(self):
+        problems = list(find_model_names(Path(HERE).parent))
+        self.assertFalse(problems, "役割表の外にモデル名が残っている\n" + "\n".join(problems))
+
+    def test_checker_reports_paths_and_lines_including_tests(self):
+        # 検査で断られる入力だけを作る。現行の版も将来の版も、表の外には書かない。
+        model = ol.SLOTS["worker"].model
+        display = "Gemini " + "99 Neon"
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for name in ("testdata/memo.md", "fixtures/sample.json", "tests/launch_test.py", "bin/tool"):
+                path = root / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text("Astra 3 の中 1\n" + model + "\n")
+            (root / "README.md").write_text(display + "\n" + model + " <!-- model-history: 測定時の版 -->\n")
+            (root / "deny_test.py").write_text(model + "  # model-rejected\n")
+            expected = ["bin/tool:2: " + model, "tests/launch_test.py:2: " + model, "README.md:1: " + display]
+            self.assertCountEqual(find_model_names(d), expected)
+            r = subprocess.run([sys.executable, os.path.join(HERE, "check_model_names.py"), d], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1, r.stderr)
+            self.assertCountEqual(r.stdout.splitlines(), expected)
+
+    def test_cli_and_orca_model_arguments(self):
+        for slot, (agent, model, effort) in ol.SLOTS.items():
+            with self.subTest(slot=slot):
+                if agent == "antigravity":
+                    cli = orca = ["--model", f"{model}-{effort}"]
+                else:
+                    orca = ["--model", model] + (["--effort", effort] if effort else [])
+                    cli = ["--model", model, "-c", f'model_reasoning_effort="{effort}"'] if agent == "codex" else orca
+                self.assertEqual(ol.model_args(slot), cli)
+                self.assertEqual(ol.model_args(slot, target="orca"), orca)
+
+    def test_command_substitution_preserves_toml_quotes(self):
+        script = Path(HERE).parent / "claude/bin/agent_models.py"
+        for slot in ("codex_review", "visual"):
+            args = subprocess.check_output(["bash", "-c", 'printf "%s\\n" $(python3 "$1" "$2")', "_", script, slot], text=True)
+            self.assertEqual(args.splitlines(), ol.model_args(slot))
 
 
 class LaunchTest(unittest.TestCase):
@@ -231,7 +216,7 @@ class LaunchTest(unittest.TestCase):
         create = next(x for x in self.calls() if x[:2] == ["terminal", "create"])
         cmd = create[create.index("--command") + 1]
         self.assertIn("CLAUDE_CONFIG_DIR=" + self.cfg, cmd)
-        self.assertIn("--model opus --settings /s/worker.json", cmd)
+        self.assertIn(shlex.join(ol.model_args("worker_claude")) + " --settings /s/worker.json", cmd)
         start = next(x for x in self.calls() if x[:2] == ["orchestration", "worker-start"])
         self.assertEqual(start[start.index("--terminal") + 1], "term_x")
         self.assertEqual(self.spec_text(), RULES + "\n\nbrief\n")
@@ -513,19 +498,19 @@ class LaunchTest(unittest.TestCase):
         r = subprocess.run([shutil.which("zsh") or "/bin/sh", "-f", "-c", cmd], env={"PATH": self.tmp, "HOME": self.tmp},
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(r.stdout.splitlines(), ["1", home, settings, "--model", "opus", "--settings", settings])
+        self.assertEqual(r.stdout.splitlines(), ["1", home, settings, *ol.model_args("worker_claude"), "--settings", settings])
 
     def test_given_settings_reach_helper_bins_over_the_default(self):
         # claude/bin の入口は denyRead を $ORCA_WORKER_SETTINGS から読むので、選んだ設定を --settings と同じ絶対パスで渡す
         cmd = self.launch_command("--agent", "claude", "--settings", "~/verify.json")
         given = os.path.join(self.tmp, "verify.json")
-        self.assertIn("ORCA_WORKER_SETTINGS=%s claude --model opus --settings %s" % (given, given), cmd)
+        self.assertIn("ORCA_WORKER_SETTINGS=%s claude %s --settings %s" % (given, shlex.join(ol.model_args("worker_claude")), given), cmd)
         self.assertNotIn("/s/worker.json", cmd)
 
     def test_given_settings_reach_helper_bins_without_the_default(self):
         env = {k: v for k, v in self.env.items() if k != "ORCA_WORKER_SETTINGS"}
         cmd = self.launch_command("--agent", "claude", "--settings", "/s/verify.json", env=env)
-        self.assertIn("ORCA_WORKER_SETTINGS=/s/verify.json claude --model opus --settings /s/verify.json", cmd)
+        self.assertIn("ORCA_WORKER_SETTINGS=/s/verify.json claude %s --settings /s/verify.json" % shlex.join(ol.model_args("worker_claude")), cmd)
 
     def test_seat_switched_while_starting_closes_the_terminal(self):
         a = {"activeAccountId": "a", "accounts": [{"id": "a", "home": "/p/a/home"}, {"id": "b", "home": "/p/b/home"}]}
@@ -650,7 +635,8 @@ class LaunchTest(unittest.TestCase):
         (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
         self.assertEqual(start[start.index("--display-name") + 1], "%s｜操縦席の窓" % ol.form_heads()["cowork"])
         self.assertEqual(start[start.index("--agent") + 1], "antigravity")
-        self.assertEqual(start[start.index("--model") + 1], "gemini-4-carbon-high")
+        self.assertEqual(start[start.index("--model") + 1], ol.model_args("consult")[1])
+        self.assertNotIn("--effort", start)
         self.assertEqual(json.loads(r.stdout)["stream"], {"id": "s1", "title": "操縦席の窓", "form": "cowork"})
         r = self.run_lead(os.path.join(self.tmp, "root"), "--replace", "o9")
         self.assertIn("開いた担当 o9 がいない", r.stderr)
@@ -896,7 +882,8 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(start[start.index("--worktree") + 1], "new-child")
         self.assertEqual(start[start.index("--name") + 1], "win-lead")
         self.assertEqual(start[start.index("--agent") + 1], "antigravity")
-        self.assertEqual(start[start.index("--model") + 1], "gemini-4-carbon-high")
+        self.assertEqual(start[start.index("--model") + 1], ol.model_args("consult")[1])
+        self.assertNotIn("--effort", start)
         self.assertEqual(self.spec_text(), "brief", "担当の brief に worker の決まりを足さない")
         self.assertEqual(json.loads(r.stdout)["owner"], {"id": "o4", "title": "操縦席の窓", "stream": "s1", "agent": "antigravity", "session": "sess_new",
                                                          "worker": {"run_id": "run_1", "task_id": "task_1"}, "state": "open"})
@@ -906,38 +893,49 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
         self.assertEqual(start[start.index("--agent") + 1], "claude")
-        self.assertEqual(start[start.index("--model") + 1], "claude-opus-5-6")
+        self.assertEqual(start[start.index("--model") + 1], ol.SLOTS["delegate"].model)
+        self.assertNotIn("--effort", start)
 
-    def test_delegate_lead_keeps_neon_for_explicit_antigravity(self):
+    def test_lead_effort_is_an_orca_flag_only_for_claude(self):
+        for form, slot in (("delegate", "delegate"), ("cowork", "consult")):
+            root = self.cockpit([], form=form)
+            r = self.run_lead(root, "--effort", "low")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            start, = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
+            self.assertEqual(start[start.index("--model"):start.index("--keep-open")], ol.model_args(slot, "orca", "low"))
+            shutil.rmtree(root)
+            os.remove(self.log)
+
+    def test_delegate_lead_keeps_override_for_explicit_antigravity(self):
         r = self.run_lead(self.cockpit([]), "--agent", "antigravity")
         self.assertEqual(r.returncode, 0, r.stderr)
         (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
         self.assertEqual(start[start.index("--agent") + 1], "antigravity")
-        self.assertEqual(start[start.index("--model") + 1], "gemini-4-neon-high")
+        self.assertEqual(start[start.index("--model") + 1], ol.model_args("delegate_antigravity")[1])
 
     def test_cowork_lead_accepts_explicit_claude(self):
         r = self.run_lead(self.cockpit([], form="cowork"), "--agent", "claude")
         self.assertEqual(r.returncode, 0, r.stderr)
         (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
         self.assertEqual(start[start.index("--agent") + 1], "claude")
-        self.assertEqual(start[start.index("--model") + 1], ol.models.OPUS)
+        self.assertEqual(start[start.index("--model") + 1], ol.SLOTS["consult_claude"].model)
 
     def test_gemini_lead_starts_in_a_terminal_and_writes_the_terminal(self):
         # Orca が agy を端末で開いたときは、担当の行に session ではなく端末の handle を書く。
         root = self.cockpit([], form="cowork")
         show = {"terminalResource": {"endpointIncarnation": "repo::/lead", "terminalHandle": "term_g"}}
         r = subprocess.run([sys.executable, self.launch, "--lead", "s1", "--name", "win-lead", "--cockpit-root", root, "--spec-file", self.spec,
-                            "--model", "gemini-4-neon-high"], capture_output=True, text=True, env={**self.env, "FAKE_SHOW": json.dumps(show)}, cwd=self.tmp)
+                            "--model", "gemini-custom-low"], capture_output=True, text=True, env={**self.env, "FAKE_SHOW": json.dumps(show)}, cwd=self.tmp)
         self.assertEqual(r.returncode, 0, r.stderr)
         (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
         self.assertEqual(start[start.index("--agent") + 1], "antigravity")
-        self.assertEqual(start[start.index("--model") + 1], "gemini-4-neon-high")
+        self.assertEqual(start[start.index("--model") + 1], "gemini-custom-low")
         self.assertEqual(json.loads(r.stdout)["owner"], {"id": "o1", "title": "操縦席の窓", "stream": "s1", "agent": "antigravity", "terminal": "term_g",
                                                          "worker": {"run_id": "run_1", "task_id": "task_1"}, "state": "open"})
 
     def test_gemini_lead_refuses_other_models_and_workers(self):
         root = self.cockpit([], form="cowork")
-        for model in ("claude-opus-5-6", "gpt-6.3-astra"):
+        for model in ("claude-opus-5-6", "gpt-6.3-astra"):  # model-rejected
             r = self.run_lead(root, "--agent", "antigravity", "--model", model)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("R108", r.stderr)
@@ -945,7 +943,7 @@ class LaunchTest(unittest.TestCase):
         r = self.run_lead(root, "--agent", "codex")
         self.assertIn("claude か antigravity", r.stderr)
         # worker も Gemini 以外は、orca に何も頼まずに断る（-- のあとの --model も見る）
-        for extra in (("--model", "gpt-6.3-astra"), ("--", "--model", "claude-opus-5-6")):
+        for extra in (("--model", "gpt-6.3-astra"), ("--", "--model", "claude-opus-5-6")):  # model-rejected
             r = self.run_launch("--agent", "antigravity", "--run", "run_lead", *extra)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("R108", r.stderr)
@@ -1103,39 +1101,39 @@ class LaunchTest(unittest.TestCase):
         argv = shlex.split(create[create.index("--command") + 1])
         self.assertEqual(argv[0], "ORCA_WORKER=1")
         argv = argv[next(i for i, x in enumerate(argv[1:], 1) if "=" not in x):]
-        return argv[:3], json.loads(r.stdout)["agent"]
+        return argv[:5 if argv[0] == "codex" else 3], json.loads(r.stdout)["agent"]
 
-    def test_worker_defaults_to_astra_for_both_forms(self):
+    def test_worker_defaults_to_worker_slot_for_both_forms(self):
         r = self.run_cockpit(self.cockpit([]))
-        self.assertEqual(self.started_agent(r), (["codex", "--model", "gpt-6.3-astra"], "codex"))
+        self.assertEqual(self.started_agent(r), (["codex", *ol.model_args("worker")], "codex"))
         shutil.rmtree(os.path.join(self.tmp, "root"))
         os.remove(self.log)
         root = self.cockpit([{"id": "o1", "title": "窓", "stream": "s1", "session": "sess_lead", "state": "open"}], form="cowork")
         r = subprocess.run([sys.executable, self.launch, "--worktree", "path:" + self.wt, "--cockpit-task", "t65", "--cockpit-root", root,
                             "--spec-file", self.spec, "--run", "run_lead"], capture_output=True, text=True,
                            env={**self.env, "ORCA_WORKTREE_ID": "repo::/lead"}, cwd=self.tmp)
-        self.assertEqual(self.started_agent(r), (["codex", "--model", "gpt-6.3-astra"], "codex"))
+        self.assertEqual(self.started_agent(r), (["codex", *ol.model_args("worker")], "codex"))
 
-    def test_title_worker_defaults_to_astra(self):
-        self.assertEqual(self.started_agent(self.run_launch()), (["codex", "--model", "gpt-6.3-astra"], "codex"))
+    def test_title_worker_defaults_to_worker_slot(self):
+        self.assertEqual(self.started_agent(self.run_launch()), (["codex", *ol.model_args("worker")], "codex"))
 
-    def test_lead_title_worker_defaults_to_astra(self):
+    def test_lead_title_worker_defaults_to_worker_slot(self):
         r = self.run_launch("--run", "run_lead")
-        self.assertEqual(self.started_agent(r), (["codex", "--model", "gpt-6.3-astra"], "codex"))
+        self.assertEqual(self.started_agent(r), (["codex", *ol.model_args("worker")], "codex"))
 
     def test_given_worker_agent_wins(self):
-        for given, head in (("claude", ["claude", "--model", "opus"]), ("antigravity", ["agy", "--model", "gemini-4-carbon-high"])):
+        for given, head in (("claude", ["claude", *ol.model_args("worker_claude")]), ("antigravity", ["agy", *ol.model_args("worker_antigravity")])):
             shutil.rmtree(os.path.join(self.tmp, "root"), ignore_errors=True)
             if os.path.exists(self.log):
                 os.remove(self.log)
             r = self.run_cockpit(self.cockpit([]), "--agent", given)
             self.assertEqual(self.started_agent(r), (head, given))
 
-    def test_verification_uses_default_astra_and_isolated_chrome(self):
+    def test_verification_uses_default_worker_and_isolated_chrome(self):
         with open(self.spec, "w") as f:
             f.write("PostgreSQL と dev サーバーを起動し、Playwright の E2E を実行し、画面を操作して録画する")
         argv = self.launched()
-        self.assertEqual(argv[:7], ["codex", "--model", "gpt-6.3-astra", "--sandbox", "danger-full-access", "--ask-for-approval", "never"])
+        self.assertEqual(argv[:9], ["codex", *ol.model_args("worker"), "--sandbox", "danger-full-access", "--ask-for-approval", "never"])
         self.assertNotIn("--settings", argv)
         chrome, = [x for x in argv if x.startswith("mcp_servers.chrome-devtools=")]
         self.assertEqual(argv[argv.index(chrome) - 1], "-c")
@@ -1197,7 +1195,7 @@ class LaunchTest(unittest.TestCase):
         main, wt = self.git_worktree()
         argv = self.launched("--agent", "codex", "--", "--search", FAKE_WT=wt)
         chrome, = [x for x in argv if x.startswith("mcp_servers.chrome-devtools=")]
-        self.assertEqual(argv, ["codex", "--model", "gpt-6.3-astra", "--sandbox", "danger-full-access",
+        self.assertEqual(argv, ["codex", *ol.model_args("worker"), "--sandbox", "danger-full-access",
                                 "--ask-for-approval", "never", "-c", 'projects={"%s"={trust_level="trusted"}}' % main,
                                 "-c", chrome, "--search"])
         self.assertEqual([c for c in self.calls() if c[:2] == ["account", "list"]], [], "codex は Claude の席を読まない")
@@ -1234,10 +1232,43 @@ class LaunchTest(unittest.TestCase):
             self.assertNotIn("mcp_servers.context7", create[create.index("--command") + 1])
             os.remove(self.log)
 
+    def test_worker_slot_change_is_used_on_the_next_launch(self):
+        # 同じモデルを使う codex_review は据え置き、テスト用の写しで worker の行だけ替える。
+        table = Path(self.tmp, "repo", "claude", "bin", "agent_models.py")
+        with table.open("a") as f:
+            f.write('\nSLOTS["worker"] = SLOTS["worker"]._replace(model="gpt-next", effort="low")\n')
+        argv = self.launched()
+        self.assertEqual(argv[:5], ["codex", "--model", "gpt-next", "-c", 'model_reasoning_effort="low"'])
+
+    def test_worker_effort_overrides_config_even_without_extra_args(self):
+        self.assertEqual(ol.SLOTS["worker"].effort, "medium")
+        for extra, effort in (([], "medium"), (["--agent", "codex", "--effort", "high"], "high"),
+                              (["--", "-c", "other=true"], "medium")):
+            with self.subTest(extra=extra):
+                cmd = self.launch_command(*extra)
+                self.assertIn(shlex.join(["codex", *ol.model_args("worker", effort=effort), "--sandbox"]), cmd)
+                self.assertEqual(cmd.count("model_reasoning_effort="), 1)
+                os.remove(self.log)
+
+    def test_codex_legacy_flags_override_only_their_own_setting(self):
+        for flags in (["-c", 'model_reasoning_effort="high"'], ["--config=model_reasoning_effort=high"],
+                      ["-cmodel_reasoning_effort=high", "--model=gpt-x"]):
+            argv = self.launched("--effort", "medium", "--", *flags)
+            self.assertEqual(argv[-len(flags):], flags)
+            self.assertEqual(sum("model_reasoning_effort" in x for x in argv), 1)
+            self.assertEqual(sum(x.startswith("--model") for x in argv), 1)
+            os.remove(self.log)
+
+    def test_effort_for_agy_uses_one_suffix_and_no_effort_flag(self):
+        argv = self.launched("--agent", "antigravity", "--model", "gemini-custom-high", "--effort", "low")
+        self.assertEqual(argv[:3], ["agy", "--model", "gemini-custom-low"])
+        self.assertNotIn("--effort", argv)
+
     def test_codex_model_given_after_the_dashes_is_not_doubled(self):
         # 前の呼び方。codex は --model を 2 回受けると「cannot be used multiple times」で起動しない
         argv = self.launched("--agent", "codex", "--", "-m", "gpt-x")
         self.assertNotIn("--model", argv)
+        self.assertEqual(argv[1:3], ol.model_args("worker")[2:])
         self.assertEqual(argv[-2:], ["-m", "gpt-x"])
 
     def test_codex_worker_is_refused_on_the_main_worktree(self):
@@ -1255,7 +1286,7 @@ class LaunchTest(unittest.TestCase):
 
     def test_agy_worker_runs_gemini_and_trusts_only_this_worktree(self):
         argv = self.launched("--agent", "antigravity")
-        self.assertEqual(argv[:4], ["agy", "--model", "gemini-4-carbon-high", "--dangerously-skip-permissions"])
+        self.assertEqual(argv[:4], ["agy", *ol.model_args("worker_antigravity"), "--dangerously-skip-permissions"])
         # agy は worktree ごとに信頼を聞く。--settings はその起動だけで、settings.json に貯めない
         self.assertEqual(argv[4:], ["--settings", json.dumps({"trustedWorkspaces": [self.wt]})])
         self.assertEqual([c for c in self.calls() if c[:2] == ["account", "list"]], [], "agy は Claude の席を読まない")

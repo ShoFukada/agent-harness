@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 
+from agent_models import model_args
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.realpath(HERE))
 import agy_testing  # noqa: E402
@@ -65,7 +67,7 @@ class Entry(unittest.TestCase):
         # read_file(*) で全部を断るので、worker の denyRead（~/.claude.json など）は名指ししない
         self.assertEqual([d for d in deny if d.startswith("read_file(")], ["read_file(*)"])
         self.assertNotIn("allow", json.loads(argv[2])["permissions"])
-        self.assertEqual(argv[argv.index("--model") + 1], "gemini-4-neon-high")
+        self.assertEqual(argv[argv.index("--model") + 1], model_args("polish")[1])
 
     def test_agy_gets_no_launcher_context(self):
         self.run_entry(self.write("body.md"), "--audience", "client")
@@ -74,7 +76,7 @@ class Entry(unittest.TestCase):
 
     def test_only_the_three_polish_flags_are_accepted(self):
         body = self.write("body.md")
-        for extra in (["--model", "gemini-4-neon-low"], ["--script", "/tmp/x.py"], ["--mod", "x"], []):
+        for extra in (["--model", "gemini-custom-low"], ["--script", "/tmp/x.py"], ["--mod", "x"], []):
             args = [body, *extra] if extra else []
             r = self.run_entry(*args)
             self.assertEqual(r.returncode, 2, (extra, r.stderr))

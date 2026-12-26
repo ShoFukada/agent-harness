@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
+from agent_models import model_args
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUARD = os.path.join(HERE, "..", "hooks", "sandbox-exclude-guard.py")
 WRAPPER = os.path.join(os.path.realpath(HERE), "codex-ro")
@@ -29,6 +31,12 @@ class Paths(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory(dir=self.m.tmp_root())
         self.addCleanup(self.dir.cleanup)
         self.d = self.dir.name
+
+    def test_review_and_resume_use_the_review_slot(self):
+        for session in (None, "session"):
+            argv = self.m.codex_args(self.d, "out", session)
+            i = argv.index("--ignore-user-config") + 1
+            self.assertEqual(argv[i:i + 4], model_args("codex_review"))
 
     def test_reads_and_writes_inside_tmp_root(self):
         p = os.path.join(self.d, "prompt.md")

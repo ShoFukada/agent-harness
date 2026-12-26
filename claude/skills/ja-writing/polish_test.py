@@ -253,7 +253,7 @@ class Output(Agy):
         self.run_main([], stdin="stdin から来た本文カワセミ")
         command, kwargs, _ = self.commands[0]
         self.assertEqual(command[0], "agy")
-        self.assertIn("gemini-4-neon-high", command)
+        self.assertIn(polish.model_args("polish")[1], command)
         self.assertNotIn("-p", command)
         self.assertNotIn("カワセミ", " ".join(command))
         message = json.loads(kwargs["input"].strip())
@@ -271,8 +271,8 @@ class Output(Agy):
 
     def test_model_can_be_overridden(self):
         self.succeed("整えた本文")
-        self.run_main(["--model", "gemini-4-neon-low"], stdin="本文")
-        self.assertIn("gemini-4-neon-low", self.commands[0][0])
+        self.run_main(["--model", "gemini-custom-low"], stdin="本文")
+        self.assertIn("gemini-custom-low", self.commands[0][0])
 
     def test_diff_shows_the_change(self):
         self.succeed("直した行\n")

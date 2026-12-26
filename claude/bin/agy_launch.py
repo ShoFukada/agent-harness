@@ -22,7 +22,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from agent_models import AGY_DEFAULT as DEFAULT_MODEL  # noqa: E402
+from agent_models import model_args  # noqa: E402
 from sandbox_tmp import worker_denied_paths  # noqa: E402
 
 # agy 1.5.3 のバイナリが読む変数のうち、動くのに要るもの（認証は HOME の ~/.gemini と keychain、アカウントは AGY_ACCOUNT）
@@ -161,13 +161,15 @@ def pin_gemini(args):
     """agy は Claude・GPT も選べるが、深田の決まり（R108）で Gemini だけに使う。--model が無ければ Gemini を足し、Gemini 以外は断る。"""
     args = list(args)
     # agy は Go の flag なので -model と -model= も --model と同じに受ける
-    models = [(i, a.split("=", 1)[1] if "=" in a else (args[i + 1] if i + 1 < len(args) else ""))
+    models = [a.split("=", 1)[1] if "=" in a else (args[i + 1] if i + 1 < len(args) else "")
               for i, a in enumerate(args) if a in ("--model", "-model") or a.startswith(("--model=", "-model="))]
-    for _, m in models:
+    if not models:
+        defaults = model_args("agy_default")
+        args[1:1] = defaults
+        models.append(defaults[1])  # 表を差し替えたときも Gemini だけに限る
+    for m in models:
         if not m.lower().startswith("gemini-"):
             raise ValueError("agy では Gemini 以外のモデルを使わない（R108）: %s" % m)
-    if not models:
-        args[1:1] = ["--model", DEFAULT_MODEL]
     return args
 
 

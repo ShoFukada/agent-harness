@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.join(HERE, "..")
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "claude", "bin"))
-import agent_models as models  # noqa: E402
+from agent_models import SLOTS, model_args  # noqa: E402
 import agy_launch  # noqa: E402
 import cockpit_ledger as ledger  # noqa: E402
 import replace_lead  # noqa: E402
@@ -111,9 +111,23 @@ def git_place(path):
     return tuple(lines) if len(lines) == 2 and all(os.path.isabs(x) for x in lines) else None
 
 
-def codex_model_given(extra):
-    # 前の呼び方（-- -m <モデル>）を残す。codex は --model を 2 回受けると起動せずに落ちる
-    return any(x in ("-m", "--model") or x.startswith(("-m=", "--model=")) for x in extra)
+def codex_defaults(args, extra):
+    """-- の後ろから渡されたモデルと effort を別々に優先する。ほかの -c では既定を消さない。"""
+    model, effort = args[:2], args[2:]
+    for i, arg in enumerate(extra):
+        if arg == "--":
+            break
+        if arg.startswith(("-m", "--model=")) or arg == "--model":
+            model = []
+        if arg in ("-c", "--config") and i + 1 < len(extra):
+            value = extra[i + 1]
+        elif arg.startswith(("-c", "--config=")):
+            value = arg[2:].lstrip("=") if arg.startswith("-c") else arg.split("=", 1)[1]
+        else:
+            continue
+        if value.partition("=")[0].strip() == "model_reasoning_effort":
+            effort = []
+    return model + effort
 
 
 def worker_mcp(agent, workspace):
@@ -129,7 +143,7 @@ def worker_mcp(agent, workspace):
 
 
 def codex_args(a, path, place):
-    argv = ["codex", *([] if codex_model_given(a.extra) else ["--model", a.model]),
+    argv = ["codex", *codex_defaults(a.model_args, a.extra),
             "--sandbox", "danger-full-access", "--ask-for-approval", "never"]
     if place:
         # 信頼は起動時に渡す。画面で答えると Codex が config.toml の nix の symlink を普通のファイルに替えてしまう。
@@ -146,22 +160,21 @@ def codex_args(a, path, place):
 def agy_args(a, path, place):
     # worktree の信頼を settings.json に保存せず、この起動だけに渡す。
     trust = ["--settings", json.dumps({"trustedWorkspaces": [path]})] if path else []
-    return ["agy", "--model", a.model, "--dangerously-skip-permissions", *trust]
+    return ["agy", *a.model_args, "--dangerously-skip-permissions", *trust]
 
 
 def claude_args(a, path, place):
     servers = {name: {"command": "orca", "args": args} for name, args in a.mcp.items()}
-    return ["claude", "--model", a.model, *(["--mcp-config=" + json.dumps({"mcpServers": servers})] if servers else [])]
+    return ["claude", *a.model_args, *(["--mcp-config=" + json.dumps({"mcpServers": servers})] if servers else [])]
 
 
-def check_gemini(model, extra):
+def check_gemini(args, extra):
     # -- のあとの -model も含め、端末を起こす前に確かめる（R108）。
-    agy_launch.pin_gemini(["agy", "--model", model, *extra])
+    agy_launch.pin_gemini(["agy", *args, *extra])
 
 
 @dataclass(frozen=True)
 class Agent:
-    models: dict
     worker_args: Callable
     check_model: Optional[Callable] = None
     reads_seat: bool = False
@@ -171,36 +184,47 @@ class Agent:
 
 
 AGENTS = {
-    "claude": Agent(models.CLAUDE, claude_args, reads_seat=True, accepts_settings=True, takes_mcp=True),
-    "codex": Agent(models.CODEX, codex_args, refuses_main=True, takes_mcp=True),
-    "antigravity": Agent(models.ANTIGRAVITY, agy_args, check_model=check_gemini),
+    "claude": Agent(claude_args, reads_seat=True, accepts_settings=True, takes_mcp=True),
+    "codex": Agent(codex_args, refuses_main=True, takes_mcp=True),
+    "antigravity": Agent(agy_args, check_model=check_gemini),
 }
+
+
+# 仕事の形 cowork は相談役。--agent を指定したときだけ別の道具の行も使う。
+ROLE_SLOT = {"worker": "worker", "cowork": "consult", "delegate": "delegate"}
+
+
+def slots_for(role):
+    base = ROLE_SLOT[role]
+    slots = {spec.agent: key for key, spec in SLOTS.items() if key.startswith(base + "_")}
+    slots[SLOTS[base].agent] = base
+    return slots
 
 
 def select_agent(a, role):
     """役割で agent を決めてから、その agent のモデルと引数を確かめる。担当は Orca に直接渡す。"""
     given = a.agent
-    a.agent = given or models.DEFAULT_AGENT[role]
+    a.agent = given or SLOTS[ROLE_SLOT[role]].agent
     agent = AGENTS[a.agent]
-    if role not in agent.models:
-        allowed = " か ".join(name for name, spec in AGENTS.items() if role in spec.models)
+    slots = slots_for(role)
+    if a.agent not in slots:
+        allowed = " か ".join(name for name in AGENTS if name in slots)
         sys.exit("orca-launch: --lead の --agent は " + allowed)
     if role == "worker" and a.settings is not None and not agent.accepts_settings:
         sys.exit("orca-launch: --settings は Claude Code 専用。%s の worker には --settings を付けない。検証も既定の %s で立てる"
-                 % (given or "既定の " + a.agent, models.DEFAULT_AGENT["worker"]))
-    a.model = a.model or agent.models[role]
-    if agent.check_model:
-        try:
-            agent.check_model(a.model, a.extra if role == "worker" else [])
-        except ValueError as e:
-            sys.exit("orca-launch: %s" % e)
+                 % (given or "既定の " + a.agent, SLOTS["worker"].agent))
+    try:
+        a.model_args = model_args(slots[a.agent], "cli" if role == "worker" else "orca", a.effort, a.model)
+        if agent.check_model:
+            agent.check_model(a.model_args, a.extra if role == "worker" else [])
+    except ValueError as e:
+        sys.exit("orca-launch: %s" % e)
     return agent
 
 
 def model_help():
     def defaults(role):
-        return "、".join("%s が %s" % (name, spec.models[role])
-                        for name, spec in AGENTS.items() if role in spec.models)
+        return "、".join("%s が %s" % (name, model_args(slot)[1]) for name, slot in slots_for(role).items())
     return ("worker の既定は %s。一緒に作る仕事の担当は %s。任せる仕事の担当は %s。agy は Gemini 以外を断る"
             % (defaults("worker"), defaults("cowork"), defaults("delegate")))
 
@@ -417,7 +441,7 @@ def start_lead(a):
     # 旧担当の居場所は、新しい担当を立てる前に引く（話し相手の session か端末から Orca に問い合わせる）
     old_wt = owner_worktree(c, a.lead) if have else None
     started = orca("orchestration", "worker-start", "--spec-file", a.spec_file, "--worktree", "new-child", "--name", a.name,
-                   "--display-name", name, "--agent", a.agent, "--model", a.model, "--keep-open", "--task-title", name)
+                   "--display-name", name, "--agent", a.agent, *a.model_args, "--keep-open", "--task-title", name)
     r = started.get("result") or {}
     if not started.get("ok") or not r.get("runId") or not r.get("taskId"):
         sys.exit("orca-launch: 担当を立てられなかった%s" % ("。旧担当 %s はそのまま" % have["id"] if have else ""))
@@ -499,8 +523,11 @@ def main():
     ap.add_argument("--task-title")
     ap.add_argument("--agent", choices=tuple(AGENTS),
                     help="worker は既定で %(worker)s。--lead の既定は一緒に作る仕事なら %(cowork)s、任せる仕事なら %(delegate)s"
-                    % models.DEFAULT_AGENT)
+                    % {role: SLOTS[slot].agent for role, slot in ROLE_SLOT.items()})
     ap.add_argument("--model", help=model_help())
+    ap.add_argument("--effort", choices=("low", "medium", "high"),
+                    help="worker の既定は %s。--effort high は次のどれかに限る。①権限・課金・データの移行・公開API "
+                         "②横断の設計 ③原因の分からないバグ ④同じ問題で2回失敗" % SLOTS["worker"].effort)
     ap.add_argument("--settings", help="明示した claude の worker 専用（既定は $ORCA_WORKER_SETTINGS）。codex での検証には付けない")
     ap.add_argument("--keep-open", action="store_true")
     ap.add_argument("--run")

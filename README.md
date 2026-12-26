@@ -61,7 +61,7 @@ Orca で複数のコーディングエージェントを並べて動かすとき
 | 道具 | できること |
 |---|---|
 | 操縦席（`orca/plugins/cockpit`） | 全案件で自分の番のもの（判断・許可・送信前など）を、期限順の1列に並べる画面。押した操作は窓口に届き、迷うものは仕事の担当のチャットへ渡せる |
-| orca-launch（`bin/orca-launch`） | worker（別の worktree の端末で動く Claude Code・Codex・agy）を、worker 用の設定で立ち上げ、指示を Orca の orchestration の Task として渡す。worker の既定は Codex（GPT-6.3 Astra）。担当（`--lead`）の既定は一緒に作る仕事なら agy（Gemini 4 Carbon）、任せる仕事なら Claude Code |
+| orca-launch（`bin/orca-launch`） | worker（別の worktree の端末で動く Claude Code・Codex・agy）を、worker 用の設定で立ち上げ、指示を Orca の orchestration の Task として渡す。役割表の `worker` を使う。`--lead` なら一緒に作る仕事は `consult`、任せる仕事は `delegate` を使う |
 | stallwatch（`bin/stallwatch`） | Orca の監視外で止まったもの（Orca そのもの・各ワークスペースのメイン・操縦席の窓・launchd の定時ジョブ）を数分おきに見て、macOS の通知と操縦席の窓の上の帯に出す。モデルは呼ばない |
 | account-failover（`bin/account-failover`） | 今の Claude の席が利用枠の上限に達したら、優先度が高く空いている席へ切り替え、Orca の中で動く claude（端末・チャット）を全部、同じ枠のまま切り替え先の席へ移す。全部の席が上限なら、利用枠が戻る時刻を知らせる。モデルは呼ばない |
 
@@ -221,7 +221,7 @@ home.file.".local/bin/orca-launch".source =
 |---|---|
 | `orca/plugins/cockpit/` | Orca のプラグイン（パネルと worker）と、窓の常駐プロセス（`window/server.ts`）。使い方と仕組みは同じ場所の README、画面が満たす条件は `docs/user-stories.md` |
 | `bin/orca-launch`・`bin/launch_runtime.py`・`bin/replace_lead.py` | workerと担当の起動、起動の確認、担当の立て直し。使い方はworktree-flow skillのreferences/launch.md |
-| `claude/bin/agent_models.py` | 役割ごとの既定のモデル。版を変えたら `python3 bin/orca_launch_test.py` で指示文と起動コマンドを確かめる。経緯のため古いモデル名を残す行には `<!-- model-history: 理由 -->` を添える |
+| `claude/bin/agent_models.py` | 役割ごとの道具・モデル・考える量は `SLOTS` の該当行で変える。次の起動から有効。`python3 claude/bin/agent_models.py worker` で引数を表示し、 `python3 bin/orca_launch_test.py` で指示文と起動コマンドを確かめる。ほかのフォルダも `python3 bin/check_model_names.py <フォルダ>` で検査できる。経緯のため古いモデル名を残す行には `<!-- model-history: 理由 -->` を添える |
 | `githooks/pre-push`・`githooks/pre_push_test.py` | このリポジトリは公開なので、顧客名と案件名が、ファイル・ファイル名・commit の文のどこかにあれば push を止める。名前の一覧は非公開の `~/.config/nix-darwin/claude/client-names.txt`。新しい clone では `git config core.hooksPath ~/.config/agent-harness/githooks` で有効にする（nix-darwin の switch でも入る） |
 | `bin/stallwatch`・`bin/stallwatch_test.py` | 止まったものの見張りとそのテスト。記録先は `~/Library/Application Support/stallwatch/`（`STALLWATCH_HOME`）、見つけたものの書き出し先は窓が読む `~/Library/Application Support/cockpit/alerts.json`（`COCKPIT_DIR`） |
 | `bin/cockpit-mail` | Orca の外のプロセスから案件の窓口の Run に知らせるコマンド。中身と試験は `orca/plugins/cockpit/window/mail.ts`・`mail.test.ts` |

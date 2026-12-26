@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+from agent_models import SLOTS, model_args
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import agy_launch  # noqa: E402
@@ -70,7 +72,7 @@ class DenyReadWithin(unittest.TestCase):
         self.assertEqual(self.within(["~/.aws", f"{self.root}/secret.txt"], roots=[]), [])
 
     def test_stops_instead_of_naming_a_path_that_points_at_claude(self):
-        for rel in ("claude/mcp.local.json", ".claude.json", "anthropic/key", "subagent.env"):
+        for rel in ("claude/mcp.local.json", ".claude.json", "anthropic/key", "subagent.env", "Opus/key", "SONNET/key", "fable/key", "エージェント/key"):
             with self.subTest(rel=rel), self.assertRaises(SystemExit):
                 self.within([f"{self.root}/{rel}"])
 
@@ -115,7 +117,7 @@ class Run(unittest.TestCase):
                            env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(r.returncode, 0, r.stderr)
         (call,) = agy_testing.calls(self.bindir)
-        self.assertEqual(call["argv"], ["--model", "gemini-4-neon-high", "-i", "最初の指示"])
+        self.assertEqual(call["argv"], [*model_args("agy_default"), "-i", "最初の指示"])
         self.assertEqual(agy_testing.leaks(call, self.fixtures), [])
 
     def test_missing_agy_raises_like_subprocess(self):
@@ -133,11 +135,28 @@ class Run(unittest.TestCase):
         self.assertEqual(call["env"]["HOME"], "/Users/u/T/agy-neon-home")
         self.assertEqual(execve.call_args[0][2]["HOME"], "/Users/u/T/agy-neon-home")
 
+    def test_run_and_exec_reject_a_late_model_before_starting_agy(self):
+        # R108 は先頭が Gemini でも、後ろの Go flag の別表記まで見る。
+        for flag in ("--model", "-model", "--model=", "-model="):
+            bad = [flag + "other"] if flag.endswith("=") else [flag, "other"]
+            args = ["agy", "--model=gemini-test", *bad]
+            with self.subTest(flag=flag), mock.patch.object(agy_launch, "_exe") as exe:
+                with self.assertRaisesRegex(ValueError, "R108"):
+                    agy_launch.run(args, input="", timeout=1)
+                with self.assertRaisesRegex(ValueError, "R108"):
+                    agy_launch.exec_(args)
+                exe.assert_not_called()
+
+    def test_rejects_a_non_gemini_default_before_launch(self):
+        with mock.patch.dict(SLOTS, agy_default=SLOTS["code_review"]):
+            with self.assertRaisesRegex(ValueError, "R108"):
+                agy_launch.pin_gemini(["agy", "-p"])
+
     def test_only_gemini_models(self):
-        self.assertEqual(agy_launch.pin_gemini(["agy", "--model", "gemini-4-neon", "-p"]), ["agy", "--model", "gemini-4-neon", "-p"])
-        self.assertEqual(agy_launch.pin_gemini(["agy", "-p"]), ["agy", "--model", "gemini-4-neon-high", "-p"])
-        for bad in (["agy", "--model", "claude-opus-5-6"], ["agy", "--model=gpt-6.3-astra"], ["agy", "--model"],
-                    ["agy", "-model", "claude-opus-5-6"], ["agy", "--model", "gemini-4-neon-high", "-model=claude-opus-5-6"]):
+        self.assertEqual(agy_launch.pin_gemini(["agy", "--model", "gemini-custom", "-p"]), ["agy", "--model", "gemini-custom", "-p"])
+        self.assertEqual(agy_launch.pin_gemini(["agy", "-p"]), ["agy", *model_args("agy_default"), "-p"])
+        for bad in (["agy", "--model", "claude-opus-5-6"], ["agy", "--model=gpt-6.3-astra"], ["agy", "--model"],  # model-rejected
+                    ["agy", "-model", "claude-opus-5-6"], ["agy", *model_args("agy_default"), "-model=claude-opus-5-6"]):  # model-rejected
             with self.assertRaises(ValueError):
                 agy_launch.pin_gemini(bad)
 

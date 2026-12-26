@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""人が読む日本語の最終仕上げを Gemini 4 Neon に通す。
+"""人が読む日本語の最終仕上げを校正役（polish）に通す。
 
   polish.py <file>            仕上げた本文を stdout に出す（元ファイルは書き換えない）
   polish.py --diff <file>     元テキストとの unified diff を出す
@@ -34,7 +34,7 @@ sys.path.insert(0, str(CLAUDE_DIR / "bin"))
 import agy_launch  # noqa: E402
 import ja_rules  # noqa: E402
 import ja_yomiyasu  # noqa: E402
-from agent_models import AGY_DEFAULT as MODEL  # noqa: E402
+from agent_models import model_args  # noqa: E402
 
 PRINT_TIMEOUT = "4m"
 KILL_AFTER = 300
@@ -107,7 +107,7 @@ def polish(prompt, model):
         "role": "user", "content": [{"type": "text", "text": prompt}]}}) + "\n"
     try:
         done = agy_launch.run(
-            ["agy", *agy_launch.text_only_args(), "--model", model,
+            ["agy", *agy_launch.text_only_args(), *model_args("polish", model=model),
              "--input-format", "stream-json", "--output-format", "stream-json",
              "--print-timeout", PRINT_TIMEOUT, "--disable-slash-commands"],
             input=line, timeout=KILL_AFTER, prefix="ja-polish-")
@@ -134,7 +134,7 @@ def main(argv):
     parser = argparse.ArgumentParser(description="人が読む日本語の最終仕上げ")
     parser.add_argument("file", nargs="?", help="仕上げる文章のファイル（省略時は stdin）")
     parser.add_argument("--diff", action="store_true", help="元テキストとの unified diff を出す")
-    parser.add_argument("--model", default=MODEL, help="agy に渡すモデル（既定: %s）" % MODEL)
+    parser.add_argument("--model", help="agy に渡すモデル（既定は polish）")
     parser.add_argument("--audience", choices=("client", "internal"),
                         help="読み手（client は顧客・社外の業務文書）。省略時は本文の印か中身で判断させる")
     parser.add_argument("--doc-type", choices=ja_yomiyasu.DOC_TYPES,
@@ -153,7 +153,7 @@ def main(argv):
     return run(text, args.file, args.diff, args.audience, args.doc_type, args.model)
 
 
-def run(text, name, show_diff=False, audience=None, doc_type=None, model=MODEL):
+def run(text, name, show_diff=False, audience=None, doc_type=None, model=None):
     """読み終えた本文を仕上げて stdout に出し、終了コードを返す。name はファイル名（文書の種類の判定と diff の見出し）。
     claude/bin/neon-polish もここを呼ぶ（worker の sandbox の外で、本文を自分で読んでから渡す）。"""
     if not text.strip():

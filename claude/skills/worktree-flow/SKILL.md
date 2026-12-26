@@ -59,7 +59,7 @@ orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief
 ```
 - 担当が立てるときは、`orca-launch` に `--run <担当の Run>`（担当が仕事を始めたときに作った Run。roles/lead.md）を付ける。表示名は `--title "<タスクの題>"` で付ける。worker の worktree の親は、作ったときの記録を使い、無ければ `orca-launch` が立てる人の worktree（`$ORCA_WORKTREE_ID`）にする（`orca worktree create` は、Orca の環境変数か cwd から立てる人の worktree を親に推定する。別のリポジトリでも付く）
 - 操縦席のあるワークスペースの窓口は `--cockpit-task` で立てる。表示名・comment・親の worktree を操縦席のタスクと仕事からそろえる（references/sidebar.md）
-- worker は仕事の形や `--cockpit-task` の有無によらず、既定で `codex`（GPT-6.3 Astra）で立てる（R294）。`--agent`・`--model` を指定したときはその指定が優先される。受け取りの JSON の `agent` に、立てた agent が出る
+- worker は仕事の形や `--cockpit-task` の有無によらず、役割表の `worker` で立てる（R294）。考える量は既定のままにし、`orca-launch --help` の4条件のいずれかに当たるときだけ `--effort high` を付けてよい。`--agent`・`--model` を指定したときはその指定が優先される。受け取りの JSON の `agent` に、立てた agent が出る
 - codex の worker は sandbox なしで動き、端末で承認を求めない（R301）。操作を検査するのは Codex の hook だけ（R288）。worktree の外にも書き込める
 - codex は本線（リポジトリのルートの worktree）には立てられないので、worker は子の worktree に立てる。DB・dev サーバー・Playwright の E2E・画面操作・録画での検証も上のコマンドで立てる（`--agent`・`--settings` は不要）。brief には [references/worker-env.md](references/worker-env.md) の Codex の手順と対象の URL・ポートを入れる
 - 起動の形・sandbox・信頼の渡し方は references/launch.md の「codex と agy の worker」。ほかの組み合わせ（`--cockpit-task`・`--run`・`--keep-open`）は agent によらず同じに使える
@@ -72,7 +72,7 @@ orca-launch --worktree id:<worktree id> --title "<短い題>" --spec-file <brief
 - brief の書き方（文脈の圧縮・所有の 1 文）は references/launch.md の「brief の書き方」、worker の設定は同じファイルの「worker の設定」、Orca のプラグインを触る worker の決まりは「Orca のプラグインを触る worker」
 
 ## 担当を立てる・知らせ
-- 担当の既定は一緒に作る仕事（`cowork`）なら agy の Gemini 4 Carbon、任せる仕事（`delegate`）なら Claude
+- 担当の既定は一緒に作る仕事（`cowork`）なら `consult`、任せる仕事なら `delegate`
 - 担当の立て方（brief・`orca-launch --lead`・続きの渡し方）は references/launch.md の「担当を立てる（窓口）」
 - 知らせは `orca orchestration send` の 1 本にそろえる（R191）。宛先ごとの `--to`・送り主・`orca terminal send` を使う例外は references/notify.md の「知らせの経路」、届いた `worker_done`・`question`・`escalation` への対応は同じファイルの「知らせを受ける（coordinator）」
 - 知らせは Orca に起こされて受ける。見張りのスクリプト・`check` の繰り返し・`terminal read` のポーリングはしない

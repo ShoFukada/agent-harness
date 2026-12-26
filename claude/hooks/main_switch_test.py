@@ -7,10 +7,14 @@
 import json
 import os
 import subprocess
+import sys
 import time
 import unittest
 
 from keep_testing import Base, HOOK, read
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin"))
+from agent_models import model_args  # noqa: E402
 
 COCKPIT_WRITE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "orca", "plugins", "cockpit", "bin", "cockpit-write")
 SWITCH_AGY = "~/.claude/hooks/compaction-keep.py switch --agent antigravity"
@@ -363,7 +367,7 @@ class HandoffToGemini(Base):
         self.assertIn("新しいGemini のチャットに引き継ぎました", out["reason"])
         self.assertIn("チャットの一覧", out["reason"])
         args = read(self.orca_log)
-        self.assertIn("agent launch --agent antigravity --worktree path:%s --surface chat --model gemini-4-neon-high --prompt" % self.root, args)
+        self.assertIn("agent launch --agent antigravity --worktree path:%s --surface chat %s --prompt" % (self.root, " ".join(model_args("pmo", target="orca"))), args)
         self.assertIn("--prompt 【引き継ぎ 2026-11-21T09:00:00+09:00】", args)
         ctx = json.loads(self.hook("SessionStart", source="startup", session_id="g-2"))["hookSpecificOutput"]["additionalContext"]
         self.assertIn("そのターンで hook が窓口の Run を引き継ぎ", ctx)

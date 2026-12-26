@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""worker の sandbox の外で、日本語の仕上げ（ja-writing skill の polish.py）を Gemini 4 Neon に通す。
+"""worker の sandbox の外で、日本語の仕上げ（ja-writing skill の polish.py）を校正役（polish）に通す。
 
   neon-polish <file> [--diff] [--audience client|internal] [--doc-type <種類>]
 
@@ -44,7 +44,7 @@ def main(argv):
     os.environ["TMPDIR"] = tempfile.tempdir = agy_launch.workdir_root()
     polish = load_polish()
     p = argparse.ArgumentParser(prog="neon-polish", allow_abbrev=False,
-                                description="日本語の仕上げを Gemini 4 Neon に通す（sandbox の外）")
+                                description="日本語の仕上げを校正役（polish）に通す（sandbox の外）")
     p.add_argument("file", help="仕上げる文章（/tmp/claude-<uid> の中）")
     p.add_argument("--diff", action="store_true", help="元テキストとの unified diff を出す")
     p.add_argument("--audience", choices=("client", "internal"))

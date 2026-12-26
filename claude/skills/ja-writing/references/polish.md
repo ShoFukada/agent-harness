@@ -1,4 +1,4 @@
-# 仕上げ（Gemini 4 Neon、頼まれたときだけ）
+# 仕上げ（`polish`、頼まれたときだけ）
 
 深田がNeonでの日本語の仕上げを明示的に頼んだときと、`polish.py`・`yomiyasu`を保守するときに読む。通常の文書作成や指示文の編集では通さない。
 
@@ -17,5 +17,5 @@
 
 ## 保守メモ
 
-- `polish.py`は実行時に`SKILL.md`の`# 書き方の規則`節と`~/.local/share/yomiyasu`（1章「基本原則」と`doc-type` / `audience: client`に応じた参照）を読み込んで`gemini-4-neon-high`に渡す
+- `polish.py`は実行時に`SKILL.md`の`# 書き方の規則`節と`~/.local/share/yomiyasu`（1章「基本原則」と`doc-type` / `audience: client`に応じた参照）を読み込んで役割表の`polish`に渡す
 - `yomiyasu`を上げるときは`nix flake update yomiyasu`のあと`JA_YOMIYASU_DIR=$(nix flake archive --json | jq -r .inputs.yomiyasu.path) python3 ~/.config/agent-harness/claude/hooks/ja-review_test.py`を通し、`darwin-rebuild switch`で反映する

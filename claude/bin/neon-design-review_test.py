@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """neon-design-review が一時領域の外と link をたどらず、agy に決めた引数だけを渡し、guard が繋いだコマンドを止めることを保証する。"""
 
+import ast
 import importlib.machinery
 import importlib.util
 import json
@@ -10,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+
+from agent_models import model_args
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUARD = os.path.join(HERE, "..", "hooks", "sandbox-exclude-guard.py")
@@ -81,7 +84,7 @@ class Entry(unittest.TestCase):
         shots = os.path.realpath(os.path.join(self.d, "private", "shots"))
         os.makedirs(shots)
         self.m.write_agy_settings(shots)
-        args = self.m.agy_args(shots, ["--model", "gemini-4-neon-high", "--disable-slash-commands", "--add-dir", shots,
+        args = self.m.agy_args(shots, [*model_args("visual"), "--disable-slash-commands", "--add-dir", shots,
                                        "--settings", '{"permissions": {"allow": ["command(*)"]}}', "--json-schema", "{}"])
         self.assertEqual(args[:2], [self.m.REAL_AGY, "--sandbox"])
         settings = json.loads(args[3])
@@ -110,6 +113,7 @@ class Entry(unittest.TestCase):
                            capture_output=True, text=True, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
         argv, agy, code = r.stdout.splitlines()
+        self.assertEqual(ast.literal_eval(argv)[-2:], model_args("visual"))
         self.assertNotIn(self.shots, argv, "worker の置いたものをそのまま渡さない")
         self.assertNotIn(product, argv)
         self.assertIn("'--kind', 'lp', '--product'", argv)
@@ -134,7 +138,7 @@ class Entry(unittest.TestCase):
         env = agy_testing.polluted_env(os.path.dirname(fake), NEON_DESIGN_REVIEW_TMP=private,
                                        NEON_DESIGN_REVIEW_AS_AGY=shots, TMPDIR=private,
                                        NEON_LAUNCH_TMP=private)
-        r = subprocess.run([sys.executable, "-c", code, "--model", "gemini-4-neon-high", "--add-dir", shots,
+        r = subprocess.run([sys.executable, "-c", code, *model_args("visual"), "--add-dir", shots,
                             "--input-format", "stream-json"], input="採点して", env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         (call,) = agy_testing.calls(os.path.dirname(fake))
@@ -162,7 +166,7 @@ class Entry(unittest.TestCase):
                                        NEON_LAUNCH_TMP=private)
         env = {k: v for k, v in env.items() if "claude" not in (k + v).lower() or k in ("PATH", "TMPDIR", "NEON_DESIGN_REVIEW_TMP", "NEON_DESIGN_REVIEW_AS_AGY", "NEON_LAUNCH_TMP")}
         self.assertNotIn("ORCA_WORKER_SETTINGS", env)
-        r = subprocess.run([sys.executable, "-c", code, "--model", "gemini-4-neon-high", "--add-dir", shots],
+        r = subprocess.run([sys.executable, "-c", code, *model_args("visual"), "--add-dir", shots],
                            input="採点して", env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         (call,) = agy_testing.calls(os.path.dirname(fake))
@@ -177,7 +181,7 @@ class Entry(unittest.TestCase):
         os.environ["NEON_DESIGN_REVIEW_TMP"] = private
         self.addCleanup(os.environ.pop, "NEON_DESIGN_REVIEW_TMP")
         with self.assertRaises(SystemExit):
-            self.m.agy_args(os.path.realpath(shots), ["--model", "gemini-4-neon-high"])
+            self.m.agy_args(os.path.realpath(shots), model_args("visual"))
 
 
 class Guard(unittest.TestCase):

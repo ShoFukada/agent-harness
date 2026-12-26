@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""読むだけの Claude（Opus）に相談する。Gemini（agy）の窓口・担当が、別系統の目として Claude を使うための道具（neon-ro・codex-ro と同じ引数）。
+"""読むだけの Claude（code_review）に相談する。Gemini（agy）の窓口・担当が、別系統の目として Claude を使うための道具（neon-ro・codex-ro と同じ引数）。
 
   claude-ro <リポジトリ> <prompt.md> <out.md>
 
@@ -24,7 +24,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
-from agent_models import CLAUDE_RO as MODEL  # noqa: E402
+from agent_models import model_args  # noqa: E402
 from sandbox_tmp import open_dir_nofollow, read_file as read_prompt, worker_denied_paths, write_file  # noqa: E402
 
 TOOLS = "Read,Grep,Glob"
@@ -62,8 +62,8 @@ def settings(repo):
 
 
 def claude_args(repo):
-    # --restricted は settings.json の modelSettings を読まないので、Opus の既定（medium）にならないよう同じ値を渡す
-    return ["claude", "-p", "--model", MODEL, "--effort", "high", "--restricted", "--tools", TOOLS,
+    # --restricted は settings.json の modelSettings を読まないので、レビュー用の effort も渡す
+    return ["claude", "-p", *model_args("code_review"), "--restricted", "--tools", TOOLS,
             "--strict-mcp-config", "--permission-mode", "dontAsk", "--permission-prompts", "none",
             "--no-session-persistence", "--disable-slash-commands", "--no-chrome",
             "--add-dir", repo, "--settings", json.dumps(settings(repo)), "--output-format", "json"]

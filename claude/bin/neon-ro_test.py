@@ -11,6 +11,8 @@ import sys
 import tempfile
 import unittest
 
+from agent_models import model_args
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENTRY = os.path.join(os.path.realpath(HERE), "neon-ro")
 sys.path.insert(0, os.path.realpath(HERE))
@@ -50,6 +52,7 @@ class NeonRo(unittest.TestCase):
         c = self.called()
         argv = c["argv"]
         self.assertIn("--sandbox", argv)
+        self.assertEqual(argv[argv.index("--model") + 1], model_args("gemini_review")[1])
         self.assertEqual(argv[argv.index("--add-dir") + 1], os.path.realpath(self.repo))
         perms = json.loads(argv[argv.index("--settings") + 1])["permissions"]
         self.assertEqual(perms["allow"], [f"read_file({os.path.realpath(self.repo)})"])
