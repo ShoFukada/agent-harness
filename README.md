@@ -199,7 +199,7 @@ home.file.".local/bin/orca-launch".source =
 | ハーネスの目指すもの（決まりを足す・直すときの拠り所） | `~/.config/agent-harness/README.md`「目指すもの」 |
 | 今やる作業と、待ってよい理由（先送りの禁止） | `~/.config/nix-darwin/agents/common.md`「判断」の「聞かずにやる」 |
 | 帳簿（cockpit.json）の欄・必須の欄・どの事実をどこが持つか | cockpit skill の references/schema.md |
-| カードの書き方・深田に回す範囲・一任した操作 | cockpit skill の references/cards.md |
+| カードの書き方・深田に回す範囲・一任した操作 | cockpit skill の references/cards.md（場面ごとの細部は references/card-cases.md） |
 | 判断の記録と、決めたときに直す手順 | cockpit skill の references/rulings.md |
 | 仕事の形（任せる・一緒に作る・見張る）と、一緒に作る仕事の受け方 | cockpit skill の SKILL.md「仕事の形」 |
 | 名前（案件・仕事・タスク・窓口・タブ）と親子・サイドバーの状態 | worktree-flow skill の references/sidebar.md |

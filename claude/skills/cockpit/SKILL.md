@@ -15,7 +15,7 @@ metadata:
 | 深田に話しかけられたターンに仕分けていない発言がある、依頼の済を証拠に結ぶ | [references/intake.md](references/intake.md)「受付と仕分け」 |
 | 操縦席を初めて作る、hook が「移し替えが要る」と出した、版 3 の欄に移す | [references/setup.md](references/setup.md) |
 | cockpit.json・カード・依頼の帳簿・state.ts の出力の欄を確かめる、書く道具の使い方、どの事実をどこが持つかを確かめる | [references/schema.md](references/schema.md)（全項目の例は `template.json`） |
-| 何を深田の番に出すかを決める、判断・許可・送信前・確認・相談のカードを書く、hook から判断材料や必須の欄の不足を指摘された | [references/cards.md](references/cards.md)（「何を私の番に出すか」が先頭） |
+| 何を深田の番に出すかを決める、判断・許可・送信前・確認・相談のカードを書く、hook から判断材料や必須の欄の不足を指摘された | [references/cards.md](references/cards.md)（「何を私の番に出すか」が先頭。場面ごとの細部は [references/card-cases.md](references/card-cases.md)） |
 | 決定・制約・許可・却下を記録する、決めたことを置き場所に反映する | [references/rulings.md](references/rulings.md)「いつ書くか」「決めたとき」 |
 | 作業メモを書く、hook から「今の順番」が無い・作業メモが大きいと指摘された | [references/memo.md](references/memo.md)「メインの作業メモ」 |
 | 未反映の操作がある | [references/ops.md](references/ops.md) |
@@ -52,7 +52,7 @@ node ~/.config/agent-harness/orca/plugins/cockpit/window/state.ts <ワークス�
 出力の欄（`counts`・`mine`・`jobs[]`・`checks` など）は references/schema.md の「state.ts の出力」。
 
 # 何を私の番に出すかと受付の要点
-- 件数に数えるのは停止・許可・判断・送信前・確認の 5 種類だけ。深田に出す判断は、外に出るもの・戻せないもの・要件や設計が変わるものの 3 種に絞り、それ以外はエージェントが決めて報告に理由と戻し方を書く（R52）。出す範囲・「確認」を出す範囲・成果物を artifact で出す決まりは references/cards.md の「何を私の番に出すか」
+- 件数に数えるのは停止・許可・判断・送信前・確認の 5 種類だけ。深田に出す判断は、外に出るもの・戻せないもの・要件や設計が変わるものの 3 種に絞り、それ以外はエージェントが決めて報告に理由と戻し方を書く（R52）。出す範囲は references/cards.md の「何を私の番に出すか」、成果物を artifact で出す決まりは references/card-cases.md の「成果物の出し方」
 - 深田に頼むこと・聞くことは、チャットに書くだけで済ませず同じターンでカードにする
 - 深田の依頼は受けた時点で依頼の帳簿（`requests[]`）に載せ、話しかけられたターンのうちに仕分けていない発言を仕分ける（R33）。済は窓口が書かず、証拠を結ぶ。手順は references/intake.md
 - 決定・制約・許可・却下は、決めた時点で `compaction-keep.py rule` で判断の記録に 1 行書く。いつ書くかとコマンドは references/rulings.md の「いつ書くか」
@@ -72,15 +72,16 @@ node ~/.config/agent-harness/orca/plugins/cockpit/window/state.ts <ワークス�
 - 形は、タスク・担当・worker を起こす前に決める。cockpit-write は、形の無い仕事を書かず、形の無い仕事にタスクや担当を結ばない。見張る仕事に担当を置かない。一緒に作る仕事には担当を立て、立てたときに担当の行を書く。完了報告だけで担当を片付けない。深田が片付けを指示したら、外の待ちは残して担当を閉じ、根拠を`closed_by`に書く（立て直しは例外。references/workers.md）。`orca-launch` は形の無い仕事・見張る仕事に立てず、窓口が一緒に作る仕事の worker を直接立てるのも断る（t159）
 
 # カードの書き方の要点
-細部と例は references/cards.md。
+枠と例は references/cards.md、送る文面・成果物の出し方・要素・相談・手作業のコマンド・pushの許可は references/card-cases.md。
 人が読む日本語は ja-writing skill の規則で書く。画面の文言は業務文書の語調にし、内輪の語（「こっちボール」など）を使わない。cockpit-write は、カードとタスクのうち人が読む欄に柔らかい言い回し（〜しておきました・〜ですね・〜かも、など）があれば欄と語を名指しして断る（R84。深田さんの原文の引用・draft・quote は見ない）。
 
-- 判断・許可・送信前は、何のためか（`purpose` と `stream`・`tasks`）と具体例（選択肢の `example`・`compare`・`figure`・`quote`・`draft` の実際の値）の両方を持たせる。片方を書けないカードは出さず、書けるまで調べる
-- 判断には `context` の 5 欄（`what`・`now`・`how`・`gain`・`cost`）、`fallback`、選択肢ごとの `example`、おすすめ 1 つの `recommended` を付ける。空の欄は hook が `checks.missing_context` で名指しする
+- 判断・許可・停止の先頭は `situation`（前の決定・起きた問題と件数・決めること）。仕組みの説明から書き始めない
+- 判断は、選べる比較表 1 つにまとめる。`options[]` の各案に `what_happens`・`pros`・`risk_and_effort` を具体値で書き、おすすめ 1 つに `recommended`、返事までの動きを `fallback` に付ける
+- 前の操作が済むまで実行できない手作業は `after_card` でつなぐ。別のカードは番号でなく題で呼ぶ
 - 判断を頼むカードは、出す時点で関係するタスク（`tasks`）・実物へのリンク（`links`）・おすすめの案（`recommended` と理由）をそろえる。深田に聞き返されてから足さない
 - 依頼から起きたカードには、帳簿の依頼の id を `request_id` に書く。確認の `request` には依頼の原文を書く
-- 要素から成る提案・設計・計画を判断・確認で出すときは、`elements` を書いてから出す（references/cards.md の「承認の前に要素を固める」）
-- 文は硬めの業務文書の語調で書く（references/cards.md の「言葉づかい」。R50）
+- 要素から成る提案・設計・計画を判断・確認で出すときは、`elements` を書いてから出す（references/card-cases.md の「承認の前に要素を固める」）
+- 文は硬めの業務文書の語調で書く（references/cards.md の「書かないもの」。R50）
 - 一度深田が答えたこと・自明なことをカードにしない。判断の記録と片付いたカードで過去の決定を確かめてからカードを出す
 
 # 空いた枠に待ちの仕事を出す

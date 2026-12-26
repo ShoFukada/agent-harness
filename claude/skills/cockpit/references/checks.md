@@ -13,7 +13,7 @@
 | 状況の文が古い仕事 | `stale_status` | 次の cockpit-write で、その仕事の `status` を今の事実に合わせて書き直す。同じ文を渡し直すと書く道具が断る |
 | 開いた待ちと照らしていない知らせ | `unsorted_notices` | 待ちを解くなら、そのタスクの `wait.met` に `by` として書く。解かないなら `intake.no_wait` に足して `intake.notices_through` を進める |
 | 線を越えて動いていないタスク | `idle_tasks` | 止まっている理由（worker・担当の今の状況）を確かめ、今やれるなら次の手を打つ。止めてよいのは外の理由があるときだけ（agents/common.md「判断」の「聞かずにやる」）で、そのときはタスクの `wait`（相手・出来事・日付・空き枠）か `after` を書く。深田の判断が要るなら判断のカードにする。hook は同じタスクの同じ停止を 1 回だけ出す |
-| 要素の行き先（element_map）が欠けたカード | `unmapped_elements` | 要素の番号ごとに、タスク・依頼の完了条件・結ばない理由のどれかを書き、op の取り込みと同じ書き込みで渡す（references/cards.md「承認の前に要素を固める」） |
+| 要素の行き先（element_map）が欠けたカード | `unmapped_elements` | 要素の番号ごとに、タスク・依頼の完了条件・結ばない理由のどれかを書き、op の取り込みと同じ書き込みで渡す（references/card-cases.md「承認の前に要素を固める」） |
 | 証拠の無い完了条件が残る依頼 | `unproven` | 条件ごとに証拠（commit・URL・回答・操作）を結ぶ。条件を変えて済ませたなら、判断のカードに回す |
 | 見直していないタスク | `affected_tasks` | タスクの完了条件を直すか判断のカードに載せ、`reviewed_for` に判断の id を足す |
 | 反映していないカードの相談の返し | `unreflected_returns` | references/consult.md「カードの相談」の手順で、同じ return_id が記録と帳簿に無いかを確かめてから反映する |
@@ -22,8 +22,8 @@
 | プラグインの承認待ち・止まり（それ以外の `plugin` の行） | `plugin` | 深田に Orca で操縦席のプラグインを承認してもらう許可のカードを出す（開発用の読み込みが残っているなら、先に `orca plugin dev unload <dir>` で外す。外すと本物の承認も外れるので、そのあとに頼む）。承認するかは深田が選ぶ |
 | 【見張り】止まっているもの | stallwatch の `alerts.json` | 原因を確かめて直す。深田にしか直せないもの（ログイン・承認）は、許可か判断のカードにして窓に出す |
 | ワークスペースの root に push していない commit・変更がある（一任あり） | `push_check`・`push_delegated` | 深田の変更も含めて中身を確かめ、窓口が commit・push して報告する。許可のカードは出さない |
-| ワークスペースの root に push していない commit・変更がある（一任なし） | `push_check` | 深田の変更も含めて中身を確かめ、`scope: "push"` の許可のカードにして窓に出す。深田が選んでから commit・push する（references/cards.md「push の許可」）。今回だけの許可は一任に数えない |
-| 判断材料が欠けている判断のカード | `missing_context` | references/cards.md「判断材料（context）」の 5 欄を埋める |
+| ワークスペースの root に push していない commit・変更がある（一任なし） | `push_check` | 深田の変更も含めて中身を確かめ、`scope: "push"` の許可のカードにして窓に出す。深田が選んでから commit・push する（references/card-cases.md「一任とpushの許可」）。今回だけの許可は一任に数えない |
+| 判断材料が欠けている判断のカード | `missing_context` | 前の形のカードだけに出る。references/cards.md「種類ごとの枠」の新しい形に書き直して `rev` を上げる |
 | cockpit.json が版 1 のまま（移し替えが要る） | — | 元の帳簿と操作ログを保ち、references/setup.md「移し替えが要ると出たとき」を読む |
 
 ## 開始・再開のときに流す文が長いとき

@@ -109,11 +109,12 @@ state.ts の `judgeTasks` が、上から順に最初に当たったもので決
 5. 取り込み待ち・作業中: worker が worker_done を返した・動いている
 6. 修正中: 確認で「直しを伝える」を押したカード（深田さん待ちにしない）
 7. 相手待ち: 送ったあと返事を待つカード（`state: "waiting"`）。「<awaiting.who>の返事待ち（<awaiting.what>）」
-8. 待ち: 解けていない `wait`（person・event・date の日付の前）。slot は未着手（順番待ち）
-9. 前提待ち: `after` のタスクが済んでいない（未着手）
-10. 着手できる: 上のどれでもない。date の日付が来たタスクは「確かめる日が来た: <what>」
+8. 順番待ち: 結んだカードが、`after_card` の前のカードが閉じるのを待っている（未着手）
+9. 待ち: 解けていない `wait`（person・event・date の日付の前）。slot は未着手（順番待ち）
+10. 前提待ち: `after` のタスクが済んでいない（未着手）
+11. 着手できる: 上のどれでもない。date の日付が来たタスクは「確かめる日が来た: <what>」
 
-カードの効果（カードの種類の今の意味。cards.md の各カードの「押したあと」）: `review` の承認は結んだタスクを済にする。`report`・`inbox` は効果なし。ほかの種類（`decide`・`permit`・`send`・`stuck`・`consult`）は、閉じるとタスクの待ちが外れて着手できる。1 枚のカードに「済になるタスク」と「着手するタスク」が混ざるときだけ、カードの `effects` に結び付きごとの効果を書く（`{ "t65": "start", "t66": "done" }`。`done`・`start`・`none`）。`closes_tasks` の欄は無い。反映の前に取り消した承認は効かない（窓口はカードを開いたままにする）。反映のあとに取り消したものは、窓口が閉じたカードの結果を残し、取り消しの op を未反映の操作として扱う（ops.md の undo）
+カードの効果（カードの種類の今の意味）: `review` の承認は結んだタスクを済にする。`report`・`inbox` は効果なし。ほかの種類（`decide`・`permit`・`send`・`stuck`・`consult`）は、閉じるとタスクの待ちが外れて着手できる。1 枚のカードに「済になるタスク」と「着手するタスク」が混ざるときだけ、カードの `effects` に結び付きごとの効果を書く（`{ "t65": "start", "t66": "done" }`。`done`・`start`・`none`）。`closes_tasks` の欄は無い。反映の前に取り消した承認は効かない（窓口はカードを開いたままにする）。反映のあとに取り消したものは、窓口が閉じたカードの結果を残し、取り消しの op を未反映の操作として扱う（ops.md の undo）
 
 仕事の行の語（`jobs[].state` と `label`）:
 
@@ -145,11 +146,13 @@ state.ts の `judgeTasks` が、上から順に最初に当たったもので決
 | `at`・`due` | 出た時刻と期限（ISO 8601 の日時か日付）。`at` は必ず書く（必須の欄が欠けたまま 30 分たったかをここから数える。`created_at` は版 3 で使わない）。期限 24 時間を切ると朱、過ぎると「期限切れ」に並ぶ。メインを起こす仕組みは無いので、期限を過ぎて何をするかは `fallback` に書く |
 | `stream`・`tasks[]`・`owner` | どの仕事・タスク・担当の話か。窓の「案件の今」の私待ち・顧客待ちに載るのは `stream` を書いたカードだけなので、仕事の話なら `tasks` だけで済ませず `stream` も書く。どれも無い開いたカードは `checks.orphan_cards` に出る（受信を除く） |
 | `effects` | 任意。押したときの結んだタスクへの効果を結び付きごとに上書きする（`{ "t65": "start" }`。`done`・`start`・`none`）。1 枚に「済になるタスク」と「着手するタスク」が混ざるときだけ書く。既定は上の「タスクの今の決まり方」のカードの効果 |
-| `purpose` | 何のため 1 行（例「構成案の図が決まり、送る版を作れる」）。窓は題の直下に出す |
+| `purpose` | 何のため 1 行（例「構成案の図が決まり、送る版を作れる」）。判断・許可・停止では書かず、`situation` に書く |
+| `situation` | 判断・許可・停止の先頭に出す状況（`{ prior, problem, ask }`）。判断は前の決定・起きた問題・決めること、許可は前の決定・何の作業中か・許可が要る理由、停止は `problem` に直接の原因 1 行 |
+| `after_card` | 先に済ませるカードの id（1 つ）。そのカードを窓口が `done` にするまで要対応に出さず、件数にも入れない（`standby[]` に出る）。「手順 1 / 2（次は：〈題〉）」はここから計算するので書かない。無いカード・自分自身・輪になる指定は断られる |
 | `fallback` | 返事が無いとき窓口が何をするか（references/cards.md） |
 | `request_id` | このカードが応える依頼の帳簿の id（`r30`）。依頼の原文は `request`（確認）に、帳簿への参照はこちらに分ける |
 | `tidy_ops` | 窓の「整理・棚卸し」から届いた指示（`cockpit.user.json` の `type: "tidy"` の op_id）への結果の報告（`kind: "report"`）に書く番号の配列。重なった指示は 1 枚に全部並べる。書く道具は tidy の操作だけを受け、この書き込みで番号を `applied_ops` に足す（窓の一覧から消える）。前の形の `tidy_op`（1 つの番号）は読むだけで、新しく書かない（references/tidy.md） |
-| `elements[]`・`element_map[]` | 判断・確認のカードで、承認してもらう中身の要素（`{ n, text }`）と、承認を取り込んだときの行き先（`{ n, task }`・`{ n, request: "r30#2" }`・`{ n, skip: "<理由>" }`）。書き方は references/cards.md の「承認の前に要素を固める」 |
+| `elements[]`・`element_map[]` | 判断・確認のカードで、承認してもらう中身の要素（`{ n, text }`）と、承認を取り込んだときの行き先（`{ n, task }`・`{ n, request: "r30#2" }`・`{ n, skip: "<理由>" }`）。書き方は references/card-cases.md の「承認の前に要素を固める」 |
 | `links[]`・`quote`・`repo` | 資料（`{ "label", "href" }`）・原文・`#123` の解決先。出典として `links`・`quote`・`request`・`href`・`draft.href`・`from.href`・`background.quote` のどれか 1 つは要る |
 | `awaiting` | `who`・`what`・`since`・`resumes`（返事で何を再開するか）・`remind_at`（催促する日時）。送ったあと `state: "waiting"` にして書く。催促の日を過ぎると朱になり、`checks.remind_due` に出る |
 | `from_returns[]`・`held_returns[]` | このカードに反映し終えたカードの相談の返しの return_id（`d21-1`）と、そのうち選択と判断を保留にして相談の返し直しを待つもの。`from_returns` に足すのが反映の最後の書き込み。保留は、相談が `replaces` 付きで返し直したときに外す。返しの記録にあって `from_returns` に無い返しと、`held_returns` に残る返しは `checks.unreflected_returns` に出る（references/consult.md の「カードの相談」） |
@@ -159,11 +162,11 @@ state.ts の `judgeTasks` が、上から順に最初に当たったもので決
 
 | kind | 画面 | いつ出すか | 欄 |
 |---|---|---|---|
-| `stuck` | 停止 | 担当が質問・許可待ちで止まった | `reason`（原文）・`since`・`answerable`（深田が答えれば進むか）・`unblock`（何をすれば進むか）。Orca で止まった worker・担当は窓が自動で停止の票にするので、書くのは担当が質問で止まったときだけ |
-| `permit` | 許可 | push・本番・データの変更など戻せない操作の前。深田の手でしか済まない操作（`manual`） | `target`（対象: commit の範囲・送る本文・書き換える行）・`effect`（影響）・`undo`（戻し方）・`scope`（「この案件では一任する」の単位。`push`・`本番` など）・`manual`（手作業: `where`・`command`・`steps[]`・`check`。references/cards.md「深田の手作業を頼む」）。選択肢を持たせると判断と同じ返答になる |
-| `decide` | 判断 | 設計・要件・費用・言い方が分かれる | `why`・`context`（5 欄）・`options[]`・`fallback`・`figure`・`compare`・`background` |
-| `send` | 送信前 | 顧客か社内へ出す文面ができた | `draft`（`to`・`via`・`format`（必須。`text` を書いた宛先の書式で `slack`・`teams`・`mail`・`line`。`via`・`href` の宛先と合わせる。cockpit-write が照合し、本文も検査して合わなければ書かない。断られたら理由の行を直して書き直す）・`text`（長さと敬語は reply-draft skill、書式は dev-standards の `rules/docs/message-formats.md` で書く。references/cards.md）・`href`（LINEは省略可））・`quote`（任意。返信なら相手が聞いたことの原文 1〜3 行）。文面の言い方を選ばせるなら `options` も |
-| `review` | 確認 | 任せた仕事の出来上がり（references/cards.md の「「確認」を出す範囲」） | `request`（依頼の原文）・`request_id`・`look_for[]`（見てほしい点 1〜3）・`evidence[]`（確かめた結果。文字列の配列）・`href`・`diff`（任意。差分のある成果物なら差分を開くリンク）・`draft`（任意。`{ "to", "via", "format", "text" }`。貼った先で崩れないかを深田が確かめる見本。`format` は `text` を書いた宛先の書式で、送信前と同じく必須。窓に Slack・Teams・メールの書式でコピーするボタンが出る。`href` は見ない）。成果物は `href` か `draft.text` のどちらかで足りる |
+| `stuck` | 停止 | 担当が質問・許可待ちで止まった | `situation.problem`（直接の原因 1 行）・`reason`（任意。エラーか問いの原文。畳まれる）・`since`・`answerable`（深田が答えれば進むか）・`unblock`（何をすれば進むか）。Orca で止まった worker・担当は窓が自動で停止の票にするので、書くのは担当が質問で止まったときだけ |
+| `permit` | 許可 | push・本番・データの変更など戻せない操作の前。深田の手でしか済まない操作（`manual`） | `situation`・`target`（実行すること）・`effect`（影響範囲と、前回から増える権限）・`undo`（戻し方）・`scope`（「この案件では一任する」の単位。`push`・`本番` など）・`manual`（手作業: `why_human`・`time`・`hold`（任意）・`where`・`command`・`steps[]`・`targets`（任意。`{ columns, rows }`）・`check`。references/card-cases.md「深田の手作業を頼む」）。選択肢を持たせると判断と同じ返答になる |
+| `decide` | 判断 | 設計・要件・費用・言い方が分かれる | `situation`・`options[]`（`id`・`label`・`recommended`・`what_happens`・`pros`・`risk_and_effort`）・`fallback`・`figure`（任意）・`background`（任意。畳まれる） |
+| `send` | 送信前 | 顧客か社内へ出す文面ができた | `draft`（`to`・`via`・`format`（必須。`text` を書いた宛先の書式で `slack`・`teams`・`mail`・`line`。`via`・`href` の宛先と合わせる。cockpit-write が照合し、本文も検査して合わなければ書かない。断られたら理由の行を直して書き直す）・`text`（長さと敬語は reply-draft skill、書式は dev-standards の `rules/docs/message-formats.md` で書く。references/card-cases.md）・`href`（LINEは省略可）・`attachments[]`（任意。添付ファイルの名前））・`quote`（任意。返信なら相手が聞いたことの原文 1〜3 行）。文面の言い方を選ばせるなら `options` も |
+| `review` | 確認 | 任せた仕事の出来上がり（references/cards.md の「何を私の番に出すか」） | `purpose`（元の依頼の目的）・`next`（承認のあと進む工程）・`request`（依頼の原文）・`request_id`・`look_for[]`（見てほしい点 1〜3）・`evidence[]`（確かめた結果。文字列の配列）・`href`・`diff`（任意。差分のある成果物なら差分を開くリンク）・`draft`（任意。`{ "to", "via", "format", "text" }`。貼った先で崩れないかを深田が確かめる見本。`format` は `text` を書いた宛先の書式で、送信前と同じく必須。窓に Slack・Teams・メールの書式でコピーするボタンが出る。`href` は見ない）。成果物は `href` か `draft.text` のどちらかで足りる |
 | `consult` | 相談 | 案がまだ分かれていない。担当（か窓口）が深田と詰めたい | `issue`（論点。何を決めたいか 1 行）・`stance`（担当の今の考え）・`known[]`（分かっていること）・`undecided[]`（決めかねていること）・`owner` |
 | `inbox` | 受信 | 顧客の連絡が拾われた | `from`（`who`・`via`・`at`・`href`）・`asked`（聞かれていること 1 行）・`routed`（どの担当が何を始めたか）・`reply`（`needed` / `none`）・`quote`（任意。届いた原文の抜粋）。窓の全体のタブの「見張る」に、件数に入れずに出る |
 | `report` | 報告 | エージェントが決めた・済ませた | `done[]`（`what`・`why`（任意。どの候補から選んだかの 1 文）・`undo`・`task`）。項目ごとに「戻させる」が付く |
@@ -184,17 +187,19 @@ state.ts の `judgeTasks` が、上から順に最初に当たったもので決
 
 | 種類 | 必須の欄 |
 |---|---|
-| 共通（下の 6 種類） | `stream`・`purpose`・`why` か `due`・`fallback`・出典（`links`・`quote`・`request`・`href`・`draft.href`・`from.href`・`background.quote` のどれか） |
-| `decide` | `context` の 5 欄・`options` 2 つ以上と各 `example`・`recommended` が 1 つ |
-| `review` | `request`・`href` か `draft.text`・`look_for`・`evidence`。`draft` があるときは `draft.format` |
-| `permit` | `target` か `context.what`・`effect` か `context.gain`・`undo`。`manual` があるときは代わりに `manual.where`・`manual.command` か `manual.steps`・`manual.check` と `purpose` だけ |
-| `send` | `draft.to`・`draft.via`・`draft.format`・`draft.text`・`draft.href`（LINEはリンクがなければ省略可。共通の出典は要る） |
-| `consult` | `issue`・`stance` |
-| `stuck` | `reason`・`unblock` |
+| 判断 `decide` | `stream`・`situation.problem`・`situation.ask`・`options` 2 つ以上と各案の `what_happens`・`pros`・`risk_and_effort`・`recommended` が 1 つ・`fallback`・出典 |
+| 許可 `permit` | `stream`・`situation.problem`・`situation.ask`・`target`・`effect`・`undo`・`fallback`・出典。`options` を付けるなら各案の 3 つの欄と `recommended` 1 つ |
+| 手作業 `permit`＋`manual` | `stream`・`purpose`・`manual.why_human`・`manual.time`・`manual.where`・`manual.command` か `manual.steps`・`manual.check`・`fallback` |
+| 停止 `stuck` | `stream`・`situation.problem`・`unblock`・`fallback` |
+| 確認 `review` | `stream`・`purpose`・`next`・`request`・`href` か `draft.text`・`look_for`・`evidence`・`fallback`。`draft` があるときは `draft.format` |
+| 送信前 `send` | `stream`・`purpose` か `quote`・`draft.to`・`draft.via`・`draft.format`・`draft.text`・`draft.href`（LINEはリンクがなければ省略可）・`fallback`・出典 |
+| 相談 `consult` | `stream`・`issue`・`stance`・出典 |
 
+- 出典は `links`・`quote`・`request`・`href`・`draft.href`・`from.href`・`background.quote` のどれか
+- 前の形（`context` の 5 欄・`compare`）で開いているカードは、前の必須の欄のまま窓に出る。書く道具は、新しく書くか `rev` を上げるときに前の形を断る。片付け・返しの反映・`applied_ops` の書き戻しは前の形のまま通す
 - 確認の `diff`・送信前と受信の `quote`・報告の `done[].why` は任意の欄で、必須に数えない（書き方は references/cards.md）
 - 窓の判定（agent-harness の `src/model.ts` の `missingFields`）と同じ。空の文字列・空白だけ・空の配列・中身が全部空のオブジェクトは無いものと数える（数と真偽は在るものと数える）。`recommended` は選択肢の `recommended: true` がちょうど 1 つ
-- `incomplete_cards` の `missing[]` は、直す欄の名前（`why|due`・`links|quote|request|href`・`context.what`・`options`・`options.recommended`・`manual.command|steps` など。`|` はどれか 1 つ）
+- `incomplete_cards` の `missing[]` は、直す欄の名前（`why|due`・`links|quote|request|href`・`situation.problem`・`options[0].pros`・`options.recommended`・`manual.command|steps` など。`|` はどれか 1 つ）
 
 ## 依頼の帳簿
 深田の依頼を、受けた時点で `requests[]` に載せ、済の証拠がそろうまで消さない（R33）。受付の元の記録は発言の記録（`utterances.jsonl`）で、窓口がそのターンのうちに発言を仕分ける（references/intake.md の「受付と仕分け」）。済は窓口が書かず、state.ts が証拠から決める。
@@ -225,7 +230,7 @@ state.ts の `judgeTasks` が、上から順に最初に当たったもので決
 | `kind` | `work`（作業）・`question`（質問・調べもの）・`decide`（判断）・`send`（送る） |
 | `done_when[]` | 完了条件 1〜3 行。どれにも証拠が要る |
 | `evidence[]` | 証拠。`when` は `done_when` の番号（1 始まり）、`kind` は `commit`（main に入った commit）・`pr`（マージした PR）・`url`（公開したページ）・`answer`（結論と根拠を書いた回答の場所）・`op`（深田の操作。`ref` に op_id、`card` と `rev` に押したカードとその版）・`post`（見張りが読み取った、相手のスレッドへの投稿。`ref` に投稿の URL） |
-| `check` | 深田の確認が要るか（references/cards.md の「「確認」を出す範囲」の 4 つ）。`true` なら、今のカードの `rev` に押された取り消されていない「承認」（`accept` の op）があるときだけ済 |
+| `check` | 深田の確認が要るか（references/cards.md の「何を私の番に出すか」の 4 つ）。`true` なら、今のカードの `rev` に押された取り消されていない「承認」（`accept` の op）があるときだけ済 |
 | `tasks[]` | この依頼のタスク |
 | `legacy` | 版 3 の移し替えの前からある行。移し替えのコマンドだけが付ける。検査しない |
 | `closed_without_review`・`resolved_at_inferred` | カードの欄。移し替えが、深田の操作が無いまま閉じた確認と、片付けた時刻を補ったカードに付ける。手で書かない |
@@ -259,6 +264,7 @@ state.ts の `judgeTasks` が、上から順に最初に当たったもので決
 ## state.ts の出力
 | 欄 | 中身 |
 |---|---|
+| `standby[]` | 前のカードが閉じるのを待っているカード（`id`・`title`・`after_card`・`step`）。`mine` と件数には入らない |
 | `counts`・`mine`・`next`・`overdue` | 要対応の件数（停止・許可・判断・送信前・確認。相談は要対応に並ぶが数えない）・要対応のカードの急ぐ順の列・いちばん急ぐカード・期限切れ。深田の操作を重ね、Orca で止まった worker の停止を足したあとの数。協議中のカードは、数える種類なら数えたまま |
 | `requests[]` | 依頼ごとの判定済みの `state`（受付・進行中・確認待ち・済） |
 | `talking`・`waiting` | 協議中のカードと、顧客待ち（誰の何を・いつから・催促の日） |
