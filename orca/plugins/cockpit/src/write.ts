@@ -891,7 +891,8 @@ function cardErrors(x: Card, c: Cockpit, rows: Rows, input: Input): { errors: st
   if (!has(rows.streams, card.stream)) out.push(`カード ${card.id}: 仕事 ${card.stream} が無い`)
   for (const t of card.tasks ?? []) {
     if (!has(rows.tasks, t)) out.push(`カード ${card.id}: タスク ${t} が無い`)
-    else if (input.lead && rows.tasks.find((row) => row.id === t)?.stream !== input.lead.stream)
+    // 窓口が結んだ別の仕事のタスクは残せる。担当が新しく結ぶのを断る。
+    else if (input.lead && !c.cards.find((y) => y.id === card.id)?.tasks?.includes(t) && rows.tasks.find((row) => row.id === t)?.stream !== input.lead.stream)
       out.push(`カード ${card.id}: タスク ${t} は仕事 ${input.lead.stream} のタスクではありません`)
   }
   if (!has(rows.owners, card.owner)) out.push(`カード ${card.id}: 担当 ${card.owner} が無い`)

@@ -476,3 +476,37 @@ test('13 許可待ち直後の担当を私の番に重ねない', async () => {
   assert.equal(v.workers.find(x => x.session === 'sess-aws')?.ask?.kind, 'permit')
   assert.deepEqual([after.total, after.replies], [initial.total, 1])
 })
+
+test('13 担当の状態の知らせが続いても、Orca の読み直しは 15 秒に 1 回にまとめ、最後の変化は読む', async (t) => {
+  const { roots, orca } = writeSample(workspace())
+  const root = roots.aoba!
+  const file = path.join(root, '.orca/cockpit.json')
+  const c = JSON.parse(readFileSync(file, 'utf8'))
+  c.streams.find((s: { id: string }) => s.id === 's2').form = 'cowork'
+  writeFileSync(file, JSON.stringify(c))
+  const w = await withOrca(host(root), orca)
+  await w.request('cockpit.refresh')
+  const rows = structuredClone(await orca.ps())
+  const a = rows.flatMap((r) => r.agents).find((x) => x.orcaSessionId === 'sess-aws')!
+  let reads = 0
+  orca.ps = async () => (reads++, structuredClone(rows))
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const emit = (state: 'working' | 'blocked' | 'done') => {
+    a.state = state
+    return w.emit('agent.status.changed', { workspaceId: 'w1', paneKey: a.paneKey, state, receivedAt: Date.now() })
+  }
+  const same = a.state as 'working' | 'blocked' | 'done'
+  await emit(same)
+  assert.equal(reads, 0)
+  const [x, y] = same === 'blocked' ? ['working', 'done'] as const : ['blocked', same] as const
+  await emit(x)
+  assert.equal(reads, 1)
+  for (let i = 0; i < 10; i++) await emit(i % 2 ? x : y)
+  await emit(y)
+  assert.equal(reads, 1)
+  t.mock.timers.tick(15_000)
+  t.mock.timers.reset()
+  await waitFor(() => reads, (n) => n === 2)
+  const v = await w.request('cockpit.get', { root })
+  assert.equal(v.owners?.find((o) => o.session === 'sess-aws') !== undefined, true)
+})

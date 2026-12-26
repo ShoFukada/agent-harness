@@ -112,3 +112,18 @@ test('未対応では初回の一覧を合計し、他の案件だけ変わっ�
   await feed.changed({ roots: ['/2'], allTotal: 4 })
   assert.deepEqual(totals, [5, 4])
 })
+
+test('11 読み直しに失敗しても、読めていた案件の中身を残して理由を添える', async () => {
+  const shown: { root?: string; errors: string[]; reading?: string }[] = []
+  let fail = false
+  const feed = subscribe(async (root) => {
+    if (fail) throw Error('時間切れ')
+    return example(root)
+  }, (v, errors, _total, _boards, _root, reading) => shown.push({ root: v?.cockpit && v.root, errors, reading }))
+  await feed.changed({ roots: ['/a'], focused: '/a' })
+  fail = true
+  await feed.changed({ roots: ['/a'] })
+  assert.deepEqual(shown.at(-1), { root: '/a', errors: ['案件を読めません: 時間切れ'], reading: undefined })
+  await feed.changed({ roots: ['/b'], focused: '/b' })
+  assert.equal(shown.at(-1)?.reading, '読み込み失敗')
+})

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { busyWorker, carryLast, coordinating, currentDispatches, openQuestions, readRuns, orcaAgents, orcaDispatches, ownerPaths, workspaceStreams, pluginProblem, questionFacts, screenAsk, stopReason, toolAsk, type PluginRow, type PsAgent, type PsRow, type RunPage, type RunWorker, type TaskLink, type WorkerShow } from './orca-state.ts'
+import { emptyCache, emptySnapshot, readSnapshot } from './orca-snapshot.ts'
+import type { Orca } from './orca-cli.ts'
 
 const row = (o: Partial<PluginRow>): PluginRow => ({ pluginKey: 'local.cockpit', status: 'running', needsReconsent: false, isDev: false, ...o })
 
@@ -302,4 +304,22 @@ test('一覧から消えた担当は受け取りから続きをたどり、孫�
   assert.deepEqual(from('/kid', { t1: 'ctx_task' }), ['s1'])
   c.owners![0]!.state = 'done'
   assert.deepEqual(from('/kid'), [])
+})
+
+test('5 許可待ちを挟んで再開しても、同じターンの始まりを保つ', async () => {
+  const deps = (a: PsAgent) => ({
+    orca: { ps: async () => [{ worktreeId: 'w', path: '/w', agents: [a] }], terminals: async () => [], plugins: async () => [], agents: async () => [], repos: async () => [] } as unknown as Orca,
+    cache: emptyCache(), publish: () => {}, sync: async () => {}, workspaces: () => []
+  })
+  let snap = emptySnapshot()
+  const at = async (state: PsAgent['state'], stateStartedAt: number) => {
+    snap = await readSnapshot(deps(agent('p', { state, stateStartedAt })), snap)
+    return snap.ps[0]!.agents[0]!.turnStartedAt
+  }
+  assert.equal(await at('working', 100), 100)
+  assert.equal(await at('blocked', 200), 100)
+  assert.equal(await at('working', 300), 100)
+  assert.equal(await at('done', 400), 100)
+  assert.equal(await at('done', 400), 100)
+  assert.equal(await at('working', 500), 500)
 })

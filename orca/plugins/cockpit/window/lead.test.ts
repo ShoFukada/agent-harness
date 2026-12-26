@@ -185,6 +185,9 @@ test('2 担当のカードは同じ仕事のタスクだけ', (t) => {
   const write = (id: string) => applyChange(c, { cards: [{ ...card('r1'), tasks: [id] }] }, { lead: c.owners![0] })
   assert.deepEqual(write('t0').errors, [])
   assert.match(write('t1').errors.join(), /t1/)
+  // 窓口が前から結んでいたタスクは、担当がカードを書いても残せる。
+  c.cards = [{ ...card('r1'), tasks: ['t1'] }]
+  assert.deepEqual(applyChange(c, { cards: [{ ...c.cards[0]!, rev: 2, title: '直した題' }] }, { lead: c.owners![0] }).errors, [])
 })
 
 test('3 担当の変更だけなら status は警告、窓口の変更なら拒否', (t) => {

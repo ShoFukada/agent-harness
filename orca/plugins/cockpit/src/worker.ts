@@ -227,15 +227,42 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     await focus(context?.workspaceId)
     announce(undefined, true)
   })
+  // 1 回で Orca の CLI を十数回呼ぶので、知らせが続いても 15 秒に 1 回にまとめ、最後の変化は必ず読む。
+  let coworkAt = -Infinity
+  let coworkTimer: ReturnType<typeof setTimeout> | undefined
+  const coworkRoots = new Set<string>()
+  async function refreshCowork(root: string) {
+    coworkRoots.add(root)
+    if (coworkTimer) return
+    const wait = coworkAt + 15_000 - Date.now()
+    if (wait > 0) {
+      coworkTimer = setTimeout(() => {
+        coworkTimer = undefined
+        void readCowork().catch((e: Error) => orca.log(`agent status: ${e.message}`))
+      }, wait)
+      return
+    }
+    await readCowork()
+  }
+  async function readCowork() {
+    coworkAt = Date.now()
+    await boards.refreshing
+    if (disposed) return
+    const roots = [...coworkRoots]
+    coworkRoots.clear()
+    await boards.refreshOrca({ ...source(), plugins: async () => [], runInbox: undefined, automations: undefined })
+    if (disposed) return
+    for (const root of roots) announce(root)
+    if (missing() || roots.includes(focused!)) await status()
+  }
+
   orca.events.on('agent.status.changed', async (event) => {
     await ensure()
     const root = [...ids].find(([, id]) => id === event.workspaceId)?.[0]
     const board = root && boards.followRoot(root, worktrees)
     if (board && boards.wss.get(board)?.files.cockpit?.streams.some((s) => s.form === 'cowork')) {
-      await boards.refreshing
-      await boards.refreshOrca({ ...source(), plugins: async () => [], runInbox: undefined, automations: undefined })
-      announce(board)
-      if (board === focused || missing()) await status()
+      const known = boards.snap.ps.flatMap((r) => r.agents).find((a) => a.paneKey === event.paneKey)?.state
+      if (known !== event.state) await refreshCowork(board)
     } else if (root && boards.wss.has(root)) {
       await refreshAgents(root)
       announce(root)
@@ -381,6 +408,7 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
   return () => {
     disposed = true
     clearTimeout(timer)
+    clearTimeout(coworkTimer)
     boards.close()
   }
 }

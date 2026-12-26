@@ -9,8 +9,9 @@ export function subscribe(load: (root: string) => Promise<CockpitView>, show: (v
   let errors: string[] = []
   let notes: string[] = []
   let readErrors: string[] = []
+  // 読み直しに失敗しても、同じ案件の読めた内容が残っていればカードを消さず、理由だけを添える。
   const draw = () => show(current, [...notes, ...errors, ...readErrors], allTotal, boards, root,
-    (current?.state === 'ok' && !current.cockpit) || readErrors.length ? '読み込み失敗' : root && !current ? '読み込み中' : undefined)
+    current?.cockpit ? undefined : current?.state === 'ok' || readErrors.length ? '読み込み失敗' : root && !current ? '読み込み中' : undefined)
   let generation = 0
   let moved = false
   let reading = false
