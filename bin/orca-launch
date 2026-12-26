@@ -1,81 +1,20 @@
 #!/usr/bin/env python3
-"""Orca の worker を既定で codex で立て、brief を Orca の Task として渡す。
+"""Orca の worker や仕事の担当を立て、brief を Task として渡す。
 
-orca orchestration worker-start --agent は起動コマンドを指定できず、worker 用の設定を付けられない。
-そこで low-level の形（terminal create → terminal wait → worker-start --terminal）を 1 つにまとめる。
-worker の完了・質問・停止は Orca が呼んだ側（Run の coordinator）に知らせる。
-
-  orca-launch --worktree <selector> --title <短い題> --spec-file <brief> [--agent claude|codex|antigravity] [--keep-open] [--run <run_id>] [-- <追加の引数>]
-  orca-launch --worktree <selector> --cockpit-task <task id> --spec-file <brief> [--cockpit-root <root>] ...
-  orca-launch --lead <仕事の id> --name <slug> --spec-file <brief> [--agent claude|antigravity] [--cockpit-root <root>]
+  orca-launch --worktree <selector> --title <題> --spec-file <brief> [--run <run_id>] [-- <追加の引数>]
+  orca-launch --worktree <selector> --cockpit-task <task id> --spec-file <brief> [--cockpit-root <root>]
+  orca-launch --lead <仕事の id> --name <slug> --spec-file <brief> [--replace <担当の id>]
   orca-launch --stop <dispatch_id>
 
---stop は orca-launch で立てた worker を止めて端末を閉じる。worker_done を送ったあとの worker にも使う。orca-launch は端末を自分で作って
-worker-start --terminal で渡すので、Orca はその端末を外のもの（worker-show の terminalResource.ownershipState が external）と見て、
-worker-stop でも worker_done のあとの自動の片付け（worker-release）でも閉じない。worker-stop は、動いている worker には
-stop_unknown（The worker terminal is external）を、報告を済ませた worker には alreadySettled・processAction none を返す。
-どちらでも、外の端末ならその Dispatch の端末を terminal close で閉じる（端末がもう無い terminal_handle_stale は閉じたものとして扱う）。
-worker-stop が processAction closed_agent_terminal を返したら Orca が閉じたので閉じない。外の端末でないもの（orchestration dispatch で
-渡した端末・Orca が持つ端末）と、同じ Run で同じ端末に済んでいない別の Dispatch があるもの（続きの Dispatch が同じ端末に来る）も閉じず、
-closed: false と理由を出して 0 で終える。stop_unknown のうち The recorded worker process is exited などは、Orca が端末を生きていないと
-見た返事で、止めたと言えないので 1 で終える。
-
---lead は仕事（streams[]）の担当を立てる（t159）。表示名とチャットの題を「<形の頭>｜<仕事の題>」にし（頭は names.ts の NAME_HEAD を仕事の form で引く）、
-窓口の子の worktree（new-child）に立て、帳簿の owners[] にそのまま書ける担当の行（session か terminal と、受け取り worker）を出す。
-担当の既定は一緒に作る仕事なら agy（Gemini 4 Carbon）、任せる仕事なら Claude。チャットか端末かは Orca が決めるので、
-行にはチャットなら session、端末なら端末の handle（terminal）を書く（endpoint_of）。agy では Gemini のモデルだけを使う（R108。判定は claude/bin/agy_launch.py の pin_gemini）。
-形の無い仕事・見張る仕事・開いた担当がいる仕事には立てない。担当の形を手で打つと、帳簿の形と食い違う（2026-11-25 の整理のあと、
-任せる仕事に「一緒に｜」の担当がいた）。
---replace <今の担当の id> で立て直すときは、新しい担当のターンが始まったのを確かめてから（worker の turnStarted と同じ見方で、Enter は送り直さない）、
-旧担当の今の Dispatch を worker-release（報告を済ませていなければ worker-stop）し、旧担当の居場所の worktree を消す。前は帳簿の行を done にして
-出すだけで、旧担当と居場所が残り、深田さんが「古いほうのworker消して欲しい」と頼んでいた（2026-12-06〜12-11 に 4 案件で 5 件）。
-居場所に追跡されていない・変更されたファイル（HANDOFF などの引き継ぎ）や作り直せない無視されたファイルが残っていれば消さずに止め、何が残ったかを出す
-（判定は worktree-sweep の leftovers）。新しい担当が始まらなかったときは旧担当を残す。どちらも担当の行と replaced の行は出し、窓口はそのまま書く。
---cockpit-task は、タスクの仕事に形が無い・見張る仕事なら断る。一緒に作る仕事は担当が --run を付けて立てるときだけ通し、窓口が直接立てるのは断る
-（一緒に作る仕事の作業は担当のチャットで深田さんと進める。R145）。操縦席のある窓口（今のディレクトリから上に .orca/cockpit.json がある）からは、
---run を付けない --title だけの起動を断る（帳簿のタスクに結ばない worker は、帳簿と Orca が食い違う元になる）。
-
---cockpit-task は操縦席（<root>/.orca/cockpit.json）のタスクから、題（タスクの題）・comment（「<仕事の題> › <タスク id>｜worker が作業中」）・
-親の worktree（仕事の担当の worktree、担当がいなければ窓口の worktree）を決め、そのタスクを持つ依頼の済の条件と、依頼に結んだ深田さんの発言の原文
-（.orca/cockpit/utterances.jsonl の全文。新しい順に上限まで）を brief の末尾に足して渡す。窓口が brief に要約し直すと細部が落ちるため。
-cockpit.json は読むだけで書かない（受け取りの runId・taskId は窓口が cockpit-write で書く）。root を省くと、今のディレクトリから上に
-.orca/cockpit.json を探し、無ければ git の本線（リポジトリのルート）を使う。
-
-worker は仕事の形や --cockpit-task の有無によらず既定で codex（GPT-6.3 Astra）。担当も worker も --agent・--model の指定が優先される（R294）。
-既定のモデルは agent が決まってから引く。DB・dev サーバー・ブラウザ・録画の検証も指定は不要。--settings は Claude Code 専用。
-どの worker にも hook が見分けるための ORCA_WORKER=1 を渡す。担当（--lead）には付けない。
-受け取りの JSON の agent に、立てた agent を出す。
-
-claude は CLAUDE_CONFIG_DIR（Orca で今選ばれている席。読めなければ呼んだ側の値）・--model opus・--settings $ORCA_WORKER_SETTINGS で起動し
-（選んだ設定の絶対パスを、claude/bin の入口が読む子プロセスの $ORCA_WORKER_SETTINGS にも渡す）。
-呼んだ側の値をそのまま渡さないのは、席を切り替えた直後でまだ古い席で動いている担当から立てたとき、worker が上限の席で起動するのを避けるため。
-codex（worker の既定）は --model gpt-6.3-astra --sandbox danger-full-access --ask-for-approval never で起動する。
-Playwright と PostgreSQL を直接起動できるよう sandbox を外し（R301）、操作の検査は Codex の hook に任せる（R288）。
-リポジトリのルートの信頼と chrome-devtools MCP の設定を -c で渡す。本線の worktree には立てない。
-agy（--agent antigravity）は担当と同じ Gemini のモデルで、Orca が担当を起こす形（--dangerously-skip-permissions）で起動し、worktree の信頼を
-保存しない --settings で渡す。Gemini 以外のモデルは何も起こさずに断る（R108）。codex と agy は Orca のシステムの既定のログインで動き、席は読まない。
-確認の画面（その席で初めて開く作業場所の「フォルダを信頼するか」・席で一度だけ出る「auto mode を既定にするか」・ログインの画面など）で
-止まったら、Task を渡さずに止め、どの席で何の画面かと画面の最後の行を出す（渡すと指示の文字が「No, exit」を選ぶことがある）。
-信頼を設定ファイル（.claude.json）に先に書くことはしない。
-動いている claude も同じファイルを書き換え、排他の手段が無いので、競合するとほかの項目の更新を消す。
-Orca のサイドバーにいつも同じ形で出るよう、端末の題と worker の作業場所の表示名を「作業｜<短い題>」に、状態を in-progress にする
-（頭に仕事の形を付ける決まり。担当の「一緒に｜」「任せる｜」は --lead が仕事の形から付ける。呼んだ側と同じ作業場所に立てるときは、その作業場所の表示は変えない）。
-頭の語も含めて上限の字数を超える名前は、何も起こさずに断る（勝手に切ると何の仕事か読めなくなり、起こしてから気づくより打ち直すほうが安い）。
-頭の語と上限の値は操縦席の names.ts の WORKER_HEAD・NAME_MAX から読み、ここに写しを持たない（文書の置き場所は worktree-flow skill の references/sidebar.md）。
-worker の作業場所に親が無ければ、立てる人の作業場所（ORCA_WORKTREE_ID）を親にする。親があればそのまま使う。
-brief の先頭には、どの worker にも渡す決まり（WORKER_RULES のファイル）を足す。brief に既に入っていれば足さない。
-
-worker-start が ready を返しても、ターンが始まったとは限らない。orca-launch が作った端末の claude を Orca は見分けられないことがあり、
-そのとき受け取りの turnStart は unsupported で、送信を確かめていない（2026-12-06 に 2 本が brief を入力欄に入れたまま 2 時間止まった）。
-turnStart が observed などでなければ、worker-show の liveness が live で activity が working か waiting になる（claude・codex・agy の
-Orca の hook がターンの中で状態を送る。codex と agy は 2026-12-12 に端末で、ターンの中で working、終わると done になるのを確かめた）のを TURN_WAIT 秒待ち、来なければ Enter を 1 回だけ送り直してもう一度待つ。live だけでは見ない。起動した claude は SessionStart で
-状態 done を送るので、brief が入力欄に残っていても live になる（2026-12-12 に 2 本が live・done のまま 3 時間半止まり、ここが始まったと見ていた）。それでも来なければ、受け取りに turnStarted: false を付けて 1 で終える。
-Orca が Enter を控えた（画面に確認が出た・端末に人が打った）ときは worker-start が outcome_unknown で失敗するので、Enter は送らない。
-worker-start が何もせずに断ったとき（effectsApplied: false）は、起こした端末を閉じる。
+worker は ORCA_WORKER=1 と agent ごとの設定を付けた端末を作り、入力待ちを確かめてから Task を渡す。
+起動の既定は --help と claude/bin/agent_models.py を参照。--agent と --model の指定を優先する（R294）。
+Claude は Orca の席を読み、Codex は子の worktree で専用の Chrome を使い（R288・R301）、agy は Gemini に限る（R108）。
+操縦席の窓口は --cockpit-task で依頼の済の条件と発言を渡す。一緒に作る仕事の worker は担当が立てる（R145）。
+--lead は Orca に起動を任せ、帳簿に書く行を出す。--replace は新しい担当の開始を確かめてから旧担当を片付ける。
+--stop は worker を止め、ほかの Dispatch が使っていない外部端末を閉じる。操縦席の帳簿には書き込まない。
 """
 
 import argparse
-import importlib.util
 import json
 import os
 import re
@@ -84,25 +23,20 @@ import subprocess
 import sys
 import tempfile
 import time
-from importlib.machinery import SourceFileLoader
+from dataclasses import dataclass
+from typing import Callable, Optional
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "claude", "bin"))
+HERE = os.path.dirname(os.path.realpath(__file__))
+ROOT = os.path.join(HERE, "..")
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(ROOT, "claude", "bin"))
+import agent_models as models  # noqa: E402
 import agy_launch  # noqa: E402
+import replace_lead  # noqa: E402
+from launch_runtime import SETTLED, TURN_SEEN, TURN_WAIT, load_tool, orca, repo_main, turn_started  # noqa: E402
 
-def _load(name):
-    loader = SourceFileLoader(name.replace("-", "_"), os.path.join(os.path.dirname(os.path.realpath(__file__)), name))
-    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(mod)
-    return mod
-
-
-sw = _load("stallwatch")
-sweep = _load("worktree-sweep")
-
+sw = load_tool("stallwatch")
 WAIT_MS = 90000
-LEAD_MODEL = "claude-opus-5-6"
-CARBON_MODEL = "gemini-4-carbon-high"
-WORKER_MODEL = {"claude": "opus", "codex": "gpt-6.3-astra", "antigravity": CARBON_MODEL}
 # -a never では画面を開くところで MCP の承認が止まる。worker の Chrome だけを使い捨てにし、
 # 操作・観察・録画に使う道具に限って許可する。ファイルのアップロードや任意の JS 実行は含めない。
 CHROME_TOOLS = [
@@ -112,7 +46,6 @@ CHROME_TOOLS = [
 ]
 CHROME_ARGS = ["--yes", "chrome-devtools-mcp@1.16.0", "--headless", "--isolated", "--redactNetworkHeaders",
                "--no-file-navigations", "--no-javascript-evaluation", "--no-source-maps", "--no-usage-statistics"]
-ROOT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")
 NAMES_TS = os.path.join(ROOT, "orca", "plugins", "cockpit", "src", "names.ts")
 # どの worker にも渡す決まりの文言の置き場所。文言はここだけが持ち、brief に人が手で書かない。
 WORKER_RULES = os.path.join(ROOT, "claude", "skills", "worktree-flow", "references", "worker-rules.md")
@@ -140,17 +73,6 @@ def form_heads():
     return heads
 
 
-def orca(*args):
-    r = subprocess.run([os.environ.get("ORCA_CLI_COMMAND") or "orca", *args, "--json"], capture_output=True, text=True)
-    try:
-        d = json.loads(r.stdout)
-    except ValueError:
-        d = {}
-    if not d.get("ok"):
-        sys.stderr.write(r.stdout + r.stderr)
-    return d
-
-
 def seat():
     """Orca で今選ばれている Claude の席の (置き場所, メールアドレス)。システムの既定のログインなら置き場所は None。
     Orca が読めなければ呼んだ側の CLAUDE_CONFIG_DIR。"""
@@ -161,13 +83,13 @@ def seat():
     return hit.get("home"), hit.get("email")
 
 
-def stopped_at(handle, home, email, why, agent="claude"):
+def stopped_at(handle, home, email, why, agent):
     """確認の画面か入力待ちにならずに止まった端末の、席（claude だけ）・画面の名前・画面の最後の行。"""
     lines = sw.screen_tail(handle)
     name = sw.startup_screen(lines) or why
     where = email or (os.path.basename(os.path.dirname(home)) if home else "システムの既定のログイン")
     tail = "\n".join("  | " + l for l in lines[-8:])
-    who = "席 %s の端末" % where if agent == "claude" else "%s の端末" % agent
+    who = "席 %s の端末" % where if AGENTS[agent].reads_seat else "%s の端末" % agent
     return "%s %s が「%s」で止まっている%s" % (who, handle, name, "\n" + tail if tail else "")
 
 
@@ -189,37 +111,91 @@ def codex_model_given(extra):
     return any(x in ("-m", "--model") or x.startswith(("-m=", "--model=")) for x in extra)
 
 
-def command(a, home, path=None):
+def codex_args(a, path, place):
+    argv = ["codex", *([] if codex_model_given(a.extra) else ["--model", a.model]),
+            "--sandbox", "danger-full-access", "--ask-for-approval", "never"]
+    if place:
+        # 信頼は起動時に渡す。画面で答えると Codex が config.toml の nix の symlink を普通のファイルに替えてしまう。
+        _, common = place
+        argv += ["-c", "projects={%s={trust_level=\"trusted\"}}" % json.dumps(os.path.dirname(common))]
+    # npx が worktree の .npmrc や node_modules を拾わないよう、起動場所を固定する。
+    argv += ["-c", 'mcp_servers.chrome-devtools={command="npx",cwd="/",args=%s,enabled_tools=%s,default_tools_approval_mode="approve"}'
+             % (json.dumps(CHROME_ARGS), json.dumps(CHROME_TOOLS))]
+    return argv
+
+
+def agy_args(a, path, place):
+    # worktree の信頼を settings.json に保存せず、この起動だけに渡す。
+    trust = ["--settings", json.dumps({"trustedWorkspaces": [path]})] if path else []
+    return ["agy", "--model", a.model, "--dangerously-skip-permissions", *trust]
+
+
+def claude_args(a, path, place):
+    return ["claude", "--model", a.model]
+
+
+def check_gemini(model, extra):
+    # -- のあとの -model も含め、端末を起こす前に確かめる（R108）。
+    agy_launch.pin_gemini(["agy", "--model", model, *extra])
+
+
+@dataclass(frozen=True)
+class Agent:
+    models: dict
+    worker_args: Callable
+    check_model: Optional[Callable] = None
+    reads_seat: bool = False
+    refuses_main: bool = False
+    accepts_settings: bool = False
+
+
+AGENTS = {
+    "claude": Agent(models.CLAUDE, claude_args, reads_seat=True, accepts_settings=True),
+    "codex": Agent(models.CODEX, codex_args, refuses_main=True),
+    "antigravity": Agent(models.ANTIGRAVITY, agy_args, check_model=check_gemini),
+}
+
+
+def select_agent(a, role):
+    """役割で agent を決めてから、その agent のモデルと引数を確かめる。担当は Orca に直接渡す。"""
+    given = a.agent
+    a.agent = given or models.DEFAULT_AGENT[role]
+    agent = AGENTS[a.agent]
+    if role not in agent.models:
+        allowed = " か ".join(name for name, spec in AGENTS.items() if role in spec.models)
+        sys.exit("orca-launch: --lead の --agent は " + allowed)
+    if role == "worker" and a.settings is not None and not agent.accepts_settings:
+        sys.exit("orca-launch: --settings は Claude Code 専用。%s の worker には --settings を付けない。検証も既定の %s で立てる"
+                 % (given or "既定の " + a.agent, models.DEFAULT_AGENT["worker"]))
+    a.model = a.model or agent.models[role]
+    if agent.check_model:
+        try:
+            agent.check_model(a.model, a.extra if role == "worker" else [])
+        except ValueError as e:
+            sys.exit("orca-launch: %s" % e)
+    return agent
+
+
+def model_help():
+    def defaults(role):
+        return "、".join("%s が %s" % (name, spec.models[role])
+                        for name, spec in AGENTS.items() if role in spec.models)
+    return ("worker の既定は %s。一緒に作る仕事の担当は %s。任せる仕事の担当は %s。agy は Gemini 以外を断る"
+            % (defaults("worker"), defaults("cowork"), defaults("delegate")))
+
+
+def command(a, home, path, place):
+    agent = AGENTS[a.agent]
     env = ["env", "ORCA_WORKER=1"]
-    if a.agent == "codex":
-        argv = ["codex", *([] if codex_model_given(a.extra) else ["--model", a.model]),
-                "--sandbox", "danger-full-access", "--ask-for-approval", "never"]
-        place = git_place(path) if path else None
-        if place:
-            _, common = place
-            # 信頼はリポジトリのルートに付き、codex は信頼の画面の答えを config.toml に書く。config.toml は nix の symlink なので、
-            # 画面で答えると symlink を普通のファイルに置き換える。起動のたびに引数で渡す（2026-12-12、--sandbox を渡しても画面が出た）
-            argv += ["-c", "projects={%s={trust_level=\"trusted\"}}" % json.dumps(os.path.dirname(common))]
-        # npx が worktree の .npmrc や node_modules を拾わないよう、起動場所を固定する。
-        argv += ["-c", 'mcp_servers.chrome-devtools={command="npx",cwd="/",args=%s,enabled_tools=%s,default_tools_approval_mode="approve"}'
-                 % (json.dumps(CHROME_ARGS), json.dumps(CHROME_TOOLS))]
-        argv += a.extra
-    elif a.agent == "antigravity":
-        # 担当と同じく、Orca が agy を起こすときの形で起こす（許可の確認は出ず、危険な操作は agy の hook が止める）。モデルは Gemini だけ（R108）。
-        # agy は worktree ごとに「信頼するか」を聞き、答えを settings.json に貯める。--settings はその起動だけで保存しない
-        trust = ["--settings", json.dumps({"trustedWorkspaces": [path]})] if path else []
-        argv = agy_launch.pin_gemini(["agy", "--model", a.model, "--dangerously-skip-permissions", *trust, *a.extra])
-    else:
-        argv = ["claude", "--model", a.model]
-        if home:
-            env.append("CLAUDE_CONFIG_DIR=" + home)
-        settings = worker_settings(a)
-        if settings:
-            argv += ["--settings", settings]
-            # sandbox の外で動く claude/bin の入口は、このファイルから denyRead を読む
-            env.append("ORCA_WORKER_SETTINGS=" + settings)
-        argv += a.extra
-    return shlex.join(env + argv)
+    argv = agent.worker_args(a, path, place)
+    if home:
+        env.append("CLAUDE_CONFIG_DIR=" + home)
+    settings = worker_settings(a) if agent.accepts_settings else None
+    if settings:
+        # sandbox の外で動く claude/bin の入口は、このファイルから denyRead を読む。
+        env.append("ORCA_WORKER_SETTINGS=" + settings)
+        argv += ["--settings", settings]
+    return shlex.join(env + argv + a.extra)
 
 
 def own_cockpit():
@@ -241,13 +217,6 @@ def cockpit_root(given):
     if here:
         return here
     return repo_main()
-
-
-def repo_main(path=None):
-    """path（省くと今のディレクトリ）のリポジトリの本線（ルート）のパス。読めなければ None。"""
-    r = subprocess.run(["git", *(["-C", path] if path else []), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-                       capture_output=True, text=True)
-    return os.path.dirname(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else None
 
 
 CHAT_HANDLE = "orca_session_id:"
@@ -411,20 +380,6 @@ def endpoint_of(dispatch, tries=15):
     return {}
 
 
-def lead_model(a, form):
-    """担当のモデル。Claude は既定 LEAD_MODEL、agy は cowork なら Carbon を使い、Gemini 以外は断る（R108）。"""
-    if a.agent == "claude":
-        return a.model or LEAD_MODEL
-    if a.agent != "antigravity":
-        sys.exit("orca-launch: --lead の --agent は claude か antigravity")
-    model = a.model or (CARBON_MODEL if form == "cowork" else agy_launch.DEFAULT_MODEL)
-    try:
-        args = agy_launch.pin_gemini(["agy", "--model", model])
-    except ValueError as e:
-        sys.exit("orca-launch: %s" % e)
-    return args[args.index("--model") + 1]
-
-
 def start_lead(a):
     """仕事の担当を立て、帳簿の owners[] に書く担当の行を出す。"""
     root = cockpit_root(a.cockpit_root)
@@ -442,16 +397,10 @@ def start_lead(a):
         sys.exit("orca-launch: 仕事 %s は%s。担当を立てる前に仕事の形（delegate か cowork）を cockpit-write で決める"
                  % (a.lead, "見張る仕事で、担当を置かない" if form == "watch" else "形（form）が決まっていない"))
     owners = c.get("owners") or []
-    have = next((o for o in owners if o.get("stream") == a.lead and o.get("state") != "done"), None)
-    if have and have.get("id") != a.replace:
-        sys.exit("orca-launch: 仕事 %s には担当 %s がいる。続きは orca orchestration send --to dispatch:<担当の今の Dispatch> で渡す"
-                 "（立て直すなら --replace %s を付け、出た 2 行を同じ書き込みで書く）" % (a.lead, have.get("id"), have.get("id")))
-    if a.replace and not have:
-        sys.exit("orca-launch: 仕事 %s に開いた担当 %s がいない（--replace は今の担当を立て直すときだけ）" % (a.lead, a.replace))
+    have = replace_lead.check_owner(owners, a.lead, a.replace)
     if not a.name or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", a.name):
         sys.exit("orca-launch: --lead には --name <英小文字・数字・- の slug> が要る（担当の worktree の名前。例 backlog-lead）")
-    a.agent = a.agent or ("antigravity" if form == "cowork" else "claude")
-    model = lead_model(a, form)
+    select_agent(a, form)
     _, limit = name_rule()
     name = "%s｜%s" % (form_heads()[form], s.get("title") or a.lead)
     if len(name) > limit:
@@ -459,7 +408,7 @@ def start_lead(a):
     # 旧担当の居場所は、新しい担当を立てる前に引く（話し相手の session か端末から Orca に問い合わせる）
     old_wt = owner_worktree(c, a.lead) if have else None
     started = orca("orchestration", "worker-start", "--spec-file", a.spec_file, "--worktree", "new-child", "--name", a.name,
-                   "--display-name", name, "--agent", a.agent, "--model", model, "--keep-open", "--task-title", name)
+                   "--display-name", name, "--agent", a.agent, "--model", a.model, "--keep-open", "--task-title", name)
     r = started.get("result") or {}
     if not started.get("ok") or not r.get("runId") or not r.get("taskId"):
         sys.exit("orca-launch: 担当を立てられなかった%s" % ("。旧担当 %s はそのまま" % have["id"] if have else ""))
@@ -471,10 +420,7 @@ def start_lead(a):
     problems = []
     if have:
         out["replaced"] = {**as_written(have), "state": "done"}
-        # 旧担当を片付けてよいのは新しい担当が動き出したと見えたときだけ。queued（Orca が預かった）と failed（落ちたのかもしれない）は数えない
-        began = r.get("turnStart") in ("observed", "permission") or \
-            bool(r.get("dispatchId") and turn_started(r["dispatchId"], LEAD_TURN_WAIT, done=("succeeded",)))
-        out["retired"], problem = retire(out["replaced"], old_wt, root, began)
+        out["retired"], problem = replace_lead.finish(out["replaced"], old_wt, root, r)
         problems += [problem] if problem else []
     if form != s.get("form"):
         # 書く道具は仕事の行を丸ごと置き換えるので、今の行に形だけを変えたものを出す。
@@ -486,124 +432,6 @@ def start_lead(a):
     if problems:
         sys.exit("\n".join("orca-launch: " + p for p in problems))
     sys.exit(0)
-
-
-def current_dispatch(run, task):
-    """担当の記録（run_id と最初の Task）から今の Dispatch を引く。窓（orca-state.ts の currentDispatches）と同じく、Run の Task の Dispatch を
-    続き（follow_up_of）とやり直し（retry_of）で逆向きにつなぎ、最初の Task から最後の続きまでたどる。引けなければ None。
-    問い合わせが 1 つでも失敗したら None にする（続きを読み落とすと、済んだ前の Dispatch を今のものと取り違える）。"""
-    listed = orca("orchestration", "task-list", "--run", run)
-    if not listed.get("ok"):
-        return None
-    of_task, nxt = {}, {}
-    for t in (listed.get("result") or {}).get("tasks") or []:
-        shown = orca("orchestration", "dispatch-show", "--task", t.get("id"))
-        if not shown.get("ok"):
-            return None
-        d = (shown.get("result") or {}).get("dispatch") or {}
-        if not d.get("id"):
-            continue
-        of_task[t.get("id")] = d["id"]
-        up = d.get("follow_up_of_dispatch_id") or d.get("retry_of_dispatch_id")
-        if up:
-            nxt[up] = d["id"]
-    d, seen = of_task.get(task), set()
-    while d in nxt and d not in seen:
-        seen.add(d)
-        d = nxt[d]
-    return d
-
-
-def retire(old, wt, root, began):
-    """立て直した旧担当を片付ける。新しい担当のターンが始まったと確かめられたら（began）、旧担当の今の Dispatch を
-    worker-release（報告を済ませていなければ worker-stop）し、居場所の worktree を消す。居場所に git で追跡されていない・変更されたファイル
-    （HANDOFF などの引き継ぎ）や、作り直せない無視されたファイルが残っていれば消さない（2026-12-11 の minato-aidx の窓口は HANDOFF 2 本を
-    ~/drafts へ移してから消した）。返すのは (出力に足す片付けの記録, 窓口に知らせる 1 文か None)。"""
-    w = old.get("worker") or {}
-    dispatch = current_dispatch(w["run_id"], w["task_id"]) if w.get("run_id") and w.get("task_id") else w.get("dispatch_id")
-    rec = {"owner": old["id"], "dispatch": dispatch}
-    path = ((orca("worktree", "show", "--worktree", "id:" + wt).get("result") or {}).get("worktree") or {}).get("path") if wt else None
-    rec["worktree"] = path
-    main = repo_main(path) if path else None
-    shared = bool(path) and (os.path.realpath(path) in {os.path.realpath(x) for x in (root, main) if x} or wt == os.environ.get("ORCA_WORKTREE_ID"))
-    rm = "orca worktree rm --worktree %s --delete-branch" % shlex.quote("path:" + path) if path and not shared else None
-    if not began:
-        rec["kept"] = "new_lead_not_started"
-        return rec, ("新しい担当のターンが %d 秒で始まらなかったので、旧担当 %s（Dispatch %s・居場所 %s）を残した。担当の行と replaced の行は書く。"
-                     "新しい担当が動き出したら、旧担当を orca orchestration worker-release --dispatch %s（報告を済ませていなければ worker-stop）で片付け、"
-                     "%s"
-                     % (LEAD_TURN_WAIT, old["id"], dispatch or "不明", path or "不明", dispatch or "<旧担当の Dispatch>",
-                        "居場所に残ったファイルを確かめてから %s で消す" % rm if rm else "居場所は窓口か本線か自分の worktree なので消さない" if shared
-                        else "居場所は orca worktree ps で確かめる"))
-    if not dispatch:
-        rec["kept"] = "dispatch_not_found"
-        return rec, "旧担当 %s の今の Dispatch を Orca で引けなかったので、止めず、居場所 %s も消していない" % (old["id"], path or "不明")
-    shown = orca("orchestration", "worker-show", "--dispatch", dispatch)
-    state = (shown.get("result") or {}).get("state")
-    # worker-release は報告を済ませた（succeeded・failed）worker のもの。stopped・abandoned はもう止まっている
-    verb = {"succeeded": "worker-release", "failed": "worker-release", "stopped": None, "abandoned": None}.get(state, "worker-stop")
-    if not shown.get("ok") or not state:
-        rec["kept"] = "not_stopped"
-        return rec, "旧担当 %s の Dispatch %s の様子を Orca で読めなかったので、止めず、居場所 %s も消していない" % (old["id"], dispatch, path or "不明")
-    if verb:
-        said = orca("orchestration", verb, "--dispatch", dispatch)
-        rec["action"] = verb
-        # release の retained（閉じる端末が無い）・release_pending（まだ閉じていない）は 0 で終わるが、止めたとは言えない
-        if not said.get("ok") or re.search(r'"(stop_unknown|release_pending|retained)"', json.dumps(said)):
-            rec["kept"] = "not_stopped"
-            return rec, "旧担当 %s の Dispatch %s を %s で片付けられなかったので、居場所 %s を消していない（%s）" % (
-                old["id"], dispatch, verb, path or "不明", json.dumps(said.get("result") or said.get("error"), ensure_ascii=False)[:200])
-    if not path:
-        rec["kept"] = "worktree_not_found"
-        return rec, "旧担当 %s は片付けたが、居場所の worktree を Orca で引けなかったので消していない（orca worktree ps で確かめる）" % old["id"]
-    if shared:
-        rec["kept"] = "worktree_is_shared"
-        return rec, "旧担当 %s は片付けたが、居場所 %s は窓口か本線か自分の worktree なので消していない" % (old["id"], path)
-    left = sweep.leftovers(path, main)
-    rest = left.get("files", []) + left.get("dirs", []) + left.get("own", [])
-    if left.get("error"):
-        rec["kept"], rec["left"] = "inspection_failed", rest
-        return rec, "旧担当 %s は片付けたが、居場所 %s に残ったファイルを確かめられなかった（%s）ので消していない%s" % (
-            old["id"], path, left["error"], "。分かった分は %s" % "、".join(rest) if rest else "")
-    if rest:
-        rec["kept"], rec["left"] = "files_left", rest
-        return rec, "旧担当 %s は片付けたが、居場所 %s に残ったファイル（%s）があるので消していない。要るものを移してから %s で消す" % (
-            old["id"], path, "、".join(rest), rm)
-    gone = orca("worktree", "rm", "--worktree", "path:" + path, "--delete-branch")
-    if not gone.get("ok"):
-        rec["kept"] = "worktree_rm_failed"
-        return rec, "旧担当 %s は片付けたが、居場所 %s を消せなかった（%s）" % (old["id"], path, ((gone.get("error") or {}).get("message") or "理由不明")[:160])
-    rec["removed"] = True
-    outcome = (gone.get("result") or {}).get("branchDeleteOutcome")
-    if outcome:
-        rec["branch"] = outcome
-    return rec, None
-
-
-SETTLED = ("succeeded", "failed", "stopped", "abandoned")
-# worker-start の turnStart のうち、ターンが始まったと Orca が見たもの（permission はターンの中で出る確認、queued は Orca が預かって後で渡す）
-TURN_SEEN = ("observed", "permission", "queued")
-TURN_WAIT = int(os.environ.get("ORCA_LAUNCH_TURN_WAIT_S", "30"))
-# worker-show の activity（claude・codex・agy の Orca の hook が送った状態）のうち、ターンの中でしか送られないもの。
-# UserPromptSubmit・PostToolUse が working、許可を待つ PreToolUse・PermissionRequest が waiting。done は起動（SessionStart）とターンの終わり（Stop）。
-# agy も起動の直後は done で、ターンの中で working になる（2026-12-12 に端末で確かめた）。
-TURN_ACTIVITY = ("working", "waiting")
-# 担当は新しい worktree に立つので、setup の分だけ長く待つ。待ちきれなければ旧担当を残すだけで、壊れはしない
-LEAD_TURN_WAIT = int(os.environ.get("ORCA_LAUNCH_LEAD_TURN_WAIT_S", "120"))
-
-
-def turn_started(dispatch, wait=TURN_WAIT, done=SETTLED):
-    """worker のターンが始まったか。claude の hook が Orca に送った状態が、worker-show の activity に出る。
-    liveness だけでは決めない。起動した claude は SessionStart で状態 done を送り、Orca はそれを 30 分のあいだ新しい状態と見て
-    liveness を live にする（2026-12-12 の止まった 2 本は brief を入力欄に残したまま live・done で、ここが true を返した）。"""
-    end = time.time() + wait
-    while True:
-        r = orca("orchestration", "worker-show", "--dispatch", dispatch).get("result") or {}
-        if (r.get("liveness") == "live" and r.get("activity") in TURN_ACTIVITY) or r.get("state") in done:
-            return True
-        if time.time() >= end:
-            return False
-        time.sleep(2)
 
 
 def stop_worker(dispatch):
@@ -656,11 +484,10 @@ def main():
     ap.add_argument("--cockpit-root", help="操縦席のあるワークスペースの root（省くと探す）")
     ap.add_argument("--spec-file", help="brief のファイル（--stop のほかは要る）")
     ap.add_argument("--task-title")
-    ap.add_argument("--agent", choices=("claude", "codex", "antigravity"),
-                    help="worker は既定で codex。--lead の既定は一緒に作る仕事なら antigravity、任せる仕事なら claude")
-    ap.add_argument("--model", help="worker の既定は codex が %s、claude が opus、antigravity が %s。担当は claude が %s、"
-                    "antigravity は一緒に作る仕事が %s、任せる仕事が %s。agy は Gemini 以外を断る"
-                    % (WORKER_MODEL["codex"], CARBON_MODEL, LEAD_MODEL, CARBON_MODEL, agy_launch.DEFAULT_MODEL))
+    ap.add_argument("--agent", choices=tuple(AGENTS),
+                    help="worker は既定で %(worker)s。--lead の既定は一緒に作る仕事なら %(cowork)s、任せる仕事なら %(delegate)s"
+                    % models.DEFAULT_AGENT)
+    ap.add_argument("--model", help=model_help())
     ap.add_argument("--settings", help="明示した claude の worker 専用（既定は $ORCA_WORKER_SETTINGS）。codex での検証には付けない")
     ap.add_argument("--keep-open", action="store_true")
     ap.add_argument("--run")
@@ -682,17 +509,7 @@ def main():
                  "タスクが無ければ、先に仕事の形を決めてタスクを cockpit-write で書く")
     plan = cockpit_plan(a) if a.cockpit_task else None
     default_agent = not a.agent
-    a.agent = a.agent or "codex"
-    a.model = a.model or WORKER_MODEL[a.agent]
-    if a.settings is not None and a.agent != "claude":
-        sys.exit("orca-launch: --settings は Claude Code 専用。%s の worker には --settings を付けない。検証も既定の codex で立てる"
-                 % ("既定の codex" if default_agent else a.agent))
-    if a.agent == "antigravity":
-        # Gemini 以外のモデルは、端末を起こす前に断る
-        try:
-            agy_launch.pin_gemini(["agy", "--model", a.model, *a.extra])
-        except ValueError as e:
-            sys.exit("orca-launch: %s" % e)
+    agent = select_agent(a, "worker")
     if plan:
         a.title = a.title or plan["title"]
     if not a.title:
@@ -707,11 +524,11 @@ def main():
     wt = (orca("worktree", "show", "--worktree", a.worktree).get("result") or {}).get("worktree") or {}
     if not wt.get("path"):
         sys.exit("orca-launch: worktree %s が Orca に無い" % a.worktree)
-    place = git_place(wt["path"]) if a.agent == "codex" else None
+    place = git_place(wt["path"]) if agent.refuses_main else None
     if place and place[0] == place[1]:
         # gitdir が共有の .git と同じなら本線。worker の作業場所は子の worktree に分ける。
-        sys.exit("orca-launch: codex の worker は本線（%s）には立てない。orca worktree create で子の worktree を作って立てる%s"
-                 % (wt["path"], "（--agent を省くと worker は既定で codex）" if default_agent else ""))
+        sys.exit("orca-launch: %s の worker は本線（%s）には立てない。orca worktree create で子の worktree を作って立てる%s"
+                 % (a.agent, wt["path"], "（--agent を省くと worker は既定で %s）" % a.agent if default_agent else ""))
     caller = os.environ.get("ORCA_WORKTREE_ID")
     if wt.get("id") and wt["id"] != caller:
         # 親は、操縦席のタスクなら仕事の担当（いなければ窓口）。ほかは作ったときの記録を使い、無ければ立てる人の作業場所
@@ -725,8 +542,8 @@ def main():
             meta = []
             sys.stderr.write("orca-launch: worktree %s に親が無く、立てる人の作業場所も分からないので、親を付けていない\n" % a.worktree)
         orca("worktree", "set", "--worktree", a.worktree, "--display-name", name, "--workspace-status", "in-progress", *meta)
-    home, email = seat() if a.agent == "claude" else (None, None)
-    created = orca("terminal", "create", "--worktree", a.worktree, "--title", name, "--command", command(a, home, wt["path"]))
+    home, email = seat() if agent.reads_seat else (None, None)
+    created = orca("terminal", "create", "--worktree", a.worktree, "--title", name, "--command", command(a, home, wt["path"], place))
     handle = ((created.get("result") or {}).get("terminal") or {}).get("handle")
     if not handle:
         sys.exit("orca-launch: 端末を作れなかった")
@@ -743,7 +560,7 @@ def main():
         sys.exit("orca-launch: %s ので Task を渡していない。端末で答えてから %s で渡す（渡さないなら orca terminal close --terminal %s で閉じる）"
                  % (stopped_at(handle, home, email, why, a.agent), retry, handle))
     # 席を読んでから端末ができるまでに席が切り替わると、この端末は古い席で起きている。Task を渡す前に閉じて打ち直させる。
-    if a.agent == "claude" and seat()[0] != home:
+    if agent.reads_seat and seat()[0] != home:
         orca("terminal", "close", "--terminal", handle)
         sys.exit("orca-launch: 起動の途中で Claude の席が切り替わったので、Task を渡さずに端末を閉じた。同じ orca-launch を打ち直す")
 

@@ -64,7 +64,7 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
 ## brief の書き方
 - 会話で方針を固めたタスクは、出た文脈・決定事項を brief に圧縮して渡す。brief の質がそのまま引き継ぎの質になるので、目的・制約・決定済み事項・期待する出力をすべて書く。人間に直接引き継ぐ worker は、`--activate` と `terminal switch` でカードとターミナルを人間の画面に出して「続きはこの worker と」と伝える（その worker は見張らない）
 - 所有の 1 文: Medurance が長く保守するリポジトリでは、brief に「あなたがこのコードの所有者で、長く保守する。重複や崩れた構造は直してよい。直したものは PR 本文に全部並べる」の 1 文を入れる。顧客が差分を小さく保ちたい案件（顧客がレビューする・顧客のリポジトリに出す・契約や運用で差分の大きさが縛られている）では入れない。迷ったら入れない
-  - 元は Anthropic のガイド（Prompting Claude Fable 5.2 の「Say who owns the code」）。Fable 5.2 の測定で、重複の統合が 10% 未満から約 75% に上がり、出力のトークンが 70〜80% 増えた。Opus での効果量は測っていない
+  - 元は Anthropic のガイド（Prompting Claude Fable 5.2 の「Say who owns the code」）。Fable 5.2 の測定で、重複の統合が 10% 未満から約 75% に上がり、出力のトークンが 70〜80% 増えた。Opus での効果量は測っていない <!-- model-history: ガイドが効果量を測定したモデル -->
   - 入れた worker の PR は、頼んだ変更と所有として直したものを分けて読む。直したものが PR 本文に並んでいなければ差し戻す
 - Orca のプラグイン（`orca/plugins/<name>/` など）を触る worker の brief には、下の「Orca のプラグインを触る worker」の決まりを書く
 

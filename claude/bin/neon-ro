@@ -24,9 +24,9 @@ import sys
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
 import agy_launch  # noqa: E402
+from agent_models import AGY_DEFAULT as MODEL  # noqa: E402
 from sandbox_tmp import open_dir_nofollow, read_file as read_prompt, write_file  # noqa: E402
 
-MODEL = "gemini-4-neon-high"
 PRINT_TIMEOUT = "15m"
 KILL_AFTER = 16 * 60
 

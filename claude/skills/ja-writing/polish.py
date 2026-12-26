@@ -34,8 +34,8 @@ sys.path.insert(0, str(CLAUDE_DIR / "bin"))
 import agy_launch  # noqa: E402
 import ja_rules  # noqa: E402
 import ja_yomiyasu  # noqa: E402
+from agent_models import AGY_DEFAULT as MODEL  # noqa: E402
 
-MODEL = "gemini-4-neon-high"
 PRINT_TIMEOUT = "4m"
 KILL_AFTER = 300
 MAX_CHARS = 200000

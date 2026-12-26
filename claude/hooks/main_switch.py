@@ -23,14 +23,16 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 
 from cockpit_records import KEEPER, append_jsonl, cockpit, iso, load_keep, locked, orca_call, orca_result, path_of, read_json, save_keep, write_json
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin"))
+from agent_models import AGY_DEFAULT  # noqa: E402
+
 # Orca の agent launch の --agent の名前。帳簿の main.agent と main-session.json の agent もこの名前で書く（write.ts の MAIN_AGENTS）
 AGENTS = ("claude", "antigravity")
-# agy では Gemini のモデルだけを使う（R108）
-AGY_MODEL = "gemini-4-neon-high"
 # 道具を打ってから PreToolUse の控えを使えるまでの猶予。許可の画面で待つ分を含める
 CLAIM_SEC = 600
 # 退いた窓口の会話を覚えておく数。退いた会話の発言の hook が、新しい窓口の記録を戻さないようにする
@@ -56,7 +58,7 @@ def main_agent(root):
 def launch_args(agent, root, prompt):
     """引き継ぎで新しい窓口を起こす orca の引数（M3）。agy も Orca のチャットで起こせる（Orca 1.4.280 で確かめた。t188）。"""
     args = ["agent", "launch", "--agent", agent, "--worktree", "path:" + root, "--surface", "chat"]
-    args += ["--model", AGY_MODEL] if agent == "antigravity" else []
+    args += ["--model", AGY_DEFAULT] if agent == "antigravity" else []
     return args + ["--prompt", prompt, "--json"]
 
 

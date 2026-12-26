@@ -22,6 +22,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from agent_models import AGY_DEFAULT as DEFAULT_MODEL  # noqa: E402
 from sandbox_tmp import worker_denied_paths  # noqa: E402
 
 # agy 1.5.3 のバイナリが読む変数のうち、動くのに要るもの（認証は HOME の ~/.gemini と keychain、アカウントは AGY_ACCOUNT）
@@ -116,7 +117,6 @@ def _exe(name):
     return path
 
 
-DEFAULT_MODEL = "gemini-4-neon-high"
 DENY_TOOLS = ["command(*)", "write_file(*)", "read_url(*)", "mcp(*)"]
 # agy_testing.FORBIDDEN と同じ語（agy_launch_test が一致を確かめる）。名指しの禁止にこれが入るなら、渡さずに止める
 CONTEXT_WORDS = re.compile(r"claude|anthropic|サブエージェント|subagent|エージェント|opus|sonnet|fable", re.I)

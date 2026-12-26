@@ -5,6 +5,8 @@ import importlib.util
 from importlib.machinery import SourceFileLoader
 import json
 import os
+from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -92,6 +94,63 @@ elif args[:2] == ["terminal", "list"]:
 '''
 
 
+# 指示文の表示名（Opus 5.6 など）とコマンドの ID の両方を読む。日本語に続く名前も拾う。
+MODEL = re.compile(r"(?<![a-z0-9])(?:claude[ -])?(opus|sonnet|haiku|fable|gpt|gemini)[ -]?(\d+(?:[.-]\d+)*)"
+                   r"(?:[ -](astra|sol|neon|carbon|pro|flash))?", re.I)
+
+
+def model_key(match):
+    family, version, name = match.groups()
+    return family.lower(), version.replace("-", "."), (name or "").lower()
+
+
+def current_models():
+    defaults = {m for agent in ol.AGENTS.values() for m in agent.models.values()}
+    defaults.update((ol.models.CLAUDE_RO, ol.models.CODEX_RO, ol.models.AGY_DEFAULT))
+    return {model_key(hit) for m in defaults if (hit := MODEL.match(m))}
+
+
+def outdated_models(path, text):
+    """既定として使われる版だけを許し、経緯や選択肢の記録は検査から外す。"""
+    if {"testdata", "tests", "fixtures"} & set(path.parts) or path.name.endswith(("_test.py", "_testing.py", ".test.ts")):
+        return
+    current = current_models()
+    section = ""
+    for n, line in enumerate(text.splitlines(), 1):
+        if path.suffix == ".md" and re.match(r"^#+ ", line):
+            section = line.lstrip("# ").strip()
+        if path.suffix == ".toml" and line.startswith("["):
+            section = line.strip()
+        if section in ("経緯", "変更履歴", "モデル一覧", "モデルの一覧",
+                       "[notice]", "[notice.model_migrations]", "[tui.model_availability_nux]"):
+            continue
+        # Claude の modelSettings は選べるモデル別の effort。既定を決める model の値は検査する。
+        if path.name == "settings.json" and re.match(r'^\s*"claude-[^"]+"\s*:\s*\{', line):
+            continue
+        if "model-history:" in line:  # 経緯が手順と同じ節にあるときは、該当する行だけに理由を添える
+            continue
+        for hit in MODEL.finditer(line):
+            family, version, name = model_key(hit)
+            if not any((family, version) == (f, v) and (not name or name == label) for f, v, label in current):
+                yield "%s:%d: %s" % (path, n, hit.group())
+
+
+class ModelDefaults(unittest.TestCase):
+    def test_current_instructions_use_current_models(self):
+        root = Path(HERE).parent
+        files = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode().split("\0")
+        problems = []
+        for name in files:
+            path = Path(name)
+            file = root / path
+            if not file.is_file() or file.is_symlink() or path.name.startswith(".env"):
+                continue
+            if path.suffix not in ("", ".py", ".sh", ".ts", ".js", ".md", ".txt", ".html", ".json", ".toml", ".yaml", ".yml"):
+                continue
+            problems.extend(outdated_models(path, file.read_text(encoding="utf-8")))
+        self.assertFalse(problems, "既定と違うモデル名が残っている\n" + "\n".join(problems))
+
+
 class LaunchTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -107,7 +166,8 @@ class LaunchTest(unittest.TestCase):
             fh.write("brief")
         # 決まりの文言はリポジトリの中から読むので、入口と読む相手を一時のリポジトリの形に写して差し替える
         repo = os.path.join(self.tmp, "repo")
-        for rel in ("bin/orca-launch", "bin/stallwatch", "bin/worktree-sweep", "orca/plugins/cockpit/src/names.ts", "claude/bin/agy_launch.py",
+        for rel in ("bin/orca-launch", "bin/launch_runtime.py", "bin/replace_lead.py", "claude/bin/agent_models.py",
+                    "bin/stallwatch", "bin/worktree-sweep", "orca/plugins/cockpit/src/names.ts", "claude/bin/agy_launch.py",
                     "claude/bin/sandbox_tmp.py"):
             os.makedirs(os.path.dirname(os.path.join(repo, rel)), exist_ok=True)
             shutil.copy(os.path.join(HERE, "..", rel), os.path.join(repo, rel))
@@ -747,7 +807,7 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         (start,) = [x for x in self.calls() if x[:2] == ["orchestration", "worker-start"]]
         self.assertEqual(start[start.index("--agent") + 1], "claude")
-        self.assertEqual(start[start.index("--model") + 1], ol.LEAD_MODEL)
+        self.assertEqual(start[start.index("--model") + 1], ol.models.OPUS)
 
     def test_gemini_lead_starts_in_a_terminal_and_writes_the_terminal(self):
         # Orca が agy を端末で開いたときは、担当の行に session ではなく端末の handle を書く。
