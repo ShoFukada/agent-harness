@@ -665,8 +665,8 @@ test('追加 27・29: 一緒に作る仕事は要対応に 1 行。返事待ち�
   })
   const asked = page(m('done'), { sel: '/ws/aoba##cowork:s2' })
   const rowOf = (h: string) => h.match(/<[^>]*data-sel="\/ws\/aoba##cowork:s2"[\s\S]*?<\/button>/)?.[0] ?? ''
-  assert.match(rowOf(asked), /<span class="kd">答える<\/span>/)
-  assert.match(asked, /data-sel="\/ws\/aoba#r5"[^>]*>\s*<span class="kd">承認・直し<\/span>/)
+  assert.match(rowOf(asked), /<span class="kd">答える<small>[a-z0-9]+<\/small><\/span>/)
+  assert.match(asked, /data-sel="\/ws\/aoba#r5"[^>]*>\s*<span class="kd">承認・直し<small>[a-z0-9]+<\/small><\/span>/)
   assert.match(text(rowOf(asked)), /入口は社内向けにも描きますか？/)
   // 返事待ちは先頭の語と 2 行目の文で言う（札を足すと同じことを 3 度言う。design-review）。担当があなたの返事を待っている行は私の番に数える（t176）。
   assert.doesNotMatch(rowOf(asked), /class="tag miss">返事待ち（あなた）</)
@@ -676,7 +676,7 @@ test('追加 27・29: 一緒に作る仕事は要対応に 1 行。返事待ち�
   assert.match(whole, /AWS 構成案 [^状]*状況 返事待ち（あなた）/)
   assert.match(whole, /返事待ち（あなた） 構成案の図と本文/)
   const calm = page(m('working'), { sel: '/ws/aoba##cowork:s2' })
-  assert.match(rowOf(calm), /<span class="kd">確認<\/span>/)
+  assert.match(rowOf(calm), /<span class="kd">確認<small>[a-z0-9]+<\/small><\/span>/)
   assert.match(text(rowOf(calm)), /共同作業中（担当は作業中）/)
   assert.doesNotMatch(rowOf(calm), /返事待ち/)
   assert.equal(tabN(asked) - tabN(calm), 1, '返事待ちだけを件数に入れる')
@@ -718,10 +718,10 @@ test('要対応の行の札は題の横に置かず（2 行に折り返した題
   assert.doesNotMatch(CSS, /\.cardrow \.tl \.tag/)
 })
 
-test('要対応の行の番号（追加 40・R67）: 一覧の行には出さず、詳細の下に小さく置く。Orca から作った行は指すタスク、一緒に作る仕事の行は仕事の id。右の列は期限だけ', () => {
+test('要対応の行の番号（追加 40・R67）: 一覧の行の種類の語の下と、詳細の下に出す（R183）。Orca から作った行は指すタスク、一緒に作る仕事の行は仕事の id。右の列は期限だけ', () => {
   const h = page(aoba())
   const list = h.slice(h.indexOf('class="wpane"'), h.indexOf('aria-label="詳細"'))
-  assert.doesNotMatch(list, /class="cid"|番号/)
+  for (const id of ['d22', 'd21', 'c4', 'r5']) assert.match(list, new RegExp(`data-sel="/ws/aoba#${id}"[^>]*>\\s*<span class="kd">[^<]+<small>${id}</small></span>`))
   for (const id of ['d22', 'd21', 'c4', 'r5']) assert.match(page(aoba(), { sel: `/ws/aoba#${id}` }), new RegExp(`<p class="rid">番号<code>${id}</code></p>`))
   assert.match(list, /data-sel="\/ws\/aoba#d22"[\s\S]*?<span class="du"><span class="due dover">期限切れ 08:00<\/span><\/span><\/button>/)
   assert.match(list, /data-sel="\/ws\/aoba#c4"[\s\S]*?<span class="du"><\/span><\/button>/, '期限の無い行は右の列を空ける')

@@ -123,12 +123,14 @@ function cardRow(b: Board, r: VRow, cur: string | undefined, now: number, closed
   const right = closed
     ? `${outcome(r.how) ? `<span class="how" title="${esc(r.how ?? '')}">${esc(outcome(r.how))}</span>` : ''}<span class="mut">${esc(nearDate(r.when, now))}${c.resolved_at_inferred ? '（推定）' : ''}</span>${c.closed_without_review ? tag('確認なしで閉じた', 'miss') : r.pending ? tag('受け取り待ち', 'wait') : ''}`
     : dueHtml(c.due, now)
-  // 右の列は期限だけにする（1 つの列に 1 種類の値。ui.md）。止まった問いの聞いてからの時間は 2 行目に回し、番号は詳細の下に置く（R67）。
+  // 右の列は期限だけにする（1 つの列に 1 種類の値。ui.md）。止まった問いの聞いてからの時間は 2 行目に回す。
+  // 番号は種類の語の下に出す。窓口が番号で呼んだときに、一覧だけでどの行か分かるようにする（R183）。
+  const id = rowId(r)
   const asked = r.agent?.ask?.from && c.since && !closed ? `・${ago(c.since, now)}前から` : ''
   const from = r.agent?.ask?.from && !c.title.endsWith('が返事を待っている') ? r.agent.ask.from : ''
   const sub = r.cleanup ? undefined : (r.agent?.ask?.from ? `${from}${asked}`.replace(/^・/, '') : undefined) ?? t?.task.title
   return cleanupRow(r, `<button type="button" class="cardrow k-${c.kind}${closed ? ' cl' : ''}${replyWait([r]) ? ' reply' : ''}" data-${closed ? 'dsel' : 'sel'}="${esc(keyOf(r))}" aria-current="${cur === keyOf(r)}">
-    <span class="kd">${leadWord(r, closed)}</span>
+    <span class="kd">${leadWord(r, closed)}${id ? `<small>${esc(id)}</small>` : ''}</span>
     <span class="tt"><span class="tl"><span class="ti">${esc(c.title)}</span></span>${subLinesHtml([markTag(mark), ...tags(r)], recOf(r), sub)}</span>
     <span class="du${closed ? ' cl' : ''}">${right}</span></button>`)
 }
