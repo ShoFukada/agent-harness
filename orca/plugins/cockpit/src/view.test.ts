@@ -332,3 +332,11 @@ test('要対応の行の ID（追加 40）: パネルの帯の頭の行に、動
   const h = html()
   assert.match(h, /data-sel="\/ws\/aoba#d21"[\s\S]*?<span class="meta"><span class="kind">[^<]+<\/span><span class="cid">番号<span class="cv">d21<\/span><\/span>/)
 })
+
+test('パネルは広い幅で 2 列、狭い幅で 1 列の指定を持ち、字の大きさの定義は 1 か所で 12px 以上', () => {
+  assert.match(CSS, /\.ck \.board\.panel \{ grid-template-columns:minmax\(0,3fr\) minmax\(0,2fr\)/)
+  assert.match(CSS, /max-width:760px\) \{ \.ck \.board, \.ck \.board\.panel \{ grid-template-columns:minmax\(0,1fr\)/)
+  const sizes = [...CSS.matchAll(/--fs-(\w+):(\d+)px/g)]
+  assert.equal(new Set(sizes.map((m) => m[1])).size, sizes.length)
+  assert.ok(sizes.every((m) => Number(m[2]) >= 12))
+})

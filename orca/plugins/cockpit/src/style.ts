@@ -7,9 +7,10 @@ export const CSS = `
   --k-inbox:#0d756c; --k-send:#6a47c9; --k-decide:#1f3a68; --k-review:#0b6e99; --k-permit:#925d00; --k-stuck:#39434d; --k-talk:#5a6b7d; --k-report:#616b73; --k-consult:#2f6f5e;
   --f-delegate:#2c56c9; --f-cowork:#925e0e; --f-watch:#0e756a; --amber:#925d00; --amber-bg:#fbf1de; --ok-bg:#e6f3ea; --run:#5fa3e6; --run-bg:#e9f3fc; --mine:#1f3a68;
   --shadow:0 1px 0 rgba(21,33,44,.06), 0 1px 2px rgba(21,33,44,.06);
-  --fs-xs:12px; --fs-s:13px; --fs-m:14px; --fs-l:16px; --fs-xl:20px; --fs-xxl:28px;
+  /* Orca のチャットの既定（本文 13px、行の高さ 20/13）に合わせる。12px 未満は使わない。 */
+  --fs-xs:12px; --fs-s:13px; --fs-m:13px; --fs-l:15px; --fs-xl:18px; --fs-xxl:26px;
   font-family:"IBM Plex Sans JP","Hiragino Sans","Hiragino Kaku Gothic ProN",-apple-system,system-ui,sans-serif;
-  font-size:var(--fs-m); line-height:1.65; font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased;
+  font-size:var(--fs-m); line-height:1.54; font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased;
   /* 和欧の間隔は文字の空白でなく組版で付ける（R85。文の空白は tighten() が除く）。 */
   text-autospace:normal;
   background:var(--bg); color:var(--ink); min-height:100vh; container-type:inline-size; }
@@ -26,7 +27,8 @@ body { margin:0; }
 .ck [hidden] { display:none !important; }
 .ck .vh { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .ck .mut { color:var(--ink3); }
-.ck .code { font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace; font-size:.92em; }
+.ck .code { font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace; font-size:max(var(--fs-xs), .92em); }
+.ck small { font-size:var(--fs-xs); }
 
 /* ── 上の帯 ── */
 .ck .top { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--rule);
@@ -44,14 +46,15 @@ body { margin:0; }
 
 /* ── 3 つの列 ── */
 .ck .board { display:grid; grid-template-columns:248px minmax(0,1fr) 360px; gap:0 20px; padding:16px 20px 80px; max-width:1560px; margin:0 auto; align-items:start; }
-.ck .board.panel { grid-template-columns:minmax(0,1fr); padding:10px 12px 72px; }
+.ck .board.panel { grid-template-columns:minmax(0,3fr) minmax(0,2fr); padding:10px 12px 72px; }
+.ck .board.panel > :not(.queue, .side) { grid-column:1 / -1; }
 .ck .paneswitch { display:none; gap:4px; flex:1 1 auto; min-width:0; }
 .ck .paneswitch button { flex:1 1 auto; white-space:nowrap; border:1px solid var(--ink3); background:none; border-radius:7px; padding:4px 8px; font-size:var(--fs-s); font-weight:600; color:var(--ink2); }
 .ck .paneswitch button[aria-selected="true"] { background:var(--ink); color:var(--surface); border-color:var(--ink); }
 .ck .paneswitch b { color:inherit; }
 .ck.pnl details.more summary { color:var(--focus); font-weight:400; }
 @container (max-width:1180px) { .ck .board { grid-template-columns:200px minmax(0,1fr); } .ck .board .side { grid-column:2; } }
-@container (max-width:760px) { .ck .board { grid-template-columns:minmax(0,1fr); padding:10px 12px 72px; } .ck .board .side { grid-column:auto; }
+@container (max-width:760px) { .ck .board, .ck .board.panel { grid-template-columns:minmax(0,1fr); padding:10px 12px 72px; } .ck .board .side { grid-column:auto; }
   /* 狭い幅では、合計を兼ねる「私の番 n」の切り替えと合図を 1 段に並べる（操作の段を重ねない。初見 2 巡目 1）。 */
   .ck .top { padding:8px 12px; gap:6px 10px; } .ck .tally { display:none; }
   .ck .paneswitch { display:flex; }
@@ -97,8 +100,10 @@ body { margin:0; }
 .ck .strips { display:grid; margin:8px 0; min-width:0; border-block:1px solid var(--rule); }
 /* 票は地の上に線で区切って並べ、開いた票だけ面の色で浮かせる（白い箱を並べない。追加 22）。 */
 .ck .strip[aria-expanded="true"] { background:var(--surface); }
-@container (max-width:520px) { .ck .lane { grid-template-columns:minmax(0,1fr); } .ck .when { text-align:left; padding:10px 0 0; } .ck .when::after { display:none; }
-  .ck .when small { display:inline; margin-left:6px; } .ck .now-line { grid-template-columns:auto minmax(0,1fr); }
+/* 幅の無いパネルと、2 列に分けたばかりの幅では、区分の見出しを票の上に置き、票の幅を残す。 */
+@container (max-width:520px) or ((min-width:761px) and (max-width:900px)) { .ck .lane { grid-template-columns:minmax(0,1fr); } .ck .when { text-align:left; padding:10px 0 0; } .ck .when::after { display:none; }
+  .ck .when small { display:inline; margin-left:6px; } .ck .now-line { grid-template-columns:auto minmax(0,1fr); } }
+@container (max-width:520px) {
   /* 狭い幅で案件名と仕事の名前が並ぶと、どちらも数文字に削られるので、案件名があるときは仕事の名前を出さない。 */
   .ck .strip .meta .ws ~ .jobname { display:none; } .ck .strip .ws { max-width:none; }
   .ck .flag.live, .ck .acts .hint { display:none; } }
@@ -122,7 +127,7 @@ body { margin:0; }
 .ck .strip[aria-expanded="true"] { box-shadow:inset 3px 0 0 var(--focus); }
 .ck .strip.hot { --hotline:var(--hot); }
 .ck .strip .head { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:0 12px; width:100%; text-align:left; border:0; background:none; padding:8px 16px; }
-.ck .sp > .pt + .pt { margin-left:.9em; }
+.ck .sp > .pt:not(:last-child) { margin-right:.9em; }
 .ck .pl { font-weight:600; color:var(--ink2); margin-right:.6em; }
 /* 種類・案件・仕事は 1 行に固定し、長い仕事の名前は末尾を省く（題の書き出しの位置をそろえる）。 */
 .ck .strip .meta { display:flex; flex-wrap:nowrap; align-items:center; gap:4px 8px; font-size:var(--fs-xs); color:var(--ink3); min-width:0; white-space:nowrap; overflow:hidden; }
@@ -209,6 +214,7 @@ body { margin:0; }
 /* ── 右の列: 案件の今・話し中・顧客待ち・報告・片付いた ── */
 /* 右の列は区切り線で区分を分け、囲みの箱にしない（R111）。 */
 .ck .side { display:grid; align-content:start; min-width:0; border-top:1px solid var(--rule); }
+@container (min-width:901px) { .ck .board.panel .side { margin-top:8px; } }
 .ck .pane { padding:12px 14px; min-width:0; }
 .ck .pane + .pane { border-top:1px solid var(--rule); }
 .ck .pane > h2 { margin:0 0 6px; font-size:var(--fs-m); font-weight:700; display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; }
@@ -296,15 +302,14 @@ body { margin:0; }
 /*
  * 窓の色と字の体系（R81）。色の役割は 地（--bg・--surface・--sunk）・文字（--ink）・補助の文字（--ink2・--ink3）・線（--rule・--rule2）・
  * 強調 1 色（--focus）・危険 1 色（--hot）と、仕事の 3 つの形（--f-delegate・--f-cowork・--f-watch）だけ。カードの種類は色で分けず語と印で示すので、
- * パネルと共有する種類・状態の色の変数を、窓の中では役割の色に寄せる。字の大きさは 12・14・16・20px の 4 段（12px 未満は使わない）。
- * 字の段の役割（t123）: 16 は題（仕事・詳細・案件の名前）、14 は本文と区分の見出し、12 はラベル・補助・工程。行の高さは本文 1.7（DADS の本文 170%）、
+ * パネルと共有する種類・状態の色の変数を、窓の中では役割の色に寄せる。字の大きさは Orca のチャットに合わせた 12・13・15・18px の 4 段（t276。12px 未満は使わない）。
+ * 字の段の役割（t123）: 15 は題（仕事・詳細・案件の名前）、13 は本文と区分の見出し、12 はラベル・補助・工程。行の高さは、窓の本文 1.7（DADS の本文 170%）、パネルの本文はチャットと同じ 1.54、
  * 題 1.5。余白は 4 の倍数（4・8・12・16・24）で、関係の近いものほど狭くする（近接）。
  * 押せる物と入力欄の枠は --ink3 にする（地との比 3:1 以上。追加 51）。--rule・--rule2 は区切りの線・飾り・無効のボタンの地だけに使う。
  */
 .ck.win, .ck.pnl {
   --k-inbox:var(--ink2); --k-send:var(--ink2); --k-decide:var(--ink2); --k-review:var(--ink2); --k-permit:var(--ink2); --k-stuck:var(--ink2); --k-talk:var(--ink2); --k-report:var(--ink2); --k-consult:var(--ink2);
-  --ok:var(--ink2); --ok-bg:var(--sunk); --amber:var(--ink2); --amber-bg:var(--sunk); --run:var(--focus); --run-bg:var(--sunk); --mine:var(--ink);
-  --fs-xs:12px; --fs-s:14px; --fs-m:14px; --fs-l:16px; --fs-xl:20px; }
+  --ok:var(--ink2); --ok-bg:var(--sunk); --amber:var(--ink2); --amber-bg:var(--sunk); --run:var(--focus); --run-bg:var(--sunk); --mine:var(--ink); }
 /*
  * パネルも窓と同じ色の役割にし、地は面の色 1 枚にする。開いた票は箱で浮かせず、選んでいる行の強調（薄い地と左の線）にとどめる（R111・初見 2 巡目 1）。
  * 停止の語だけを危険の色にする（窓の一覧の行と同じ）。
