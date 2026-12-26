@@ -2,13 +2,13 @@
 
 worktree-flow skillのSKILL.mdから分けた詳細。workerや担当の結果を取り込んでworktreeを消すときに読む。
 
-片付けは3段階で行う。文章の指示だけに頼らず、ツールが書き込みを止めて取りこぼしを拾う。
+取り込み時の片付けと、済にする書き込みの検査を続ける。Orca の自動掃除は取りこぼしの一部だけを拾う。
 
 | 段階 | いつ | 何が起きるか |
 |---|---|---|
 | 1. 取り込んだその場 | 窓口・担当がworker_doneを取り込んだとき | 下の手順でworktreeを消す |
 | 2. 済にする書き込み | 操縦席のあるワークスペースで、タスクを `ok` にするとき | cockpit-writeが、動いているworkerや任せる仕事の担当が残っていれば書き込みを断り、片付けの手順を返す |
-| 3. 毎晩の見回り | 毎晩23:30（agent-harnessのbin/worktree-sweep） | 1で取りこぼしたworktreeのうち、消してよいものを消す |
+| 3. Orca の自動掃除 | merged または bot-workspaces に当たったとき | 保護条件に当たらない worktree を確認なしで消す |
 
 ## 1. 取り込んだその場で消す
 
@@ -17,15 +17,16 @@ worktree-flow skillのSKILL.mdから分けた詳細。workerや担当の結果�
 担当を片付ける前に、深田の発言・操作・判断がその担当の片付けを指すことを確かめる。操作の場合は10秒の取り消し猶予を過ぎてから記録を読み直す。下の手順で片付けたら、担当の行に`state: "done"`と`closed_by`（`u-…`・`op:…`・`R…`）を一緒に書く。外の待ちだけ残るときはタスクを開いたまま引き継ぐ。立て直しは`orca-launch --replace`が出した旧担当と新担当を一緒に書く（根拠は不要）。
 
 1. そのworktreeを読み込み元にしたOrcaの開発用プラグイン（`orca plugin list --json` の `isDev` で、`source.reference` がそのworktreeの下にあるもの）を `orca plugin dev unload <dir>` で外す。外せなければworktreeを消さない
-2. 未commitの変更がなく、defaultブランチに入っていないcommitがないことを確かめる（入っていないcommitは `git cherry -v main HEAD` に `+` がないかで確認する。squash mergeで入れたものは中身を確かめる）
-3. `orca worktree rm --worktree path:<path> --delete-branch` を実行する。Orcaはmainに入ったと確認できないブランチを残すので、取り込まないと決めたブランチは `git branch -D` で消し、戻すためのSHAを報告に書く
+2. 未commit・未pushの変更、無視されたDBや固有のファイルがなく、defaultブランチに入っていないcommitがないことを確かめる（入っていないcommitは `git cherry -v main HEAD` に `+` がないかで確認する。squash mergeで入れたものは中身を確かめる）
+3. ロック中は Git・Orca の画面・CLI のどれからも削除できない。本線で `git worktree list --porcelain` を読み、片付けるパスの印を確認する。ほかの開いた担当が同じ居場所にいれば解除しない。`orca-launch --lead の担当の居場所 <task_id>` の Task が帳簿の担当と一致すれば、削除の直前に `git worktree unlock <path>` を実行する。移行時などに人が付けた印は、理由が解決し窓口が片付けを認めたときだけ、元の理由を控えて同じように解除する
+4. `orca worktree rm --worktree path:<path> --delete-branch` を実行する。失敗して居場所が残ったら、直前に外した印だけを `git worktree lock --reason 'orca-launch --lead の担当の居場所 <task_id>' <path>` で戻す（手動の印は控えた理由を使う）。Orcaはmainに入ったと確認できないブランチを残すので、取り込まないと決めたブランチは `git branch -D` で消し、戻すためのSHAを報告に書く
 
 - Orcaが自分で作ったworkerの端末は、Orcaがworker_doneを受けてから約2分後に自動で片付ける（`--keep-open` で立てたものを除く）
 - orca-launchで立てたworkerの端末は、Orcaからは外の端末に見えるので、worker_doneのあとでも、`worker-stop` でも閉じない（2026-11-28に、報告を済ませたworkerの端末が `running` のまま残った）。取り込んだあとも、worker_doneを返さないworkerを止めるときも、`orca-launch --stop <Dispatch>` で止めて端末を閉じる
   - `orca-launch --stop` は `worker-stop` を呼び、Orcaが端末を閉じなかったとき（`stop_unknown: The worker terminal is external`、または報告済みの `alreadySettled`）にその端末を `terminal close` で閉じる。端末がもうなければ閉じたものとして扱う
   - 同じ端末で続きのDispatchが動いているときと、外の端末でないときは閉じず、`closed: false` と理由（`terminal_in_use`・`terminal_not_external`）を出す
 - 任せる仕事を終えた担当と、深田が片付けを指示した一緒に作る担当は、`orca orchestration worker-release --dispatch <担当の今の Dispatch>` で片付ける。worker_doneを返さずにチャットを閉じた担当（Dispatchが `ready` のまま）は `worker-stop` で止める。担当の居場所のworktreeも上の手順で消す
-- stackが全部マージされる前など、worktreeを残したいときは消さずにcompletedにする（毎晩の見回りでもcompletedは消さない）
+- stackが全部マージされる前など、worktreeを残したいときは本線から `git worktree lock --reason '残す理由' <path>` で保護する。completed だけでは自動掃除を防げない
 
 ## 2. 済にする書き込みを断る条件
 
@@ -36,18 +37,12 @@ cockpit-writeは、タスクを `ok` にする書き込みでOrcaの今のDispat
 - 一緒に作る担当を立て直し以外で`done`にするとき、`closed_by`の根拠が無い、同じ案件にその記録が無い、操作が取り消されている、または別の担当の「片付ける」を指している
 - 済にしないままタスクや担当の `worker` を外したり、別の受け取りに替えたりする書き込みも、前のDispatchが動いていれば断る（記録を外してから済にしてチェックをすり抜けないようにするため）
 
-終わったworkerの記録（タスクの `worker` 欄）は履歴として残したまま済にできる。毎晩の見回りは、この記録でworktreeと帳簿を紐づける。
+終わったworkerの記録（タスクの `worker` 欄）は履歴として残したまま済にできる。
 
-## 3. 毎晩の見回り（worktree-sweep）
+## 3. Orca の自動掃除
 
-見回りでは `消してよい` だけを消し、取り込むか捨てるかを人が決めるもの（`判断が要る`）は窓口の開始時に【worktree】の行で出す。消してよいのは、次の条件を全部満たすworktree。
+全案件で merged と bot-workspaces を使う（R322）。PR を使わず本線に直接入れたものは、通常は unchanged に分類されるので取り込み時に片付ける。Bot の規則では未pushのcommitや無視されたファイルも消え得る。残すものができたら先にロックする。
 
-- 窓口の帳簿に、その居場所を使った開いた担当がいない。担当の行が`done`になるまでは、完了報告のあとにOrcaの会話が一覧から消えても居場所を残す。続きを頼んでTaskが変わった場合も、その居場所の最初のTaskを含めて照合する
-- 使ったworker・担当が終わっている: Dispatchが `succeeded`・`failed`・`stopped` などで、端末も終わっている。worker_doneを返さずに端末が `exited` になったDispatchは、窓口の帳簿（`.orca/cockpit.json`）にそのDispatch自身か、続き・やり直しの元をたどった先と紐づく行があり、紐づく行が全部済（タスクは `ok`、担当は `done`）なら終わったものとして扱う（Orcaの再起動で確かめられないだけの `unverifiable` は含めない）。または、ブランチのPRがdefaultブランチにマージ済み
-- 未commitの変更がなく、defaultブランチに入っていないcommitがない（PRがマージ済みで、そのあとに積んだcommitがないものを含む）
-- gitignoreされた `.env` などがルートと同じで、固有のデータ（`postgres_data` など）を持たない
-- 作られてから24時間たっている
+`orca-launch --lead` は担当の居場所をロックする。会話を閉じても、操縦席で担当が開いている間はその印を外さない。`--replace` は旧担当を片付ける直前に、自分で付けた理由の印だけを外す。手動で片付ける場合は上の手順に従う。
 
-worktreeのうち、作業中やcompletedのもの、端末が生きているDispatchがあるもの、開発用プラグインの読み込み元になっているもの、会話が開いているものには触らない。
-
-判断が要るworktreeは、案件単位で、そのworktreeの窓口（`sweep.json` の `main`。親をたどって行き当たるワークスペース）だけが扱う。`worktree-sweep` の一覧を手動で読んで出すときも `main` で絞り、別の案件の分を自分の操縦席に出さない（深田さんの指示「nix darwinはnixdarwinで出す」）。
+`orca workspace cleanup preview` で現在の候補、`orca workspace cleanup report` で結果を確認する。Orca は操縦席の帳簿や開発用プラグインの読み込み元を確認しない。判断に迷えばロックして窓口に知らせる。

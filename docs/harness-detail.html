@@ -154,7 +154,7 @@ a{color:var(--focus)}
 <rect class="box" x="804" y="192" width="212" height="72" rx="6"/><text class="h mid" x="910" y="222">Bot（automation）</text><text class="s mid" x="910" y="244">1つの案件の連絡を見張る</text>
 <rect class="box" x="144" y="280" width="212" height="72" rx="6"/><text class="h mid" x="250" y="310">hook</text><text class="s mid" x="250" y="332">発言の記録・名指し・再開</text>
 <rect class="box" x="364" y="280" width="212" height="72" rx="6"/><text class="h mid" x="470" y="310">cockpit-write・state.ts</text><text class="s mid" x="470" y="332">書く道具と判定の関数</text>
-<rect class="box" x="584" y="280" width="432" height="72" rx="6"/><text class="h mid" x="800" y="310">見張り（launchd）</text><text class="s mid" x="800" y="332">stallwatch・account-failover・orca-watch・worktree-sweep</text>
+<rect class="box" x="584" y="280" width="432" height="72" rx="6"/><text class="h mid" x="800" y="310">見張り（launchd）</text><text class="s mid" x="800" y="332">stallwatch・account-failover・orca-watch</text>
 <rect class="fc" x="144" y="368" width="212" height="72" rx="6"/><text class="h mid" x="250" y="398">cockpit.json</text><text class="s mid" x="250" y="420">帳簿の本体</text>
 <rect class="fc" x="364" y="368" width="212" height="72" rx="6"/><text class="h mid" x="470" y="398">cockpit.user.json</text><text class="s mid" x="470" y="420">深田さんの操作</text>
 <rect class="fc" x="584" y="368" width="212" height="72" rx="6"/><text class="h mid" x="690" y="398">cockpit/*.jsonl</text><text class="s mid" x="690" y="420">判断・発言・知らせ</text>
@@ -223,7 +223,7 @@ a{color:var(--focus)}
 <li>F3は窓口が <code>compaction-keep.py rule</code> で1行ずつ足す。撤回も置き換えの行で書き、消さない</li>
 <li>F8の控え（<code>ask-&lt;質問id&gt;.md</code>）の冒頭は窓が立てる <code>consult --ask</code> が書き、質問と答えはhookが足す。返し（<code>.returns.jsonl</code>）はhookだけが書き、窓口とstate.tsは返しをここからだけ読む</li>
 <li>F9は <code>compactions.jsonl</code>・<code>keep.json</code>・<code>handoff.json</code>・<code>main-session.json</code>。窓は引き継いだことを1日間出すために <code>handoff.json</code> を読む</li>
-<li>F10は見張りの3つのプロセスのうちstallwatchだけが書き、ほかの2つは自分のファイルに書いてstallwatchに合流させる（5.5）</li>
+<li>F10はstallwatchだけが書く。orca-watchの知らせもここにまとめる（5.5）</li>
 <li>元の文書: cockpit skillの <code>references/schema.md</code>「ファイル」</li>
 </ul>
 </details>
@@ -442,7 +442,7 @@ a{color:var(--focus)}
 <li>J3が4・5より上にあるのは、workerが動いていても終わっていても、次に動くのが深田さんだから。worker_doneの取り込み待ちより深田さん待ちが勝つ</li>
 <li>J5では窓・パネル・hookがOrcaの今のDispatchを使う。パネルは表示中だけ、60秒以上の間隔でOrcaのCLIから担当のチャットやDispatch、問いを読む。書く道具はW25で担当やworkerを閉じるときにDispatchを確かめる</li>
 <li>一緒に作る担当がターンを終えて24時間以上たち、作業がなく、タスクが済か外の待ちだけなら「片付け候補」と出す。要対応には数えない。窓とパネルの「片付ける」は対象の担当を指定した<code>tidy</code>の操作で窓口に届く。外の待ちは残す</li>
-<li>窓口は「片付ける」の操作番号を <code>owners[].closed_by</code> に書く（例 <code>op:42</code>、W25）。毎晩の <code>bin/worktree-sweep</code> は、担当が完了を報告してOrcaの一覧から会話が消えても、帳簿でその担当が開いている間はworktreeを残す</li>
+<li>窓口は「片付ける」の操作番号を <code>owners[].closed_by</code> に書く（例 <code>op:42</code>、W25）。担当の居場所には <code>orca-launch --lead</code> がGitのロックを付ける。会話を閉じても居場所は残り、担当を片付けるときに解除する</li>
 <li>担当はworkerに数えない。担当の受け取りは <code>owners[].worker</code> に書き、タスクの <code>worker</code> に古い担当の受け取りが残っていても（Dispatchのチャットが同じ仕事の開いた担当のもの）、J4・J5に当てない。開いた担当のいる仕事の着手できるタスクは、J10で「担当「&lt;題&gt;」が受け持つ」と出る（t159）</li>
 <li>待ちは4種類だけ書ける。深田さんを待つものは <code>wait</code> に書かず、頼むカードの <code>tasks</code> から指す。person・eventの待ちを解いた事実は、発言・知らせ・操作・議事録を <code>wait.met[]</code> の <code>by</code> で指して書く</li>
 <li>カードの効果は図5の右の列。J1の「承認」は、窓口がまだ反映していない今のrevへの取り消されていない承認か、窓口が深田さんの操作で閉じたカードの今のrevへの承認</li>

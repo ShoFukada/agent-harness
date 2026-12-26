@@ -1,6 +1,6 @@
 # hook が名指しするものの扱い
 
-`claude/hooks/periodic-reminder.sh` は、深田の発言のターンと開始・再開のときに、何が何件あるかという事実だけを `【操縦席】`・`【見張り】`・`【worktree】` の行で流す。扱いはこの表が持つ（hook の文を命令の形にすると、Claude Code が hook の文を prompt injection と見て弱く扱うことがあるため）。行の頭の語で引く。検査の名前は state.ts の `checks`（references/schema.md の「state.ts の出力」）。
+`claude/hooks/periodic-reminder.sh` は、深田の発言のターンと開始・再開のときに、何が何件あるかという事実だけを `【操縦席】`・`【見張り】` の行で流す。扱いはこの表が持つ（hook の文を命令の形にすると、Claude Code が hook の文を prompt injection と見て弱く扱うことがあるため）。行の頭の語で引く。検査の名前は state.ts の `checks`（references/schema.md の「state.ts の出力」）。
 
 | 行の先頭の語 | 検査 | 扱い |
 |---|---|---|
@@ -23,7 +23,6 @@
 | 【見張り】止まっているもの | stallwatch の `alerts.json` | 原因を確かめて直す。深田にしか直せないもの（ログイン・承認）は、許可か判断のカードにして窓に出す |
 | ワークスペースの root に push していない commit・変更がある（一任あり） | `push_check`・`push_delegated` | 深田の変更も含めて中身を確かめ、窓口が commit・push して報告する。許可のカードは出さない |
 | ワークスペースの root に push していない commit・変更がある（一任なし） | `push_check` | 深田の変更も含めて中身を確かめ、`scope: "push"` の許可のカードにして窓に出す。深田が選んでから commit・push する（references/cards.md「push の許可」）。今回だけの許可は一任に数えない |
-| 【worktree】取り込むか捨てるかの判断が要る worktree | 夜の定期確認（bin/worktree-sweep）の `sweep.json` | 取り込むか捨てるかを決める。残すなら `orca worktree set --worktree path:<path> --workspace-status completed` |
 | 判断材料が欠けている判断のカード | `missing_context` | references/cards.md「判断材料（context）」の 5 欄を埋める |
 | cockpit.json が版 1 のまま（移し替えが要る） | — | 元の帳簿と操作ログを保ち、references/setup.md「移し替えが要ると出たとき」を読む |
 

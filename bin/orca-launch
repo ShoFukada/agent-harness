@@ -10,7 +10,7 @@ worker は ORCA_WORKER=1 と agent ごとの設定を付けた端末を作り、
 起動の既定は --help と claude/bin/agent_models.py を参照。--agent と --model の指定を優先する（R294）。
 Claude は Orca の席を読み、Codex は子の worktree で専用の Chrome を使い（R288・R301）、agy は Gemini に限る（R108）。
 操縦席の窓口は --cockpit-task で依頼の済の条件、関係する課題、発言を渡す。一緒に作る仕事の worker は担当が立てる（R145）。
---lead は Orca に起動を任せ、帳簿に書く行を出す。--replace は新しい担当の開始を確かめてから旧担当を片付ける。
+--lead は Orca に起動を任せ、居場所をロックして帳簿に書く行を出す。--replace は新しい担当の開始を確かめてから旧担当を片付ける。
 --stop は worker を止め、ほかの Dispatch が使っていない外部端末を閉じる。操縦席の帳簿には書き込まない。
 """
 
@@ -36,6 +36,7 @@ import cockpit_ledger as ledger  # noqa: E402
 import replace_lead  # noqa: E402
 from launch_runtime import SETTLED, TURN_SEEN, TURN_WAIT, repo_main, turn_started  # noqa: E402
 from orca_cli import error as orca_error, orca  # noqa: E402
+from worktree_files import protect_lead  # noqa: E402
 from startup_screen import screen_tail, startup_screen  # noqa: E402
 
 WAIT_MS = 90000
@@ -374,20 +375,24 @@ def brief(spec_file, tail):
 
 
 def endpoint_of(dispatch, tries=15):
-    """担当の話し相手の場所。チャットなら {"session": <id>}（worker-show --full の endpointIncarnation「structured:<id>」）、
+    """担当の話し相手の場所と、居場所のパスを返す。チャットなら {"session": <id>}（worker-show --full の endpointIncarnation「structured:<id>」）、
     端末なら {"terminal": <term_…>}。チャットの handle（structworker_…）は端末ではないので terminal にしない。できるまで少し待つ。"""
+    path = None
     for i in range(tries):
         r = (orca("orchestration", "worker-show", "--dispatch", dispatch, "--full").get("result") or {})
         res = r.get("terminalResource") or {}
+        # new-child の実際のパスは Orca が決める。希望した slug から組み立てない。
+        wid = (r.get("worker") or {}).get("worktreeId") or res.get("worktreeId") or ""
+        path = wid.partition("::")[2] or path
         inc = res.get("endpointIncarnation") or ""
         if inc.startswith("structured:"):
-            return {"session": inc[len("structured:"):]}
+            return {"session": inc[len("structured:"):]}, path
         handle = res.get("terminalHandle") or (r.get("worker") or {}).get("agentTerminalHandle") or ""
         if handle.startswith("term_"):
-            return {"terminal": handle}
+            return {"terminal": handle}, path
         if i + 1 < tries:
             time.sleep(2)
-    return {}
+    return {}, path
 
 
 def start_lead(a):
@@ -416,13 +421,17 @@ def start_lead(a):
     r = started.get("result") or {}
     if not started.get("ok") or not r.get("runId") or not r.get("taskId"):
         sys.exit("orca-launch: 担当を立てられなかった%s" % ("。旧担当 %s はそのまま" % have["id"] if have else ""))
-    where = endpoint_of(r["dispatchId"]) if r.get("dispatchId") else {}
+    where, home = endpoint_of(r["dispatchId"]) if r.get("dispatchId") else ({}, None)
     nums = [int(m.group(1)) for o in ledger.owners(c) if (m := re.fullmatch(r"o(\d+)", str(o.get("id"))))]
     row = {"id": "o%d" % (max(nums, default=0) + 1), "title": s.get("title") or a.lead, "stream": a.lead, "agent": a.agent,
            **where, "worker": {"run_id": r["runId"], "task_id": r["taskId"]}, "state": "open"}
     out = {"runId": r["runId"], "taskId": r["taskId"], "dispatchId": r.get("dispatchId"), "owner": row}
     problems = []
-    if have:
+    problem = protect_lead(home, r["taskId"]) if home and os.path.isabs(home) else "worktree のパスを引けなかった"
+    if problem:
+        problems.append("担当は立ったが居場所 %s をロックできなかった（%s）。起動し直さず、印を確認する%s" % (
+            home or a.name, problem, "。旧担当はそのまま" if have else ""))
+    elif have:
         out["replaced"] = {**ledger.as_written(have), "state": "done"}
         out["retired"], problem = replace_lead.finish(out["replaced"], old_wt, root, r)
         problems += [problem] if problem else []

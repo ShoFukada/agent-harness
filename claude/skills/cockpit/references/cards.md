@@ -175,7 +175,7 @@ switch・プラグインの承認・ログイン・sudo のように、深田の
   "where": "ターミナル（どのフォルダでもよい）",
   "command": "sudo darwin-rebuild switch --flake ~/.config/nix-darwin",
   "steps": ["パスワードを聞かれたら Mac のログインのパスワードを入れる", "最後に エラーが出ずに終わったら「対応済みにする」を押す"],
-  "check": "窓口が launchctl list で org.nixos.worktree-sweep が入ったかを確かめる"
+  "check": "窓口が launchctl list で org.nixos.stallwatch が入ったかを確かめる"
 }
 ```
 

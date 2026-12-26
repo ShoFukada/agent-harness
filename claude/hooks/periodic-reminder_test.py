@@ -20,7 +20,6 @@ HOOK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "periodic-remind
 # 手元の本物の Orca は呼ばない（偽の orca を使うテストだけ fake_orca で差し替える）
 os.environ["COCKPIT_ORCA"] = "/usr/bin/false"
 os.environ["STALLWATCH_ALERTS"] = "/nonexistent/alerts.json"
-os.environ["WORKTREE_SWEEP_HOME"] = "/nonexistent/worktree-sweep"
 # Orca のチャットから走らせても、チャットの相談の判定（会話 id と ORCA_STRUCTURED_SESSION）を受け継がない
 for _k in ("ORCA_AGENT_SESSION_ID", "ORCA_STRUCTURED_SESSION", "CONSULT_THREAD", "CONSULT_CARD"):
     os.environ.pop(_k, None)
@@ -297,21 +296,6 @@ class Cockpit(unittest.TestCase):
                   session_id=str(uuid.uuid4()), cwd=self.dir)
         self.assertNotIn("メイン", out)
         self.assertNotIn("操縦席", out)
-
-    def test_worktrees_the_nightly_sweep_left_for_a_decision_are_named_for_this_main_only(self):
-        self.write("cockpit.json", {})
-        sweep = os.path.join(self.dir, "sweep")
-        os.makedirs(sweep)
-        with open(os.path.join(sweep, "sweep.json"), "w", encoding="utf-8") as fh:
-            json.dump({"decide": [
-                {"path": "/w/mine", "main": self.dir, "reasons": ["10 時間動きが無い", "main に無い commit 2 件"]},
-                {"path": "/w/other", "main": "/elsewhere", "reasons": ["r"]}]}, fh)
-        out = run(self.reminder, env={**os.environ, "WORKTREE_SWEEP_HOME": sweep}, hook_event_name="SessionStart",
-                  source="compact", session_id=str(uuid.uuid4()), cwd=self.dir)
-        self.assertIn("【worktree】取り込むか捨てるかの判断が要る worktree 1 件", out)
-        self.assertIn("/w/mine（10 時間動きが無い・main に無い commit 2 件）", out)
-        self.assertNotIn("/w/other", out)
-        self.assertNotIn("【worktree】", self.start())
 
     def test_session_start_also_restates_the_role(self):
         self.write("cockpit.json", {"workspace": {"name": "案件A"}})

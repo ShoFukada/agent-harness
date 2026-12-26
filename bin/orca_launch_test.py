@@ -79,7 +79,9 @@ elif args[:2] == ["orchestration", "worker-show"] and "--full" not in args:
 elif args[:2] == ["terminal", "send"]:
     out({"send": {"accepted": True}})
 elif args[:2] == ["orchestration", "worker-show"]:
-    out(json.loads(os.environ.get("FAKE_SHOW") or '{"terminalResource": {"endpointIncarnation": "structured:sess_new"}, "terminal": {"handle": "term_w"}}'))
+    shown = json.loads(os.environ.get("FAKE_SHOW") or '{"terminalResource": {"endpointIncarnation": "structured:sess_new"}, "terminal": {"handle": "term_w"}}')
+    shown.setdefault("worker", {})["worktreeId"] = "repo::" + os.environ["FAKE_NEW_WT"]
+    out(shown)
 elif args[:2] == ["orchestration", "worker-stop"]:
     said = os.environ.get("FAKE_STOP") or '{"ok": true, "result": {"state": "stopped", "processAction": "closed_agent_terminal"}}'
     print(said)
@@ -102,6 +104,23 @@ elif args[:2] == ["agent", "list"]:
     out({"agents": [{"orcaSessionId": "sess_lead", "worktreeId": "repo::/lead"}, {"orcaSessionId": "sess_agy", "worktreeId": "repo::/agy"}]})
 elif args[:2] == ["terminal", "list"]:
     out({"terminals": []})
+'''
+
+
+# lock と unlock は Git に渡さず、どの居場所をいつ操作したかだけを記録する。
+FAKE_GIT = r'''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+if args[:1] == ["-C"] and args[2:3] == ["worktree"]:
+    verb = args[3]
+    if verb in ("lock", "unlock"):
+        with open(os.environ["FAKE_LOG"], "a") as fh:
+            fh.write(json.dumps(["git", *args]) + "\n")
+        sys.exit(int(verb == os.environ.get("FAIL_GIT")))
+    if verb == "list" and os.environ.get("FAKE_OLD_LOCK"):
+        sys.stdout.write("worktree " + args[1] + "\0locked " + os.environ["FAKE_OLD_LOCK"] + "\0\0")
+        sys.exit(0)
+os.execv(os.environ["REAL_GIT"], ["git", *args])
 '''
 
 
@@ -171,6 +190,10 @@ class LaunchTest(unittest.TestCase):
         with open(fake, "w") as fh:
             fh.write(FAKE)
         os.chmod(fake, 0o755)
+        self.new_wt = os.path.join(self.tmp, "win-lead 2")
+        fake_git = Path(self.tmp, "git")
+        fake_git.write_text(FAKE_GIT)
+        fake_git.chmod(0o755)
         self.log = os.path.join(self.tmp, "log")
         self.spec = os.path.join(self.tmp, "brief.md")
         with open(self.spec, "w") as fh:
@@ -190,6 +213,7 @@ class LaunchTest(unittest.TestCase):
             fh.write(RULES + "\n")
         self.env = {**{k: v for k, v in os.environ.items() if k not in ("ORCA_WORKTREE_ID", "ORCA_WORKER")}, "ORCA_CLI_COMMAND": fake, "FAKE_LOG": self.log, "FAKE_WT": self.wt,
                     "CLAUDE_CONFIG_DIR": self.cfg, "ORCA_WORKER_SETTINGS": "/s/worker.json",
+                    "FAKE_NEW_WT": self.new_wt, "REAL_GIT": shutil.which("git"), "PATH": self.tmp + os.pathsep + os.environ["PATH"],
                     "HOME": self.tmp, "ORCA_LAUNCH_LEAD_TURN_WAIT_S": "0"}
 
     def run_launch(self, *extra, title="t", **env):
@@ -764,6 +788,44 @@ class LaunchTest(unittest.TestCase):
         self.assertNotIn("worktree rm", r.stderr)
         self.assertEqual([c[:2] for c in self.cleanup_calls()], [["orchestration", "worker-release"]])
 
+    def test_lead_protects_the_actual_child_and_stops_replacement_if_lock_fails(self):
+        self.old_lead_worktree()
+        r = self.replace(FAIL_GIT="lock", FAKE_START=json.dumps({"turnStart": "observed"}))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ロックできなかった", r.stderr)
+        self.assertEqual(json.loads(r.stdout)["owner"]["worker"]["task_id"], "task_1")
+        self.assertNotIn("replaced", json.loads(r.stdout))
+        self.assertEqual(self.cleanup_calls(), [])
+        self.assertEqual([c for c in self.calls() if c[0] == "git"], [
+            ["git", "-C", self.new_wt, "worktree", "lock", "--reason", "orca-launch --lead の担当の居場所 task_1", self.new_wt]])
+
+    def test_replace_unlocks_only_its_task_and_restores_the_lock_on_failure(self):
+        self.old_lead_worktree()
+        old = "orca-launch --lead の担当の居場所 task_old"
+        r = self.replace(FAKE_OLD_LOCK=old, FAKE_START='{"turnStart":"observed"}')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(json.loads(r.stdout)["retired"]["removed"])
+        self.assertEqual([c for c in self.calls() if c[0] == "git" or c[:2] == ["worktree", "rm"]][1:], [
+            ["git", "-C", self.wt, "worktree", "unlock", self.wt],
+            ["worktree", "rm", "--worktree", "path:" + self.wt, "--delete-branch", "--json"]])
+        open(self.log, "w").close()
+        r = self.replace(FAKE_OLD_LOCK=old, FAKE_RM='{"ok":false}', FAKE_START='{"turnStart":"observed"}')
+        self.assertEqual(json.loads(r.stdout)["retired"]["kept"], "worktree_rm_failed")
+        steps = [c for c in self.calls() if c[0] == "git" or c[:2] == ["worktree", "rm"]]
+        self.assertEqual(steps[1:], [
+            ["git", "-C", self.wt, "worktree", "unlock", self.wt],
+            ["worktree", "rm", "--worktree", "path:" + self.wt, "--delete-branch", "--json"],
+            ["git", "-C", self.wt, "worktree", "lock", "--reason", old, self.wt]])
+        for reason in ("手元の DB", old + "2"):
+            open(self.log, "w").close()
+            r = self.replace(FAKE_OLD_LOCK=reason, FAKE_START='{"turnStart":"observed"}')
+            self.assertEqual(json.loads(r.stdout)["retired"]["kept"], "lock_check_failed")
+            self.assertFalse(any("unlock" in c or "rm" in c for c in self.calls()))
+        open(self.log, "w").close()
+        r = self.replace(FAKE_OLD_LOCK=old, FAIL_GIT="unlock", FAKE_START='{"turnStart":"observed"}')
+        self.assertEqual(json.loads(r.stdout)["retired"]["kept"], "lock_check_failed")
+        self.assertFalse(any("rm" in c for c in self.calls()))
+
     def test_replace_keeps_a_worktree_with_handoff_files(self):
         # 2026-12-11 minato-aidx: 窓口は旧担当の居場所の HANDOFF 2 本を ~/drafts へ移してから消した。
         # 追跡されていない・変更されたファイルと、gitignore された置き場のファイルが残っていれば消さずに止め、何が残ったかを出す。
@@ -893,12 +955,12 @@ class LaunchTest(unittest.TestCase):
         shows = [{"terminalResource": {"terminalHandle": "structworker_1"}},  # チャットができる前の handle は端末ではない
                  {"terminalResource": {"terminalHandle": "structworker_1", "endpointIncarnation": "structured:sess_9"}}]
         with mock.patch.object(ol, "orca", side_effect=[{"ok": True, "result": x} for x in shows]), mock.patch.object(ol.time, "sleep"):
-            self.assertEqual(ol.endpoint_of("ctx_1"), {"session": "sess_9"})
+            self.assertEqual(ol.endpoint_of("ctx_1")[0], {"session": "sess_9"})
         with mock.patch.object(ol, "orca", return_value={"ok": True, "result": {"worker": {"agentTerminalHandle": "term_w"}}}):
-            self.assertEqual(ol.endpoint_of("ctx_1"), {"terminal": "term_w"})
+            self.assertEqual(ol.endpoint_of("ctx_1")[0], {"terminal": "term_w"})
         with mock.patch.object(ol, "orca", return_value={"ok": True, "result": {"terminalResource": {"terminalHandle": "structworker_1"}}}), \
                 mock.patch.object(ol.time, "sleep"):
-            self.assertEqual(ol.endpoint_of("ctx_1", tries=3), {})
+            self.assertEqual(ol.endpoint_of("ctx_1", tries=3)[0], {})
 
     def test_lead_is_refused_without_a_form_or_with_an_open_owner(self):
         for form, owners, said in ((None, [], "形（form）が決まっていない"), ("watch", [], "見張る仕事で、担当を置かない"),

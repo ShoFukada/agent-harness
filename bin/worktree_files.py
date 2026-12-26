@@ -1,4 +1,4 @@
-"""worktree の削除で失うファイルを、担当の立て直しと定期の見回りで同じ基準で調べる。"""
+"""担当の居場所を保護し、片付けの前に失うファイルを調べる。"""
 
 import filecmp
 import os
@@ -17,6 +17,37 @@ def git(path, *args):
 
 def failed(r, what):
     return "git %s が通らない（%s）" % (what, " ".join(r.stderr.split())[:120])
+
+
+def lock_reason(task):
+    return "orca-launch --lead の担当の居場所 " + task
+
+
+def protect_lead(path, task):
+    """会話や端末がなくなっても、開いている担当の居場所を Orca の自動掃除から守る。"""
+    result = git(path, "worktree", "lock", "--reason", lock_reason(task), path)
+    return failed(result, "worktree lock") if result.returncode else None
+
+
+def unprotect_lead(path, task):
+    """この Task を立てたときの印だけを外す。旧版で立てた印のない担当はそのまま片付けられる。"""
+    result = git(path, "worktree", "list", "--porcelain", "-z")
+    if result.returncode:
+        return False, failed(result, "worktree list")
+    for record in result.stdout.split("\0\0"):
+        location, *fields = record.split("\0")
+        if not location.startswith("worktree ") or os.path.realpath(location[9:]) != os.path.realpath(path):
+            continue
+        lock = next((f for f in fields if f == "locked" or f.startswith("locked ")), None)
+        if not lock:
+            return False, None
+        if not task or lock != "locked " + lock_reason(task):
+            return False, "この担当を立てたときとは別のロックがある"
+        result = git(path, "worktree", "unlock", path)
+        if result.returncode:
+            return False, failed(result, "worktree unlock")
+        return True, None
+    return False, "git worktree list に居場所がない"
 
 
 def same_file(a, b):
@@ -54,7 +85,7 @@ def cache(path, rel):
 def leftovers(path, root):
     """worktree と一緒に消えて戻せないもの。{"head": status の ## の行の今のブランチ, "files": 未 commit・未追跡のファイル,
     "dirs": 作り直せると決めていない無視されたディレクトリ, "own": ルートと違うかルートに無い無視されたファイル}。git が通らなければ {"error": 1 行}。
-    ルートから写された CLAUDE.local.md なども数える（確かめたあとに人が保存しうるので、無人では消さない）。orca-launch の担当の立て直しも使う。"""
+    ルートから写された CLAUDE.local.md なども数える（確かめたあとに人が保存しうるので、無人では消さない）。"""
     st = git(path, "status", "--porcelain", "-z", "--branch", "--untracked-files=all")
     if st.returncode != 0:
         return {"error": failed(st, "status")}

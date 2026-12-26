@@ -139,7 +139,7 @@ a{color:var(--focus)}
 <circle class="num" cx="640" cy="86" r="10"/><text class="n mid" x="640" y="90">3</text>
 <line class="ar" x1="833" y1="108" x2="871" y2="108" marker-end="url(#dg-tip)"/>
 <circle class="num" cx="852" cy="86" r="10"/><text class="n mid" x="852" y="90">4</text>
-<rect class="box" x="16" y="232" width="168" height="72" rx="6"/><text class="h mid" x="100" y="263">見張り（launchd）</text><text class="s mid" x="100" y="283">stallwatchほか3つ</text>
+<rect class="box" x="16" y="232" width="168" height="72" rx="6"/><text class="h mid" x="100" y="263">見張り（launchd）</text><text class="s mid" x="100" y="283">stallwatch・orca-watch</text>
 <rect class="fc" x="232" y="232" width="384" height="72" rx="6"/><text class="h mid" x="424" y="263">帳簿（各ワークスペースの .orca/）</text><text class="s mid" x="424" y="283">cockpit.json・操作・判断・発言・知らせの記録</text>
 <rect class="box" x="664" y="232" width="168" height="72" rx="6"/><text class="h mid" x="748" y="263">Bot</text><text class="s mid" x="748" y="283">Orcaのautomation</text>
 <line class="ar" x1="524" y1="137" x2="524" y2="231" marker-end="url(#dg-tip)"/>
@@ -370,15 +370,14 @@ a{color:var(--focus)}
 </ul>
 </details>
 
-<h3 id="s3-6"><span class="id">3.6</span>見張りと片付け</h3>
-<p class="answer">モデルを呼ばない4つのプロセスが、Orcaと窓口の外から、止まったものと使い終わったworktreeを見つけ、図1の経路8で知らせます。</p>
+<h3 id="s3-6"><span class="id">3.6</span>見張り</h3>
+<p class="answer">モデルを呼ばない3つのプロセスが、Orcaと窓口の外から、止まったものを見つけ、図1の経路8で知らせます。</p>
 <table>
 <thead><tr><th>道具</th><th>いつ</th><th>拾うもの</th><th>知らせる先</th></tr></thead>
 <tbody>
 <tr id="w1"><td><code>bin/stallwatch</code></td><td>launchd・数分おき</td><td>Orcaそのもの・各ワークスペースの窓口・窓・定時ジョブの停止</td><td>macOSの通知と窓の上の帯（帯の書き手はこれ1つ）</td></tr>
 <tr id="w2"><td><code>bin/account-failover</code></td><td>launchd・1分おき</td><td>利用枠の上限と、古い席で動くclaude（3.5）</td><td>通知と帯（stallwatchが合流させる）</td></tr>
-<tr id="w3"><td><code>bin/orca-watch</code></td><td>常駐・1分おき</td><td>人のいないあいだに落ちたOrca。1時間に3回まで起動し直す</td><td>帯とログ</td></tr>
-<tr id="w4"><td><code>bin/worktree-sweep</code></td><td>毎晩</td><td>窓口の帳簿で担当が開いていれば、完了報告のあともそのworktreeを残す。報告せずに端末を閉じた場合は、結んだタスクと担当がすべて済かを帳簿で確かめる。使い終わって取り込み済みのworktreeを消し、人の判断が要るものを一覧にする</td><td><code>sweep.json</code>（窓口のhookが自分の下だけ拾う）</td></tr>
+<tr id="w3"><td><code>bin/orca-watch</code></td><td>常駐・1分おき</td><td>人のいないあいだに落ちたOrca。1時間に3回まで起動し直す</td><td>帯とログ。起動し直すのを諦めたときは通知も出す</td></tr>
 </tbody>
 </table>
 

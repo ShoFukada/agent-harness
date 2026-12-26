@@ -28,7 +28,7 @@ worker の起動・指示・知らせ・停止の検知は Orca の orchestratio
 - 作る前に、PR が何本になるかと、PR 同士の依存関係を決める。1 つの機能が複数の PR に分かれ、後の PR が前の PR のコードに依存するなら、main から PR ごとに worktree を切らず、1 つの stack にする（references/stack.md）。依存しない部分だけを別の worktree・別の stack に分けて並列に進める
 - あわせて `gh pr list` で open の PR を見る。新しい作業がどれかの PR のコードに依存する、または同じ箇所を触って衝突するのが見えているなら、その PR の上に積む
 - 作る前にルートで `git fetch` する。base は既定でリポジトリの default base（`origin/<default>`）。ローカルの default ブランチが origin より先行しているリポジトリでは `--base-branch <default>` を明示する
-- `orca worktree create --repo id:<repoId> --name <slug> --parent-worktree <立てる人の worktree> --json`。checkout は `~/orca/workspaces/<repo>/<name>/`、ブランチは `<git-username>/<name>` になる。立てる人（窓口か担当）の worktree の子にする（窓口 → 担当 → worker の順に並ぶ）。無関係な作業だけ `--no-parent` を付ける。別のリポジトリ（dev-standards など）に worker の worktree を作るときも、立てる人の worktree を `--parent-worktree` に指定する（親が無いと、夜の定期確認（bin/worktree-sweep）が終わった記録と結べず、取り込み後も残る）
+- `orca worktree create --repo id:<repoId> --name <slug> --parent-worktree <立てる人の worktree> --json`。checkout は `~/orca/workspaces/<repo>/<name>/`、ブランチは `<git-username>/<name>` になる。立てる人（窓口か担当）の worktree の子にする（窓口 → 担当 → worker の順に並ぶ）。無関係な作業だけ `--no-parent` を付ける。別のリポジトリ（dev-standards など）に worker の worktree を作るときも、立てる人の worktree を `--parent-worktree` に指定する
 - 親子の記録と base は別。親のコードの上で試す子 worktree は、`--base-branch` に親の commit を指定する（省くと default base から切られる）。親の未コミットの変更は入らないので、先に commit する
 - `--name` は ASCII の slug（ブランチ名になる）。人間が見る名前は表示名で、worker を立てるときに `orca-launch` が付ける（references/sidebar.md）。`agent-<乱数>` のような自動生成名を人間が見る worktree に残さない
 - 人間にすぐ見せるなら `--activate`。裏で並列に動かすなら付けない

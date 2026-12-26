@@ -36,15 +36,6 @@ cockpit_overview() {
   pick '.overview // empty'
 }
 
-# 夜の見回り（agent-harness の bin/worktree-sweep、launchd で 23:30）が「取り込むか捨てるかを人が決める」とした、この窓口の子の worktree。
-# 夜に 1 回しか変わらないので開始時だけ出す。読めない回・消せなかった回の知らせは stallwatch の --job が受け持つ。
-SWEEP="${WORKTREE_SWEEP_HOME:-$HOME/Library/Application Support/worktree-sweep}/sweep.json"
-sweep_line() {
-  jq -r --arg root "$1" '[.decide[]? | select(.main == $root)] | select(length > 0)
-    | "【worktree】取り込むか捨てるかの判断が要る worktree \(length) 件（扱いは cockpit skill の references/checks.md）: "
-      + (map("\(.path)（\(.reasons | join("・") | .[0:80])）") | .[0:5] | join("、"))' "$SWEEP" 2>/dev/null
-}
-
 # 名指しの一覧（読点区切り）。空なら空。版 3 の検査は { id, ... } の形もあるので、id を出す（欠けた欄があれば括弧に添える）。
 names() { pick "[(.checks.$1 // [])[] | if type == \"object\" then (.id // \"?\") + (if (.missing | type) == \"array\" then \"（\" + (.missing | join(\"・\")) + \"）\" else \"\" end) else tostring end] | join(\"、\")"; }
 
@@ -122,7 +113,6 @@ case "$event" in
         fi
         lacking=$(names missing_context)
         [ -n "$lacking" ] && printf '判断材料が欠けている判断のカード: %s\n' "$lacking"
-        line=$(sweep_line "$root"); [ -n "$line" ] && printf '\n%s\n' "$line"
       fi
     )
     # メインの作業メモは、操縦席があればワークスペースに置く（scratchpad はセッションごとに変わり、/clear や新しいチャットで辿れない）。

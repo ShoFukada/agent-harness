@@ -9,7 +9,7 @@ import sys
 import cockpit_ledger as ledger
 from launch_runtime import repo_main, turn_started
 from orca_cli import orca
-from worktree_files import leftovers
+from worktree_files import leftovers, protect_lead, unprotect_lead
 
 # 担当は新しい worktree に立つので、setup の分だけ長く待つ。待ちきれなければ旧担当を残すだけで、壊れはしない
 LEAD_TURN_WAIT = int(os.environ.get("ORCA_LAUNCH_LEAD_TURN_WAIT_S", "120"))
@@ -52,7 +52,7 @@ def retire(old, wt, root, began):
                      "新しい担当が動き出したら、旧担当を orca orchestration worker-release --dispatch %s（報告を済ませていなければ worker-stop）で片付け、"
                      "%s"
                      % (LEAD_TURN_WAIT, old["id"], dispatch or "不明", path or "不明", dispatch or "<旧担当の Dispatch>",
-                        "居場所に残ったファイルを確かめてから %s で消す" % rm if rm else "居場所は窓口か本線か自分の worktree なので消さない" if shared
+                        "居場所に残ったファイルとロックを cleanup.md の順で確認・解除してから %s で消す" % rm if rm else "居場所は窓口か本線か自分の worktree なので消さない" if shared
                         else "居場所は orca worktree ps で確かめる"))
     if not dispatch:
         rec["kept"] = "dispatch_not_found"
@@ -86,12 +86,25 @@ def retire(old, wt, root, began):
             old["id"], path, left["error"], "。分かった分は %s" % "、".join(rest) if rest else "")
     if rest:
         rec["kept"], rec["left"] = "files_left", rest
-        return rec, "旧担当 %s は片付けたが、居場所 %s に残ったファイル（%s）があるので消していない。要るものを移してから %s で消す" % (
+        return rec, "旧担当 %s は片付けたが、居場所 %s に残ったファイル（%s）があるので消していない。要るものを移し、cleanup.md の順でロックを確認・解除してから %s で消す" % (
             old["id"], path, "、".join(rest), rm)
-    gone = orca("worktree", "rm", "--worktree", "path:" + path, "--delete-branch")
+    task = ledger.worker(old).get("task_id")
+    unlocked, problem = unprotect_lead(path, task)
+    if problem:
+        rec["kept"] = "lock_check_failed"
+        return rec, "旧担当 %s の居場所 %s を消していない（%s）" % (old["id"], path, problem)
+    try:
+        gone = orca("worktree", "rm", "--worktree", "path:" + path, "--delete-branch")
+    except OSError as exc:
+        gone = {"error": {"message": str(exc)}}
     if not gone.get("ok"):
         rec["kept"] = "worktree_rm_failed"
-        return rec, "旧担当 %s は片付けたが、居場所 %s を消せなかった（%s）" % (old["id"], path, ((gone.get("error") or {}).get("message") or "理由不明")[:160])
+        reason = ((gone.get("error") or {}).get("message") or "理由不明")[:160]
+        if unlocked and os.path.isdir(path):
+            problem = protect_lead(path, task)
+            if problem:
+                reason += "。ロックも戻せなかった（%s）" % problem
+        return rec, "旧担当 %s は片付けたが、居場所 %s を消せなかった（%s）" % (old["id"], path, reason)
     rec["removed"] = True
     outcome = (gone.get("result") or {}).get("branchDeleteOutcome")
     if outcome:

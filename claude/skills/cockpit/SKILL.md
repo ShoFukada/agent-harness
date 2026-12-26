@@ -20,7 +20,7 @@ metadata:
 | 作業メモを書く、hook から「今の順番」が無い・作業メモが大きいと指摘された | [references/memo.md](references/memo.md)「メインの作業メモ」 |
 | 未反映の操作がある | [references/ops.md](references/ops.md) |
 | 未反映の操作に整理・棚卸しの指示（`type: "tidy"`）がある | [references/tidy.md](references/tidy.md) |
-| hook が `【操縦席】`・`【見張り】`・`【worktree】` の行で何かを名指しした、開始・圧縮のあとの文に「全文は」が付いていた | [references/checks.md](references/checks.md) |
+| hook が `【操縦席】`・`【見張り】` の行で何かを名指しした、開始・圧縮のあとの文に「全文は」が付いていた | [references/checks.md](references/checks.md) |
 | 担当・worker を立てる、担当から判断の依頼が届いた | [references/workers.md](references/workers.md) |
 | サイドバーの名前・親子関係・状態をそろえる | worktree-flow skill の [references/sidebar.md](../worktree-flow/references/sidebar.md) |
 | カードの相談から返しが届いた、hook が反映していない返しか残った相談のタブを名指しした | [references/consult.md](references/consult.md)「カードの相談」 |
