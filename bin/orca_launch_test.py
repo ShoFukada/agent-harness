@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LAUNCH = os.path.join(HERE, "orca-launch")
@@ -167,7 +168,8 @@ class LaunchTest(unittest.TestCase):
         # 決まりの文言はリポジトリの中から読むので、入口と読む相手を一時のリポジトリの形に写して差し替える
         repo = os.path.join(self.tmp, "repo")
         for rel in ("bin/orca-launch", "bin/launch_runtime.py", "bin/replace_lead.py", "claude/bin/agent_models.py",
-                    "bin/stallwatch", "bin/worktree-sweep", "orca/plugins/cockpit/src/names.ts", "claude/bin/agy_launch.py",
+                    "bin/startup_screen.py", "bin/worktree_files.py", "bin/orca_cli.py", "bin/cockpit_ledger.py",
+                    "orca/plugins/cockpit/src/names.ts", "claude/bin/agy_launch.py",
                     "claude/bin/sandbox_tmp.py"):
             os.makedirs(os.path.dirname(os.path.join(repo, rel)), exist_ok=True)
             shutil.copy(os.path.join(HERE, "..", rel), os.path.join(repo, rel))
@@ -178,7 +180,7 @@ class LaunchTest(unittest.TestCase):
             fh.write(RULES + "\n")
         self.env = {**{k: v for k, v in os.environ.items() if k not in ("ORCA_WORKTREE_ID", "ORCA_WORKER")}, "ORCA_CLI_COMMAND": fake, "FAKE_LOG": self.log, "FAKE_WT": self.wt,
                     "CLAUDE_CONFIG_DIR": self.cfg, "ORCA_WORKER_SETTINGS": "/s/worker.json",
-                    "STALLWATCH_HOME": os.path.join(self.tmp, "stallwatch"), "HOME": self.tmp, "ORCA_LAUNCH_LEAD_TURN_WAIT_S": "0"}
+                    "HOME": self.tmp, "ORCA_LAUNCH_LEAD_TURN_WAIT_S": "0"}
 
     def run_launch(self, *extra, title="t", **env):
         return subprocess.run([sys.executable, self.launch, "--worktree", "path:" + self.wt, "--title", title,
@@ -646,6 +648,32 @@ class LaunchTest(unittest.TestCase):
         verbs = (["orchestration", "worker-release"], ["orchestration", "worker-stop"], ["worktree", "rm"])
         return [c for c in self.calls() if c[:2] in verbs]
 
+    def test_current_dispatch_matches_cockpit_window(self):
+        # 帳簿と偽の Orca を共用し、窓の taskLink による続き・やり直しの読み替えも含めて比べる。
+        links = {"next": {"id": "d3", "follow_up_of_dispatch_id": "d2"},
+                 "first": {"id": "d1"}, "other": {"id": "d4"}, "empty": None,
+                 "retry": {"id": "d2", "retry_of_dispatch_id": "d1"}}
+        c = {"tasks": [{"id": key, "worker": {"run_id": "run_1", "task_id": key}}
+                       for key in ("first", "retry", "other", "empty", "missing", "next")]}
+        c["tasks"][-1]["state"] = "ok"
+        env = {**self.env, "FAKE_LINKS": json.dumps(links)}
+        with mock.patch.dict(os.environ, env):
+            current = {t["id"]: d for t in ol.ledger.tasks(c, pending=True) if (d := ol.ledger.current_dispatch(t))}
+        script = """
+            import { readFileSync } from 'node:fs'
+            import { orcaCli } from './orca/plugins/cockpit/window/server.ts'
+            import { currentDispatches } from './orca/plugins/cockpit/window/orca-state.ts'
+            const cli = orcaCli(process.env.ORCA_CLI_COMMAND)
+            const chain = { tasks: cli.runTasks, link: cli.taskLink }
+            const { current } = await currentDispatches(JSON.parse(readFileSync(0, 'utf8')), chain, new Map())
+            console.log(JSON.stringify(current))
+        """
+        window = subprocess.run(["node", "--input-type=module", "-e", script], input=json.dumps(c), env=env,
+                                cwd=Path(HERE).parent, capture_output=True, text=True)
+        self.assertEqual(window.returncode, 0, window.stderr)
+        self.assertEqual(current, {"first": "d3", "retry": "d3", "other": "d4"})
+        self.assertEqual(current, json.loads(window.stdout))
+
     def test_replace_retires_the_old_lead_and_removes_its_worktree(self):
         # 2026-12-09 aoba-ai-platform: 担当を立て直した 17 分後に深田さんが「古いほうのworker消して欲しい」。新しい担当のターンが始まったら、
         # 旧担当の今の Dispatch（続きをたどった先）を報告を済ませていれば release、動いていれば stop し、居場所を消す。
@@ -839,7 +867,6 @@ class LaunchTest(unittest.TestCase):
             self.assertFalse(os.path.exists(self.log))
 
     def test_endpoint_takes_a_chat_session_or_a_real_terminal(self):
-        from unittest import mock
         shows = [{"terminalResource": {"terminalHandle": "structworker_1"}},  # チャットができる前の handle は端末ではない
                  {"terminalResource": {"terminalHandle": "structworker_1", "endpointIncarnation": "structured:sess_9"}}]
         with mock.patch.object(ol, "orca", side_effect=[{"ok": True, "result": x} for x in shows]), mock.patch.object(ol.time, "sleep"):

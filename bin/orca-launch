@@ -32,10 +32,12 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(ROOT, "claude", "bin"))
 import agent_models as models  # noqa: E402
 import agy_launch  # noqa: E402
+import cockpit_ledger as ledger  # noqa: E402
 import replace_lead  # noqa: E402
-from launch_runtime import SETTLED, TURN_SEEN, TURN_WAIT, load_tool, orca, repo_main, turn_started  # noqa: E402
+from launch_runtime import SETTLED, TURN_SEEN, TURN_WAIT, repo_main, turn_started  # noqa: E402
+from orca_cli import orca  # noqa: E402
+from startup_screen import screen_tail, startup_screen  # noqa: E402
 
-sw = load_tool("stallwatch")
 WAIT_MS = 90000
 # -a never では画面を開くところで MCP の承認が止まる。worker の Chrome だけを使い捨てにし、
 # 操作・観察・録画に使う道具に限って許可する。ファイルのアップロードや任意の JS 実行は含めない。
@@ -85,8 +87,8 @@ def seat():
 
 def stopped_at(handle, home, email, why, agent):
     """確認の画面か入力待ちにならずに止まった端末の、席（claude だけ）・画面の名前・画面の最後の行。"""
-    lines = sw.screen_tail(handle)
-    name = sw.startup_screen(lines) or why
+    lines = screen_tail(handle)
+    name = startup_screen(lines) or why
     where = email or (os.path.basename(os.path.dirname(home)) if home else "システムの既定のログイン")
     tail = "\n".join("  | " + l for l in lines[-8:])
     who = "席 %s の端末" % where if AGENTS[agent].reads_seat else "%s の端末" % agent
@@ -200,14 +202,7 @@ def command(a, home, path, place):
 
 def own_cockpit():
     """今のディレクトリから上にある操縦席の root（窓口の居場所）。担当・worker の worktree には操縦席が無い（git に入れない）。"""
-    d = os.getcwd()
-    while True:
-        if os.path.isfile(os.path.join(d, ".orca", "cockpit.json")):
-            return d
-        up = os.path.dirname(d)
-        if up == d:
-            return None
-        d = up
+    return ledger.cockpit_root_at(os.getcwd(), stop_at_git=False)
 
 
 def cockpit_root(given):
@@ -219,24 +214,20 @@ def cockpit_root(given):
     return repo_main()
 
 
-CHAT_HANDLE = "orca_session_id:"
-
-
-def as_written(o):
-    """担当の行を書く道具が受ける形にする。orca agent launch --surface chat の handle（orca_session_id:<id>）を terminal に書いた前の行は、
-    窓の読み込み（model.ts の parseCockpit）と同じく session に読み替える（書く道具はこの terminal を断るため。t183）。"""
-    t = o.get("terminal")
-    if isinstance(t, str) and t.startswith(CHAT_HANDLE) and not o.get("session"):
-        return {**{k: v for k, v in o.items() if k != "terminal"}, "session": t[len(CHAT_HANDLE):]}
-    return o
+def launch_cockpit(given):
+    root = cockpit_root(given)
+    path = ledger.cockpit_path(root or "")
+    if not root or not os.path.isfile(path):
+        sys.exit("orca-launch: 操縦席（.orca/cockpit.json）が見つからない。--cockpit-root で窓口のワークスペースを渡す")
+    return root, path, ledger.cockpit(root, strict=True)
 
 
 def owner_worktree(c, stream):
     """仕事の担当の worktree の id。担当がいない・Orca に見つからなければ None。"""
-    o = next((x for x in c.get("owners") or [] if x.get("stream") == stream and x.get("state") != "done"), None)
+    o = ledger.open_owner(c, stream)
     if not o:
         return None
-    o = as_written(o)
+    o = ledger.as_written(o)
     if o.get("session"):
         agents = (orca("agent", "list").get("result") or {}).get("agents") or []
         hit = next((x for x in agents if x.get("orcaSessionId") == o["session"]), None)
@@ -302,13 +293,8 @@ def utterance_section(root, reqs):
 
 def cockpit_plan(a):
     """--cockpit-task から題・comment・親の worktree と、済の条件・発言の原文を足した brief を決める。"""
-    root = cockpit_root(a.cockpit_root)
-    path = os.path.join(root or "", ".orca", "cockpit.json")
-    if not root or not os.path.isfile(path):
-        sys.exit("orca-launch: 操縦席（.orca/cockpit.json）が見つからない。--cockpit-root で窓口のワークスペースを渡す")
-    with open(path) as fh:
-        c = json.load(fh)
-    t = next((x for x in c.get("tasks") or [] if x.get("id") == a.cockpit_task), None)
+    root, path, c = launch_cockpit(a.cockpit_root)
+    t = next((x for x in ledger.tasks(c) if x.get("id") == a.cockpit_task), None)
     if not t:
         sys.exit("orca-launch: 操縦席にタスク %s が無い（%s）" % (a.cockpit_task, path))
     s = next((x for x in c.get("streams") or [] if x.get("id") == t.get("stream")), None)
@@ -382,12 +368,7 @@ def endpoint_of(dispatch, tries=15):
 
 def start_lead(a):
     """仕事の担当を立て、帳簿の owners[] に書く担当の行を出す。"""
-    root = cockpit_root(a.cockpit_root)
-    path = os.path.join(root or "", ".orca", "cockpit.json")
-    if not root or not os.path.isfile(path):
-        sys.exit("orca-launch: 操縦席（.orca/cockpit.json）が見つからない。--cockpit-root で窓口のワークスペースを渡す")
-    with open(path) as fh:
-        c = json.load(fh)
+    root, path, c = launch_cockpit(a.cockpit_root)
     s = next((x for x in c.get("streams") or [] if x.get("id") == a.lead), None)
     if not s:
         sys.exit("orca-launch: 操縦席に仕事 %s が無い（%s）" % (a.lead, path))
@@ -396,8 +377,7 @@ def start_lead(a):
     if form not in ("delegate", "cowork"):
         sys.exit("orca-launch: 仕事 %s は%s。担当を立てる前に仕事の形（delegate か cowork）を cockpit-write で決める"
                  % (a.lead, "見張る仕事で、担当を置かない" if form == "watch" else "形（form）が決まっていない"))
-    owners = c.get("owners") or []
-    have = replace_lead.check_owner(owners, a.lead, a.replace)
+    have = replace_lead.check_owner(c, a.lead, a.replace)
     if not a.name or not re.fullmatch(r"[a-z0-9][a-z0-9-]*", a.name):
         sys.exit("orca-launch: --lead には --name <英小文字・数字・- の slug> が要る（担当の worktree の名前。例 backlog-lead）")
     select_agent(a, form)
@@ -413,13 +393,13 @@ def start_lead(a):
     if not started.get("ok") or not r.get("runId") or not r.get("taskId"):
         sys.exit("orca-launch: 担当を立てられなかった%s" % ("。旧担当 %s はそのまま" % have["id"] if have else ""))
     where = endpoint_of(r["dispatchId"]) if r.get("dispatchId") else {}
-    nums = [int(m.group(1)) for o in owners if (m := re.fullmatch(r"o(\d+)", str(o.get("id"))))]
+    nums = [int(m.group(1)) for o in ledger.owners(c) if (m := re.fullmatch(r"o(\d+)", str(o.get("id"))))]
     row = {"id": "o%d" % (max(nums, default=0) + 1), "title": s.get("title") or a.lead, "stream": a.lead, "agent": a.agent,
            **where, "worker": {"run_id": r["runId"], "task_id": r["taskId"]}, "state": "open"}
     out = {"runId": r["runId"], "taskId": r["taskId"], "dispatchId": r.get("dispatchId"), "owner": row}
     problems = []
     if have:
-        out["replaced"] = {**as_written(have), "state": "done"}
+        out["replaced"] = {**ledger.as_written(have), "state": "done"}
         out["retired"], problem = replace_lead.finish(out["replaced"], old_wt, root, r)
         problems += [problem] if problem else []
     if form != s.get("form"):

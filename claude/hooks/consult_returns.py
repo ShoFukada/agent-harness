@@ -15,7 +15,7 @@ import subprocess
 import sys
 from cockpit_records import (
     ASK_ID, BINDING, CARD_ID, KEEPER, RETURN_ID, active_rulings, append_jsonl, append_utterance, cockpit, cockpit_root_at, is_relay, iso,
-    load_keep, locked, norm, now, open_lines, orca_bin, out, path_of, read_json, read_jsonl, ruling_line, ruling_num, rulings, save_keep,
+    load_keep, locked, norm, now, open_lines, out, path_of, read_json, read_jsonl, ruling_line, ruling_num, rulings, run_orca, save_keep,
     state_report, write_json
 )
 
@@ -742,9 +742,8 @@ def notify_main(root, owner, row, ask):
     body = "\n".join([head] + ["- " + s for s in said] + [json.dumps(ret, ensure_ascii=False)])
     frm = ["--from", os.environ["ORCA_TERMINAL_HANDLE"]] if os.environ.get("ORCA_TERMINAL_HANDLE") else []
     try:
-        done = subprocess.run([orca_bin(), "orchestration", "send", "--to", "run:" + run, *frm, "--type", "status",
-                               "--subject", subject, "--body", body, "--json"],
-                              capture_output=True, text=True, timeout=10)
+        done = run_orca(["orchestration", "send", "--to", "run:" + run, *frm, "--type", "status",
+                         "--subject", subject, "--body", body, "--json"], timeout=10)
     except (OSError, subprocess.TimeoutExpired) as e:
         why = str(e)
     else:
