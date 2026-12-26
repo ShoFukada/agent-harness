@@ -87,4 +87,6 @@ test('開いている許可カードは足さず、照合だけ求める。重�
   assert.match(r.warnings[0]!, /p1.*追加しない/)
   assert.doesNotMatch(r.warnings[0]!, /1枚出す/)
   assert.match(applyChange(r.next!, { cards: [{ ...card, id: 'p2' }] }).errors.join(), /1枚にまとめる/)
+  const deploy = { ...card, id: 'p3', title: 'AOBA-122 の修正を本番に出しますか', target: '本番環境', situation: { problem: '検証済み', ask: '本番に出してよいか' } }
+  assert.deepEqual(applyChange(r.next!, { cards: [deploy] }).errors, [])
 })

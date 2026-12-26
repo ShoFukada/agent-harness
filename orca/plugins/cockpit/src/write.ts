@@ -980,8 +980,11 @@ function backlogChecks(tasks: Map<string, TaskView>, cards: Card[], changed: Car
   const errors: string[] = []
   for (const [url, { key, rows }] of groups) {
     const match = new RegExp(`(?:^|[^A-Z0-9_])${key}(?![A-Z0-9_])`)
-    const open = cards.filter((c) => c.kind === 'permit' && c.state !== 'done' &&
-      (issues([c.href ?? ''])[0]?.url === url || match.test([c.title, c.target, c.situation?.ask].join(' '))))
+    // 同じ課題に触れた別の許可（本番への反映など）は数えない。
+    const open = cards.filter((c) => {
+      const text = [c.title, c.target, c.situation?.ask].join(' ')
+      return c.kind === 'permit' && c.state !== 'done' && /処理済み|完了に/.test(text) && (issues([c.href ?? ''])[0]?.url === url || match.test(text))
+    })
     if (open.length > 1 && open.some((c) => changed.some((x) => x.id === c.id)))
       errors.push(`Backlog ${key} の許可カードは1枚にまとめる（${open.map((c) => c.id).join('、')}）`)
     if (rows.some((r) => r.state !== 'ok')) continue
