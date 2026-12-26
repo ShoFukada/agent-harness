@@ -26,6 +26,17 @@ const closing = (c: Cockpit) => ({ ...c.owners![0]!, state: 'done' as const })
 const facts = (age = DAY): OrcaFacts => ({ workers: [], owners: [{ session: 'sess-aws', state: 'done', kind: 'chat', updatedAt: now - age, last: '構成案を提出しました。' }] })
 const show = (c: Cockpit, f = facts(), log: UserLog = { ops: [] }) => derive(c, log, [], '/a', f, now)
 
+test('担当の返事が段落の途中で切れても、行の題は仕事の名前のまま', () => {
+  const c = example()
+  const f = facts(1)
+  const last = '確認しました。\n\n' + '資料の修正を'.repeat(25) + '進めますか？'
+  f.owners![0]!.last = last
+  const row = show(c, f).queue[0]!
+  assert.equal(row.card.title, '構成案')
+  assert.equal(row.excerpt, '資料の修正を'.repeat(20) + '…')
+  assert.equal(row.card.last?.text, last)
+})
+
 test('担当の行と最後のタスクを済にする書き込み', () => {
   const c = example()
   const tasks = [finished(c)]
@@ -42,11 +53,13 @@ test('担当の行と最後のタスクを済にする書き込み', () => {
   c.streams[0]!.form = 'cowork'
   c.tasks = tasks
   const before = show(c, facts(DAY - 1))
-  assert.equal(before.queue[0]!.card.title, '構成案を提出しました。')
+  assert.equal(before.queue[0]!.card.title, '構成案')
+  assert.equal(before.queue[0]!.excerpt, '構成案を提出しました。')
   assert.equal(before.queue[0]!.agent?.ask?.kind, 'question')
   assert.equal(before.total, 1)
   const after = show(c)
-  assert.equal(after.queue[0]!.card.title, '片付け候補')
+  assert.equal(after.queue[0]!.card.title, '構成案')
+  assert.equal(after.queue[0]!.excerpt, '片付け候補')
   assert.ok(after.queue[0]!.cleanup)
   assert.equal(after.queue[0]!.agent?.ask, undefined)
   assert.equal(after.total, 0)

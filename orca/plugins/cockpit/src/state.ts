@@ -61,6 +61,8 @@ export type Row = CardView & {
   owner: OwnerRef
   stream?: Stream
   agent?: AgentRow
+  /** 一緒に作る仕事の題の下に出す、担当の問いか現在の様子。 */
+  excerpt?: string
   cleanup?: { text: string; reason?: string; requested: boolean }
 }
 
@@ -297,17 +299,15 @@ function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, inpu
       requested: openTidyOps(c, log).some((op) => op.text === instruction)
     }
     const waiting = !cleanup && !failed && (!!asked || ((!busy || asksBack || unread) && (state === 'done' || (talking && state !== 'working'))))
-    // 詳細の「最後のやり取り」には、題にした最後の段落より前だけを出す（同じ文を 2 度出さない。Neon）。題で切れた長い問いは全文を残す。
-    const paras = (text ?? '').split(/\n\s*\n/).filter((p) => p.trim())
-    const context = waiting && question && question.length <= 120 ? paras.slice(0, -1).join('\n\n') : text
+    const excerpt = cleanup ? '片付け候補' : !waiting ? `共同作業中（担当は${state === 'working' ? '作業中' : busy && !failed ? ' worker の作業待ち' : state ? (OWNER_WORD[state] ?? '入力待ち') : '状態不明'}）`
+      : asked?.agent?.ask?.kind === 'permit' ? asked.card.title : question ? askLine(question) : `担当「${owner.title}」が返事を待っている`
     const at = asked?.card.since ?? (live?.updatedAt ? new Date(live.updatedAt).toISOString() : undefined)
     const card: Card = {
       id: `${COWORK_ID}${s.id}`, rev: live?.updatedAt ?? 0, kind: 'talk', state: 'open', stream: s.id,
       ...(waiting && at && { since: at }),
-      title: cleanup ? '片付け候補' : !waiting ? `共同作業中（担当は${state === 'working' ? '作業中' : busy && !failed ? ' worker の作業待ち' : state ? (OWNER_WORD[state] ?? '入力待ち') : '状態不明'}）`
-        : asked?.agent?.ask?.kind === 'permit' ? asked.card.title : question ? askLine(question) : `担当「${owner.title}」が返事を待っている`,
+      title: s.title,
       tasks: [...new Set(c.tasks.filter((t) => t.stream === s.id && t.state !== 'ok').map((t) => t.id))],
-      ...(context && { last: { text: context, by: '担当', ...(at && { at }) } }),
+      ...(text && { last: { text, by: '担当', ...(at && { at }) } }),
       // 返事の本文が読めたときは、開くボタンで足りるので「次」を書かない（Neon）。
       next: cleanup ? undefined : !waiting ? (failed ? '担当が止まっている。止まった行の直し方を確認する'
         : busy && state !== 'working' ? '担当は worker の報告を待っている。報告が届くと担当が続ける' : '担当が作業中。開くと途中の様子を確認できる')
@@ -316,9 +316,9 @@ function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, inpu
     const agent: AgentRow = asked?.agent ?? {
       terminalId: owner.how === 'terminal' ? owner.terminal ?? null : null, title: owner.title, agent: null, state: state ?? 'working', since: live?.updatedAt ?? 0,
       worktree: live?.worktree, ...(owner.how !== 'terminal' && { chat: true }), session: owner.session,
-      ...(waiting && { ask: { kind: 'question' as const, text: text ?? card.title, from: `担当（${owner.title}）があなたの返事を待っている` } })
+      ...(waiting && { ask: { kind: 'question' as const, text: text ?? excerpt, from: `担当（${owner.title}）があなたの返事を待っている` } })
     }
-    return [{ card, status: 'mine', pending: false, root, ws: c.workspace.name, owner, stream: s, agent, ...(cleanup && { cleanup }) }]
+    return [{ card, status: 'mine', pending: false, root, ws: c.workspace.name, owner, stream: s, agent, excerpt, ...(cleanup && { cleanup }) }]
   })
   return { rows, absorbed }
 }
