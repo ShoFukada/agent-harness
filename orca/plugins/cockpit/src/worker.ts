@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { clipDraft, isDraftFormat } from './clip.ts'
+import { clipDraft, clipText, isDraftFormat } from './clip.ts'
 import { COUNTED, overlay, type UserLog } from './model.ts'
 import type { AgentRow, CockpitView, TalkResult } from './protocol.ts'
 import { isHot } from './dates.ts'
@@ -352,6 +352,8 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     }
     return { focused: await openWorkspace(worktree), how: '作業場所' }
   })
+  orca.panels.handle('cockpit.copy', async ({ text }) =>
+    typeof text === 'string' ? clipText(text) : { copied: false, reason: '本文の形が違います' })
   orca.panels.handle('cockpit.clip', async ({ text, format }) =>
     typeof text === 'string' && isDraftFormat(format) ? clipDraft(text, format) : { copied: false, reason: '本文か書式の形が違います' })
 

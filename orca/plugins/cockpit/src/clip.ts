@@ -49,6 +49,13 @@ export function runBin(bin: string, args: string[], o: { env?: NodeJS.ProcessEnv
   })
 }
 
+/** 素の文字列を入れる。GUI から起きた worker には LANG が無く、pbcopy が日本語を化かすので UTF-8 を指定する。 */
+export async function clipText(text: string, opts: ClipOpts = {}): Promise<ClipResult> {
+  const out = await runBin(opts.bin ?? '/usr/bin/pbcopy', opts.pasteboard ? ['-pboard', opts.pasteboard] : [], { env: { ...(opts.env ?? process.env), LC_ALL: 'en_US.UTF-8' }, timeoutMs: opts.timeoutMs ?? 10_000, input: text })
+  if (out.code === 0) return { copied: true }
+  return { copied: false, reason: out.timedOut ? 'pbcopy が時間内に終わりませんでした' : (out.stderr.trim().split('\n')[0] || out.error?.message || `pbcopy が ${out.code} で終わりました`).slice(0, 300) }
+}
+
 export async function clipDraft(text: string, format: DraftFormat, opts: ClipOpts = {}): Promise<ClipResult> {
   const bin = opts.bin ?? process.env.COCKPIT_CLIP_DRAFT ?? path.join(os.homedir(), '.local/bin/clip-draft')
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'cockpit-clip-'))

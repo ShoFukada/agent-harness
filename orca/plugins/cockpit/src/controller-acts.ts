@@ -55,7 +55,7 @@ export function acts(c: Ctx): Acts {
     // クリックの中でコピーする（ブラウザは操作の外のクリップボードへの書き込みを断る）。
     let copied = false
     try {
-      await navigator.clipboard.writeText(preface(r))
+      await t.copy(preface(r))
       copied = true
     } catch {
       copied = false
@@ -160,7 +160,7 @@ export function acts(c: Ctx): Acts {
     decide: (r) => void decide(r),
     talk: (r) => void talk(r),
     copyas: (r, el) => void (DRAFT_FORMATS.includes(el.dataset.format as DraftFormat) && copy(r, el.dataset.format as DraftFormat)),
-    copycmd: (r) => void navigator.clipboard.writeText(r.card.manual?.command ?? '').then(() => c.toast('コマンドをコピーしました'), c.fail),
+    copycmd: (r) => void t.copy(r.card.manual?.command ?? '').then(() => c.toast('コマンドをコピーしました'), c.fail),
     focus: (r) => void t.focusAgent(r.agent?.terminalId ?? null, r.agent?.worktree).then((x) => c.toast(talkMessage(focusResult(x, r.owner.title), false)), c.fail),
     other(r) {
       const k = keyOf(r)

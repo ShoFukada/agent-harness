@@ -83,7 +83,7 @@ export function copier(c: Ctx): (r: VRow, format?: DraftFormat, external?: boole
       const openUrl = async (url: string) => adminLink(url, r.card)
         ? { opened: false, reason: '管理者用のリンクは開きません' }
         : c.t.openUrl(url, r.root, { cardId: r.card.id, external })
-      const retry = await copyDraft(copyTarget(r.card.draft, format), { openUrl, clip: c.t.clip }, (text) => navigator.clipboard.writeText(text), c.toast, plainNext.has(k))
+      const retry = await copyDraft(copyTarget(r.card.draft, format), { openUrl, clip: c.t.clip }, c.t.copy, c.toast, plainNext.has(k))
       if (retry) plainNext.add(k)
       else plainNext.delete(k)
     } finally {

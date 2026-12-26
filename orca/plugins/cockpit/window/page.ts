@@ -25,6 +25,7 @@ const ctl = mount({
   openUrl: (url, root, options) => post('/api/openurl', { url, root, ...options }),
   focusAgent: (terminalId, worktree) => post('/api/focus', { terminalId, worktree }),
   talkStream: (root, stream) => post('/api/talk', { root, stream }),
+  copy: (text) => navigator.clipboard.writeText(text),
   clip: (text, format) => post('/api/clip', { text, format }),
   ask: (input) => post('/api/ask', input),
   askLookup: (root, q) => post('/api/asklookup', { root, q }),

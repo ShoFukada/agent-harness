@@ -13,6 +13,8 @@ export type Transport = {
   focusAgent(terminalId: string | null, worktree?: string): Promise<FocusResult>
   /** 仕事の担当（無ければ窓口）を開く。窓の全体のタブが使う。カードが無いので話し中の印は付けない。 */
   talkStream?(root: string, stream: string): Promise<TalkResult>
+  /** 素の文字列をクリップボードに入れる。Orca のパネルは navigator.clipboard を断られるので、画面ごとに入れ方を渡す。 */
+  copy(text: string): Promise<void>
   /** 送る文面を宛先の書式でクリップボードに入れる（clip-draft を呼ぶ）。 */
   clip(text: string, format: DraftFormat): Promise<ClipResult>
   /** 窓から質問する（consult --ask）・質問の前に判断の記録を引く・「これで決める」・質問のタブを開く。窓だけが持つ。 */

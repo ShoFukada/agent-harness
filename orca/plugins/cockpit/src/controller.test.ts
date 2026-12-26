@@ -40,7 +40,8 @@ function setup(views: CockpitView[] = [view()], opts: { panel?: boolean; window?
     localStorage: w.localStorage,
     matchMedia: w.matchMedia.bind(w),
     addEventListener: w.addEventListener.bind(w),
-    navigator: { clipboard: { writeText: async (s: string) => void clip.push(s) } }
+    // Orca のパネルと同じく、画面からの書き込みは断る。
+    navigator: { clipboard: { writeText: async () => { throw new Error('Write permission denied.') } } }
   }
   saved = Object.keys(globals).map((k) => [k, Object.getOwnPropertyDescriptor(g, k)] as const)
   for (const [k, v] of Object.entries(globals)) Object.defineProperty(g, k, { value: v, configurable: true, writable: true })
@@ -59,6 +60,7 @@ function setup(views: CockpitView[] = [view()], opts: { panel?: boolean; window?
     openUrl: async (...a) => (calls.push(['openUrl', ...a]), { opened: true }),
     focusAgent: async (...a) => (calls.push(['focusAgent', ...a]), { focused: true, how: '端末' }),
     talkStream: async (...a) => (calls.push(['talkStream', ...a]), { opened: true, how: '担当のチャット' }),
+    copy: async (text) => void clip.push(text),
     clip: async (...a) => (calls.push(['clip', ...a]), { copied: true }),
     ask: async (input) => (calls.push(['ask', input]), { opened: true, ask: 'q9' }),
     askLookup: async (...a) => (calls.push(['askLookup', ...a]), { hits: [] }),
@@ -241,6 +243,17 @@ test('「担当と話す」は前置きをコピーし、担当を開いて知�
   s.key('t')
   await s.flush()
   assert.equal(s.calls.filter((c) => c[0] === 'talk').length, 2)
+})
+
+test('手作業のコマンドのコピーは、画面から直接書けない Orca のパネルでも入る', async () => {
+  const v = view(1, '/ws/konan')
+  v.cockpit!.cards.find((c) => c.id === 'p7')!.manual = { where: 'ターミナル', command: 'echo 日本語', steps: ['実行する'], check: '確認する' }
+  const s = setup([v], { panel: true })
+  s.click('[data-sel="/ws/konan#p7"]')
+  s.click('[data-act="copycmd"][data-key="/ws/konan#p7"]')
+  await s.flush()
+  assert.deepEqual(s.clip, ['echo 日本語'])
+  assert.equal(s.ui.toast?.text, 'コマンドをコピーしました')
 })
 
 test('書式の確認が済んでいない文面はコピーせず、済んだら素の文字列のあと書式つきでコピーしてスレッドを開く', async () => {

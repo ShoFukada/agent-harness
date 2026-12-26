@@ -228,6 +228,8 @@ declare module 'orca' {
     /** カードの案件 root に属する URL またはファイルを開く。前面とプロファイルは worker が選ぶ。 */
     'cockpit.open': { input: OpenInput; output: OpenResult }
     'cockpit.focus': { input: { terminalId?: string; worktree?: string }; output: FocusResult }
+    /** 素の文字列をクリップボードに入れる。 */
+    'cockpit.copy': { input: { text: string }; output: ClipResult }
     /** 送る文面を clip-draft に渡し、宛先の書式でクリップボードに入れる。 */
     'cockpit.clip': { input: { text: string; format: DraftFormat }; output: ClipResult }
     /** カードの担当を開く（担当の端末を前に出す。チャットの担当はワークスペースを開く）。 */

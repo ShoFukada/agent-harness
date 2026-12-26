@@ -8,7 +8,7 @@ import path from 'node:path'
 import { after, test } from 'node:test'
 import { DRAFTS, REVIEW_SAMPLE } from '../fixtures/drafts.ts'
 import { copyTarget } from './controller-copy.ts'
-import { clipDraft } from './clip.ts'
+import { clipDraft, clipText } from './clip.ts'
 import { draftFormat } from './model.ts'
 
 const BIN = process.env.COCKPIT_CLIP_DRAFT ?? path.join(homedir(), '.local/bin/clip-draft')
@@ -151,4 +151,13 @@ test('コピーの書式: clip-draft が無い・失敗したときは入れた�
   const r = await clipDraft('本文', 'teams', { bin: path.join(dir, 'missing') })
   assert.equal(r.copied, false)
   assert.ok(r.reason)
+})
+
+test('素の文字列のコピー: LANG の無い環境（Orca の worker）でも日本語が化けず、失敗は理由を返す', { skip: process.platform !== 'darwin' }, async () => {
+  const env = { PATH: '/usr/bin:/bin', HOME: process.env.HOME }
+  // 普段のクリップボードを書き換えないよう、検索用の pasteboard に入れる。
+  assert.deepEqual(await clipText('日本語\n2行目', { pasteboard: 'find', env }), { copied: true })
+  const got = execFileSync('/usr/bin/pbpaste', ['-pboard', 'find'], { env: { ...env, LC_ALL: 'en_US.UTF-8' }, encoding: 'utf8' })
+  assert.equal(got, '日本語\n2行目')
+  assert.equal((await clipText('x', { bin: path.join(dir, 'missing') })).copied, false)
 })

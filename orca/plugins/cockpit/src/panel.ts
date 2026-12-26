@@ -16,6 +16,10 @@ const ctl = mount(
       ? orca.shell.openExternal(url)
       : orca.plugin.request('cockpit.open', { root, url, ...options }, { timeoutMs: 120_000 }),
     focusAgent: (terminalId, worktree) => orca.plugin.request('cockpit.focus', { ...(terminalId && { terminalId }), ...(worktree && { worktree }) }),
+    copy: async (text) => {
+      const r = await orca.plugin.request('cockpit.copy', { text })
+      if (!r.copied) throw new Error(r.reason)
+    },
     clip: (text, format) => orca.plugin.request('cockpit.clip', { text, format })
   },
   { panel: true }
