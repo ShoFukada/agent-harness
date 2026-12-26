@@ -567,8 +567,9 @@ def git_log(root):
 
 
 def ask_context(root, ask_id, *, fit=None):
-    """質問の相手に最初に渡す文脈（11.1・11.6 の 1・6）。カード付きはカードの相談と同じ束、仕事付きは仕事とタスクと関係する判断、ほかは有効な判断を新しい順に全部
-    （上限を超えた古いものは id とパスだけ）。rulings_seen は実際に渡した判断の最後の id。git の最近の履歴も付ける。"""
+    """質問の起動時と圧縮後に渡す文脈（11.1・11.6 の 1・6）。カード付きはカードの相談と同じ束、仕事付きは仕事とタスクと関係する判断、
+    ほかは有効な判断を新しい順に渡す。仕事付きの起動時は仕事の判断をすべて載せる。上限で省いた判断は id とパスだけを示す。
+    rulings_seen は実際に渡した判断の最後の id。git の最近の履歴も付ける。"""
     bound = ask_binding(root, ask_id)
     card_id, task_id, stream_id = bound.get("カード"), bound.get("タスク"), bound.get("仕事")
     log = git_log(root)
@@ -590,17 +591,25 @@ def ask_context(root, ask_id, *, fit=None):
         # 仕事とタスクの詳細は従来の consult と同じく枠の外。タスクが多い仕事でも判断に使える字数を減らさない。
         body, size, dropped, seen = [], len("\n".join(out)), [], 0
         rows = rulings(root)
+        required = set()
         if stream_id:
             tasks = stream_tasks(c, stream_id)
             details = stream_context(root, c, stream_id, tasks)
-            act = related_rulings(rows, None, stream_id, [t["id"] for t in tasks])
+            task_ids = [t["id"] for t in tasks]
+            act = related_rulings(rows, None, stream_id, task_ids)
+            if fit is None:
+                # 起動時は仕事の判断を必ず載せ、残りの枠だけを全体の制約に使う。置き換え元も含めて前からたどる。
+                touches = touches_card(None, stream_id, task_ids)
+                for row in rows:
+                    if touches(row) or required.intersection(row.get("supersedes") or []):
+                        required.add(row.get("id"))
             heading = "仕事に関係する有効な判断（仕事の判断、全体の制約の順に、それぞれ新しい順。原文つき）"
         else:
             act = sorted(active_rulings(rows), key=ruling_num, reverse=True)
             heading = "有効な判断（新しい順。原文つき）"
         for r in act:
             line = "- " + ruling_line(r)
-            if size + len(line) + 1 > CONTEXT_LIMIT:
+            if r["id"] not in required and size + len(line) + 1 > CONTEXT_LIMIT:
                 dropped.append(r["id"])
                 continue
             body.append(line)

@@ -965,6 +965,25 @@ class AskFromWindow(Base):
         compact = json.loads(self.hook("SessionStart", env=self.ask_env("ask3"), source="compact"))
         self.assertIn(text.strip(), compact["hookSpecificOutput"]["additionalContext"])
 
+    def test_launch_keeps_all_stream_rulings_beyond_the_compact_limit(self):
+        self.cockpit["tasks"][0]["stream"] = "s7"
+        self.write_cockpit()
+        self.rule(kind="decision", text="旧案", affects=["t1"])
+        self.rule(kind="constraint", text="新案", quote="変更", supersedes=["R3"])
+        self.rule(kind="constraint", text="仕事の制約", quote="期限", dec="s7")
+        self.rule(kind="decision", text="作業", affects=["t1"])
+        self.rule(kind="decision", text="s7 " + "長" * 8000)
+        self.rule(kind="constraint", text="全体の制約", quote="全員")
+        launch = self.tool_args("ask-context", "ask3").stdout
+        self.assertEqual(re.findall(r"^- (R\d+) \[", launch, re.M), ["R7", "R6", "R5", "R4"])
+        self.assertIn("rulings_seen: R7", launch)
+        self.assertIn("ほか 2 件（R8・R1）", launch)
+        compact = json.loads(self.hook("SessionStart", env=self.ask_env("ask3"), source="compact"))
+        text = compact["hookSpecificOutput"]["additionalContext"]
+        self.assertEqual(re.findall(r"^- (R\d+) \[", text, re.M), ["R6", "R5", "R4", "R8", "R1"])
+        self.assertIn("ほか 1 件（R7）", text)
+        self.assertIn("rulings_seen: R8", text)
+
     def test_compact_keeps_stream_rulings_even_with_a_long_task_list(self):
         self.cockpit["tasks"] += [{"id": "t%d" % i, "stream": "s7", "title": "完了" * 80, "state": "ok"} for i in range(3, 80)]
         self.write_cockpit()
