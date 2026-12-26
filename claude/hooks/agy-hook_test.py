@@ -462,8 +462,8 @@ class WorkerInTheMainFolder(Base):
             self.use_transcript("transcript-rec.jsonl")
             self.run_hook("PreInvocation", invoke)
             self.use_transcript("transcript-compact.jsonl")
-            self.assertIn("圧縮のあとの組み直し", str(self.run_hook("PreInvocation", invoke)))
             self.assertEqual(self.run_hook("PreToolUse", send)["decision"], "deny")
+            self.assertIn("圧縮のあとの組み直し", str(self.run_hook("PreInvocation", invoke)))
             subprocess.run([self.KEEP, "resume", self.work], input='{"next":"箱を調べる"}',
                            text=True, capture_output=True, check=True)
             self.assertIsNone(self.run_hook("PreToolUse", send))
@@ -532,6 +532,36 @@ class Compactions(Base):
         self.invoke()
         self.assertEqual(self.invoke(), {})
         self.assertEqual(self.names(), ["prompt", "start", "prompt"])
+
+    def test_reopen_after_the_compaction_was_answered(self):
+        os.remove(os.path.join(self.dir, "state", "conv-1.json"))
+        self.use_transcript("transcript-compact.jsonl", [
+            {"step_index": 3, "type": "PLANNER_RESPONSE", "source": "MODEL", "content": "続けます"},
+            {"step_index": 4, "type": "USER_INPUT", "content": "次"}])
+        self.assertEqual(self.invoke()["injectSteps"][0]["systemMessage"]["systemMessage"], "発言")
+        self.assertEqual(self.names(), ["prompt", "prompt"])
+
+    def test_reopen_keeps_a_prompt_compacted_before_any_reply(self):
+        os.remove(os.path.join(self.dir, "state", "conv-1.json"))
+        with open(self.transcript, "w") as f:
+            for row in ({"step_index": 0, "type": "USER_INPUT", "content": "新しい依頼"}, self.checkpoint):
+                print(json.dumps(row), file=f)
+        self.invoke()
+        self.assertEqual(self.names(), ["prompt", "start", "prompt"])
+        self.assertEqual(self.calls("prompt")[-1]["input"]["prompt"], "新しい依頼")
+
+    def test_compaction_seen_first_at_a_tool(self):
+        tool = self.recorded("pre-run_command.json")
+        self.run_hook("PreToolUse", tool)
+        self.run_hook("PreToolUse", tool)
+        self.assertEqual(self.names(), ["prompt", "post", "start"])
+        self.assertEqual(self.invoke()["injectSteps"][0]["systemMessage"]["systemMessage"], "照合\n\n組み直し")
+        self.assertEqual(self.invoke(), {})
+
+    def test_records_survive_an_interrupted_reply(self):
+        self.run_hook("PreToolUse", self.recorded("pre-run_command.json"))
+        self.use_transcript("transcript-compact.jsonl", [{"step_index": 3, "type": "USER_INPUT", "content": "やめて次"}])
+        self.assertEqual(self.invoke()["injectSteps"][0]["systemMessage"]["systemMessage"], "照合\n\n組み直し\n\n発言")
 
     def test_bad_tail_does_not_hide_checkpoint(self):
         with open(self.transcript, "a") as f:

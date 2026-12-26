@@ -226,6 +226,16 @@ class Switch(Base):
         self.assertIn("窓口を退いた", json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"])
         self.assertEqual(self.pretool("orca orchestration worker-list", "c-old", env=self.claude_env()), "")
 
+    def test_a_retired_chats_compaction_keeps_the_new_mains_check(self):
+        self.take_over_with_gemini()
+        send = "orca orchestration worker-start --task task_a"
+        denied = self.pretool(send, "g-1", env=self.agy_env())
+        self.assertIn("再開の確かめ", denied)
+        env = self.claude_env()
+        self.hook("PostCompact", env=env, session_id="c-old", trigger="auto", compact_summary="")
+        self.assertEqual(self.hook("SessionStart", env=env, session_id="c-old", source="compact"), "")
+        self.assertEqual(self.pretool(send, "g-1", env=self.agy_env()), denied)
+
     def test_a_silent_cockpit_write_failure_is_reported(self):
         silent = os.path.join(self.root, "silent-write")
         with open(silent, "w") as fh:

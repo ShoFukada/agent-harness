@@ -495,6 +495,9 @@ def on_postcompact(root, inp):
                        "summary_chars": len(summary), "state_md_age_sec": int(now().timestamp() - memo) if memo else None,
                        "state_md_stale": bool(memo) and newest > memo, "summary_issues": issues, "required_paths": required})
     keep.pop("precompact", None)
+    if retired(root, session):
+        save_keep(root, keep)
+        return
     v = keep.get("verify") or {}
     keep["verify"] = {"pending": True, "since": iso(), "session": session, "failures": v.get("failures", 0) if v.get("pending") else 0,
                       "required_paths": required, "summary_issues": issues}
@@ -523,7 +526,8 @@ def on_session_start(root, inp):
         if hint:
             out({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": hint}})
         return
-    if source != "compact":
+    # 確かめ待ちは 1 つしか持てない。退いた会話が上書きすると、今の窓口の停止が外れる（窓口に戻るときは takeover_text が記録を渡す）
+    if source != "compact" or retired(root, session):
         return
     v = keep.get("verify") or {}
     if not (v.get("pending") and v.get("session") == session):

@@ -608,24 +608,28 @@ def on_session_start(inp):
     return inject(o["context"] + ([listing] if listing else []), o["notice"])
 
 
+def answered(rows, row):
+    return any(r.get("type") == "PLANNER_RESPONSE" and type(r.get("step_index")) is int
+               and r["step_index"] > row["step_index"] for r in rows)
+
+
 def replay_compaction(base, state, rows, user):
     checkpoint = last_checkpoint(rows)
-    # -1 は記録を読めて、まだ圧縮されていない。控えが無いときだけ古い圧縮の再集計を避ける。
+    known = "checkpoint_step" in state
+    # -1 は、記録を読めて、まだ圧縮されていない。
     if not checkpoint or checkpoint["step_index"] <= state.get("checkpoint_step", -1):
-        if rows and "checkpoint_step" not in state:
+        if rows and not known:
             state["checkpoint_step"] = -1
             save_state(base["session_id"], state)
         return [], []
-    context, notice = [], []
-    known = "checkpoint_step" in state
     state["checkpoint_step"] = checkpoint["step_index"]
-    if not known and user and "prompt_step" not in state:
-        # 開き直した会話で、圧縮前や既に返答のある発言を再送しない。
-        if user["step_index"] < checkpoint["step_index"] or any(
-                r.get("type") == "PLANNER_RESPONSE" and type(r.get("step_index")) is int
-                and r["step_index"] > user["step_index"] for r in rows):
-            state["prompt_step"] = user["step_index"]
+    if not known and user and "prompt_step" not in state and answered(rows, user):
+        state["prompt_step"] = user["step_index"]
     save_state(base["session_id"], state)
+    # 控えは起動ごとに消える。返答のある圧縮まで流し直すと、開き直すたびに再開の確かめが掛かる
+    if not known and answered(rows, checkpoint):
+        return [], []
+    context, notice = [], []
     if known:
         post = dict(base, hook_event_name="PostCompact", trigger="auto", compact_summary=checkpoint["content"])
         o = run_event("PostCompact", post, target="auto")
@@ -636,6 +640,22 @@ def replay_compaction(base, state, rows, user):
     context.extend(o["context"])
     notice.extend(o["notice"])
     return context, notice
+
+
+def replay_before_tool(inp):
+    """圧縮は PreInvocation のあと、モデルを呼ぶ直前にも起きる。その返答の道具にも、再開の確かめを効かせる。"""
+    conversation = inp.get("conversationId") or ""
+    base = common(inp, "PreToolUse")
+    state = load_state(conversation)
+    if "checkpoint_step" not in state:
+        return
+    context, notice = replay_compaction(base, state, rows_of(base["transcript_path"]), None)
+    if context or notice:
+        state = load_state(conversation)
+        # 作業記録は、返答が中断されて次の発言に移っても渡す
+        state["pending"] = (state.get("pending") or []) + [{"to": "model", "text": t, "keep": True} for t in context] \
+            + [{"to": "user", "text": t} for t in notice]
+        save_state(conversation, state)
 
 
 def on_pre_invocation(inp):
@@ -649,7 +669,7 @@ def on_pre_invocation(inp):
         # 新しい発言。hook より先に控える（hook が長引いて agy に打ち切られても、次の呼び出しで同じ発言を二度渡さない）
         # 前のターンのモデル向けの指摘は持ち越さない（中断されたターンの指摘が別の依頼に入る）。利用者向けの知らせは出す
         state = {"prompt_step": user.get("step_index"), "checkpoint_step": state["checkpoint_step"],
-                 "pending": [p for p in state.get("pending") or [] if p.get("to") == "user"]}
+                 "pending": [p for p in state.get("pending") or [] if p.get("to") == "user" or p.get("keep")]}
         save_state(conversation, state)
         o = run_event("UserPromptSubmit", dict(base, prompt=prompt_text(user.get("content"))))
         if o["block"]:
@@ -675,6 +695,10 @@ def tool_payload(inp, event):
 def on_pre_tool(inp):
     conversation = inp.get("conversationId") or ""
     call, payload = tool_payload(inp, "PreToolUse")
+    try:
+        replay_before_tool(inp)
+    except OSError as e:
+        log("PreToolUse", "agy-hook", "圧縮のあとの記録を控えられない: %s" % e)
     before = original_text(payload["tool_input"].get("file_path")) if call.get("name") in WRITE_TOOLS else None
     o = run_event("PreToolUse", payload, target=payload["tool_name"])
     try:
