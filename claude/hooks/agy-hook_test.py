@@ -395,6 +395,51 @@ class HookEnv(Base):
         self.assertIsNone(self.run_hook("PreToolUse", self.inp))
 
 
+class WorkerInTheMainFolder(Base):
+    """本線のフォルダで動かした agy が窓口になるのは、深田さんが話しかけたときだけ（R253）。worker は窓口の記録に触らない。"""
+
+    KEEP = os.path.join(HERE, "compaction-keep.py")
+
+    def setUp(self):
+        Base.setUp(self)
+        os.makedirs(os.path.join(self.work, ".git"))
+        os.makedirs(os.path.join(self.work, ".orca"))
+        with open(os.path.join(self.work, ".orca", "cockpit.json"), "w", encoding="utf-8") as f:
+            json.dump({"version": 3, "main": {"agent": "claude", "run_id": "run_main", "terminal": "term_agy"}}, f)
+        self.orca_log = os.path.join(self.dir, "orca.log")
+        self.orca = os.path.join(self.dir, "orca")
+        with open(self.orca, "w") as f:
+            f.write('#!/bin/sh\necho "$*" >> "%s"\necho \'{"ok": true, "result": {"runId": null}}\'\n' % self.orca_log)
+        os.chmod(self.orca, 0o755)
+        entry = [{"hooks": [{"type": "command", "command": self.KEEP}]}]
+        self.settings({"SessionStart": entry, "UserPromptSubmit": entry, "Stop": entry})
+
+    def talk(self, **mark):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CONSULT_", "ORCA_"))}
+        env.pop("CLAUDECODE", None)
+        env.update(COMPACTION_KEEP_ORCA=self.orca, COCKPIT_WRITE="/usr/bin/true", ORCA_TERMINAL_HANDLE="term_agy",
+                   ORCA_WORKTREE_ID="r::" + self.work, **mark)
+        with patch.dict(os.environ, env, clear=True):
+            self.run_hook("SessionStart", self.recorded("session-start.json"))
+            self.run_hook("PreInvocation", self.recorded("pre-invocation-0.json"))
+        try:
+            with open(self.orca_log) as f:
+                return [line for line in f if "run-use" in line]
+        except FileNotFoundError:
+            return []
+
+    def test_a_worker_leaves_the_run_and_the_records(self):
+        # 12/26 に ORCA_WORKER=1 の agy を 3 案件の本線で起動し、窓口の Run と発言の記録が書き換わった
+        self.assertEqual(self.talk(ORCA_WORKER="1"), [])
+        self.assertEqual(os.listdir(os.path.join(self.work, ".orca")), ["cockpit.json"])
+
+    def test_a_person_talking_to_a_new_chat_still_takes_over(self):
+        self.assertEqual(len(self.talk()), 1)
+        with open(os.path.join(self.work, ".orca", "cockpit", "main-session.json")) as f:
+            self.assertEqual(json.load(f)["session_id"], "conv-1")
+        self.assertTrue(os.path.exists(os.path.join(self.work, ".orca", "cockpit", "utterances.jsonl")))
+
+
 class Prompts(Base):
     """PreInvocation はモデルを呼ぶたびに来るが、UserPromptSubmit は会話記録のユーザー入力の行ごとに 1 回（H1）。"""
 

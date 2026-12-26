@@ -659,7 +659,7 @@ def conversation(inp):
     ask = os.environ.get("CONSULT_ASK")
     if ask:
         return "ask", *thread_target(ask, ASK_ID)
-    if os.environ.get("CONSULT_THREAD"):
+    if os.environ.get("CONSULT_THREAD") or os.environ.get("ORCA_WORKER") == "1":
         return None
     root = cockpit_root_at(cwd)
     if root:

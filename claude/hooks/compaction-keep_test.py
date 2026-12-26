@@ -1351,6 +1351,16 @@ class MainSession(Base):
         with open(path) as fh:
             self.assertEqual(json.load(fh)["config_dir"], "")
 
+    def test_a_worker_at_the_root_does_not_take_over_the_run(self):
+        # 本線のフォルダで動かした agy の worker が Run を引き継ぎ、3 案件の窓口に知らせが届かなくなった（12/26）
+        kept = sorted(os.listdir(os.path.join(self.root, ".orca")))
+        env = self.env(FAKE_RUN="", ORCA_WORKER="1", ORCA_WORKTREE_ID="repo::%s" % self.root)
+        self.assertEqual(self.hook("UserPromptSubmit", env=env, prompt="課題を 1 件読んで", transcript_path="/t/w.jsonl"), "")
+        self.assertEqual(self.hook("Stop", env=env, last_assistant_message="done"), "")
+        self.assertEqual(sorted(os.listdir(os.path.join(self.root, ".orca"))), kept)
+        self.assertFalse(os.path.exists(self.orca_log) and "run-use" in read(self.orca_log))
+        self.assertEqual(self.jsonl("utterances.jsonl"), [])
+
     def test_a_ledger_without_the_run_writes_no_session(self):
         del self.cockpit["main"]["run_id"]
         self.write_cockpit()
