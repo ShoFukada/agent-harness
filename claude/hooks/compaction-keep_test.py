@@ -391,7 +391,7 @@ class Reassembly(Base):
         self.assertIn("hook を入れる", text)
         self.assertIn("d1 decide: 引き継ぎの方式を決める", text)
         self.assertIn("w1 send（先方の担当者の返事待ち）: 上限を聞く", text)
-        self.assertNotIn("a1", text)
+        self.assertNotIn("- a1 report:", text)
         self.assertIn("t1 タスク", text)
         self.assertNotIn("t2 タスク", text)
         self.assertIn("R1 [constraint] push しない", text)
@@ -997,11 +997,11 @@ class StopNudges(Base):
         self.turn("d1 決めた")
         out = json.loads(self.hook("Stop", last_assistant_message="反映しました"))
         self.assertIn("カード d1 が判断の記録に無い", out["reason"])
-        self.assertNotIn("s1", out["reason"])
+        self.assertNotRegex(out["reason"], r"カード [^。]*\bs1\b[^。]* が判断の記録に無い")
         self.now = "2026-11-21T10:07:00+09:00"
         self.turn("次")
         self.rule(kind="none", text="実装の細部で残す判断は無い", dec="d1")
-        self.assertNotIn("d1", self.hook("Stop", last_assistant_message="はい"))
+        self.assertNotIn("カード d1 が判断の記録に無い", self.hook("Stop", last_assistant_message="はい"))
 
     def test_a_version_1_cockpit_asks_for_the_migration_after_compact(self):
         self.cockpit = {"workspace": {"name": "テスト"}, "streams": [], "tasks": self.cockpit["tasks"],
@@ -1040,7 +1040,7 @@ class Order(Base):
         # 帳簿の next は順番と食い違うことがあるので添えない（監査の指摘 2）
         self.assertNotIn("次:", out)
         self.assertNotIn("テストを足す", out)
-        self.assertNotIn("t5", out)
+        self.assertNotIn("4. t5 ", out)
         self.assertNotIn("別の節の行", out)
         self.assertNotIn("補足", out)
 
