@@ -98,32 +98,33 @@ a{color:var(--focus)}
 <div class="wrap">
 <header>
 <h1>agent-harnessの詳しい図（全体像・タスクの分類・処理の流れ）</h1>
-<p class="meta">2026-11-23作成。agent-harnessのmain（a7ad8a8）の判定の関数 <code>state.ts</code>・書く道具 <code>cockpit-write</code>・窓のサーバー・hook・見張りのスクリプトと、cockpit skill・worktree-flow skill・READMEから起こした。概観は<a href="harness-map.html">見取り図</a>にある。</p>
+<p class="meta">役割と経路の全体像は<a href="harness-map.html">見取り図</a>にある。帳簿の欄はcockpit skillの <code>references/schema.md</code> で確かめられる。</p>
 </header>
 
 <h2 id="s1"><span class="id">1</span>背景と前提</h2>
-<p>agent-harnessは、Orcaで複数のエージェントを並べて動かすときに、深田さんが判断と大事な確認にだけ頭を使えるようにする道具の集まりです。13:05に入れた<a href="harness-map.html">見取り図</a>は、役と知らせの経路の概観に絞り、カードの種類・hook・ファイルごとの読み書きはREADMEとskillを指すだけにしていました（見取り図のQ3）。</p>
-<p>11/23 14:12の依頼「このハーネスの全体像とかタスクの分類とか処理フローとかを詳細まで図にして」を受けて、このページでは見取り図より細かく、誰がどのファイルを読み書きするか、タスクがどう分類されて状態がどう決まるか、発言から済までの流れを図にしました。欄の定義はすべてcockpit skillの <code>references/schema.md</code> にあるので、このページでは図と流れだけを扱い、各節の「細部」から元の文書を指します。</p>
+<p>案件ごとの窓口が作業を進め、深田さんは操縦席の窓とOrcaのパネルで判断や確認をします。このページでは誰がどの記録を読み書きし、タスクの状態がどう決まり、依頼がどう済になるかを示します。</p>
+
 <p>IDの先頭の文字は次のとおりです。章と節は数字、図は図1〜図14、結論はK、用語はV、ファイルはF、タスクの判定はJ、流れはA（発言から済）・B（窓の操作）・C（窓からの質問）・M（圧縮と再開）・S（席と帯）、書く道具の規則はW、確かめてほしいことはQ。</p>
 <table>
 <thead><tr><th>ID</th><th>語</th><th>何か</th></tr></thead>
 <tbody>
-<tr id="V1"><td class="n">V1</td><td>窓</td><td>操縦席の窓。左のディスプレイのブラウザタブ（<code>127.0.0.1:47231</code>）で、要対応・全体・対応済みの3タブ。Orcaの右サイドバーのパネルも同じ部品で出る</td></tr>
+<tr id="V1"><td class="n">V1</td><td>窓・パネル</td><td>窓（<code>127.0.0.1:47231</code>）では案件を横断して「要対応」「全体」「やりとり」「対応済み」を見る。Orcaの右のパネルには前面の案件を同じ部品で表示する</td></tr>
 <tr id="V2"><td class="n">V2</td><td>窓口</td><td>ワークスペースのメイン。深田さんと話し、帳簿を書く唯一のエージェント</td></tr>
 <tr id="V3"><td class="n">V3</td><td>担当</td><td>1つの仕事を終わりまで受け持つチャット。自分のRunを持ち、自分のworkerを立てる</td></tr>
 <tr id="V4"><td class="n">V4</td><td>worker</td><td>1つのworktreeの端末でコードを書くエージェント。worker用の設定（sandbox）で起こす</td></tr>
-<tr id="V5"><td class="n">V5</td><td>写しの会話</td><td>窓の「質問」から立つ、窓口の会話を写した相手（<code>claude --resume --fork-session</code>。窓口がGeminiなら文脈の束だけを渡した新しいclaude）。Read・Grep・Globだけを使い、帳簿に触れない</td></tr>
+<tr id="V5"><td class="n">V5</td><td>写しの会話</td><td>窓の「やりとり」から立つ、窓口の会話を写した相手（<code>claude --resume --fork-session</code>。窓口がGeminiなら文脈の束だけを渡した新しいclaude）。Read・Grep・Globだけを使い、帳簿に触れない</td></tr>
 <tr id="V6"><td class="n">V6</td><td>相談のタブ</td><td>担当のいないカードで「窓口と協議」を押すと立つ、そのカード専用の相談</td></tr>
 <tr id="V7"><td class="n">V7</td><td>郵便受けの端末</td><td>AIを動かさない端末（タブ名「操縦席｜郵便受け」）。窓や見張りのようなOrcaの外のプロセスが知らせを送るときの送り主</td></tr>
 <tr id="V8"><td class="n">V8</td><td>Run・Dispatch</td><td>Orcaのorchestrationの単位。Runは知らせで起こされる役（coordinator）が持ち、Dispatchはworkerや担当に渡した1回分の仕事</td></tr>
 <tr id="V9"><td class="n">V9</td><td>帳簿</td><td>各ワークスペースの <code>.orca/cockpit.json</code> と、その周りの記録（操作・判断・発言・知らせ）</td></tr>
+<tr id="V10"><td class="n">V10</td><td>MCP</td><td>Orcaは全案件にcontext7・cua-driver・xmcp・notionを配る。backlogはminato-aidx・shiosai・hokuto-ticket-aiのClaudeとAntigravity（agy）だけに配る。nixはbeeper・tldvを全員に、slackをClaudeとagyに配る。workerがtldv・xmcp・notion・beeperを使おうとするとhookが断る。案件に同名の設定がある場合はそちらを優先する。配り先と制限はnix-darwinの <code>docs/orca-mcp.md</code> にある</td></tr>
 </tbody>
 </table>
 
 <h2 id="s2"><span class="id">2</span>結論</h2>
 <ul class="ks">
-<li id="K1"><span class="id">K1</span>どのファイルも書き手は1種類です。帳簿は窓口だけが <code>cockpit-write</code> で、操作の記録は窓だけ、発言と知らせの記録はhookだけ、窓の上の帯はstallwatchだけが書きます（図1・図2）。</li>
-<li id="K2"><span class="id">K2</span>タスクの状態は誰も手で書きません。手で書くのは「済んでいない（open）」と「完了（ok）」だけで、残りは <code>state.ts</code> の <code>judgeTasks</code> が10の判定を上から順に照らして、事実から決めます（図8）。</li>
+<li id="K1"><span class="id">K1</span>どのファイルも書き手は1種類です。帳簿は窓口だけが <code>cockpit-write</code> で、操作の記録は窓とパネルの共通の道具、発言と知らせの記録はhookだけ、窓の上の帯はstallwatchだけが書きます（図1・図2）。</li>
+<li id="K2"><span class="id">K2</span>タスクに手で書く状態は「済んでいない（open）」と「完了（ok）」だけで、残りは <code>state.ts</code> の <code>judgeTasks</code> が10の判定を上から順に照らして、事実から決めます（図8）。</li>
 <li id="K3"><span class="id">K3</span>どの流れも「記録に残す → 1行の知らせで起こす → 窓口が記録を読んで帳簿に書く」という同じ形です。知らせが失われても、hookが記録から名指しして拾い直します（図9〜図12）。</li>
 <li id="K4"><span class="id">K4</span><code>cockpit-write</code> が断る規則は25の束で、受付・タスクの書き込み・操作の反映・文面・返しの反映の5か所で書き込みを止めます。通らなければ何も書かずに理由を返します（図14）。</li>
 </ul>
@@ -141,10 +142,10 @@ a{color:var(--focus)}
 <text class="h" x="16" y="222">Orca</text><text class="s" x="16" y="242">知らせと端末</text>
 <text class="h" x="16" y="310">会話の外の道具</text><text class="s" x="16" y="330">モデルを呼ばない</text>
 <text class="h" x="16" y="398">記録（.orca/）</text><text class="s" x="16" y="418">ワークスペースごと</text>
-<rect class="fb" x="144" y="16" width="212" height="72" rx="6"/><text class="h mid" x="250" y="46">深田さん</text><text class="s mid" x="250" y="68">窓で押し、チャットで話す</text>
-<text class="s" x="380" y="46">窓口・担当・写しの会話とはチャットで話し、カードは窓で押す。</text>
+<rect class="fb" x="144" y="16" width="212" height="72" rx="6"/><text class="h mid" x="250" y="46">深田さん</text><text class="s mid" x="250" y="68">画面で押し、チャットで話す</text>
+<text class="s" x="380" y="46">窓口・担当・写しの会話とはチャットで話し、カードは窓やパネルで押す。</text>
 <text class="s" x="380" y="68">止まったものは、窓の上の帯とmacOSの通知で知る。</text>
-<rect class="box" x="144" y="104" width="212" height="72" rx="6"/><text class="h mid" x="250" y="134">窓・パネル</text><text class="s mid" x="250" y="156">カードを出し、操作を記録</text>
+<rect class="box" x="144" y="104" width="212" height="72" rx="6"/><text class="h mid" x="250" y="134">窓・パネル</text><text class="s mid" x="250" y="156">boards.tsで案件を読む</text>
 <rect class="fa" x="364" y="104" width="212" height="72" rx="6"/><text class="h mid" x="470" y="134">窓口</text><text class="s mid" x="470" y="156">帳簿を書く唯一の役</text>
 <rect class="box" x="584" y="104" width="212" height="72" rx="6"/><text class="h mid" x="690" y="134">担当</text><text class="s mid" x="690" y="156">仕事ごと。workerを立てる</text>
 <rect class="box" x="804" y="104" width="212" height="72" rx="6"/><text class="h mid" x="910" y="134">写しの会話・相談のタブ</text><text class="s mid" x="910" y="156">読むだけ。返しを書く</text>
@@ -166,7 +167,7 @@ a{color:var(--focus)}
 <ul>
 <li>担当とworkerを立てるのは窓口か担当で、知らせはみなOrcaのorchestrationを通る（見取り図の3.1・3.2）</li>
 <li>Botは1つの案件を受け持ち、その案件の窓口のRunにだけ送る（cockpit skillのSKILL.md「仕事の形」、R144）</li>
-<li>hookは <code>compaction-keep.py</code>（発言・知らせの記録、圧縮と再開）と <code>periodic-reminder.sh</code>（state.tsの <code>checks</code> を【操縦席】の行で流す）が主で、どちらもモデルを呼ばない</li>
+<li><code>compaction-keep.py</code> は発言や判断の記録に <code>cockpit_records.py</code> を使う。相談と質問は <code>consult_returns.py</code>、圧縮後の照合は <code>resume_check.py</code>、終了時の確認は <code>stop_checks.py</code> が受け持つ。<code>periodic-reminder.sh</code> は <code>state.ts</code> の <code>checks</code> を窓口に知らせる</li>
 </ul>
 </details>
 
@@ -218,6 +219,7 @@ a{color:var(--focus)}
 <details><summary>細部</summary>
 <ul>
 <li>F1は <code>cockpit-write</code> だけで書く。Write・Editで書こうとするとhook（<code>compaction-keep.py</code> のPreToolUse）が断り、書く道具を案内する</li>
+<li>窓の常駐プロセスとプラグインのworkerは <code>window/boards.ts</code> で全案件を見張り、変更のあった案件だけを読み直す。どちらも <code>window/actions.ts</code> の <code>recordOp</code> で操作を記録する。窓は同じファイルの <code>answers</code> で止まった問いへの答えを届ける。窓口に未反映の操作を知らせ、<code>firstseen.json</code> と <code>taskseen.json</code> を書くのは常駐プロセスだけ</li>
 <li>F3は窓口が <code>compaction-keep.py rule</code> で1行ずつ足す。撤回も置き換えの行で書き、消さない</li>
 <li>F8の控え（<code>ask-&lt;質問id&gt;.md</code>）の冒頭は窓が立てる <code>consult --ask</code> が書き、質問と答えはhookが足す。返し（<code>.returns.jsonl</code>）はhookだけが書き、窓口とstate.tsは返しをここからだけ読む</li>
 <li>F9は <code>compactions.jsonl</code>・<code>keep.json</code>・<code>handoff.json</code>・<code>main-session.json</code>。窓は引き継いだことを1日間出すために <code>handoff.json</code> を読む</li>
@@ -285,7 +287,7 @@ a{color:var(--focus)}
 <line class="ar" x1="605" y1="72" x2="627" y2="72" marker-end="url(#dg-tip)"/>
 <line class="ar" x1="809" y1="72" x2="831" y2="72" marker-end="url(#dg-tip)"/>
 <text class="s mid" x="106" y="128">例：停止の原因の調査</text><text class="s mid" x="310" y="128">例：構成図の描き方の決定</text><text class="s mid" x="514" y="128">例：図のページの作成</text><text class="s mid" x="718" y="128">例：幅と明暗の撮影で確認</text><text class="s mid" x="922" y="128">例：mainへの反映と公開</text>
-<text class="s" x="16" y="168">済は工程ではない。タスクのstateがokか、確認のカードの承認で済になる（図8のJ1）。前からある名前（調べる・作る・確かめるなど）は窓が読み替える。</text>
+<text class="s" x="16" y="168">済は工程ではない。タスクのstateがokか、確認のカードの承認で済になる（図8のJ1）。窓は「調べる」「作る」「確かめる」もそれぞれ調査・作成・確認の段に並べる。</text>
 </svg></div>
 <figcaption><span class="id">図4</span>タスクの5つの工程。箱の下の小さな字は、その工程が終わったときにできているもの。</figcaption>
 </figure>
@@ -438,8 +440,9 @@ a{color:var(--focus)}
 <details><summary>細部</summary>
 <ul>
 <li>J3が4・5より上にあるのは、workerが動いていても終わっていても、次に動くのが深田さんだから。worker_doneの取り込み待ちより深田さん待ちが勝つ</li>
-<li>J5のworkerの様子は、Orcaの今のDispatch（<code>orca orchestration worker-show</code>）から窓とhookが引く。書く道具とパネルはOrcaの様子を入れずに判定する</li>
+<li>J5では窓・パネル・hookがOrcaの今のDispatchを使う。パネルは表示中だけ、60秒以上の間隔でOrcaのCLIから担当のチャットやDispatch、問いを読む。書く道具はW25で担当やworkerを閉じるときにDispatchを確かめる</li>
 <li>一緒に作る担当がターンを終えて24時間以上たち、作業がなく、タスクが済か外の待ちだけなら「片付け候補」と出す。要対応には数えない。窓とパネルの「片付ける」は対象の担当を指定した<code>tidy</code>の操作で窓口に届く。外の待ちは残す</li>
+<li>窓口は「片付ける」の操作番号を <code>owners[].closed_by</code> に書く（例 <code>op:42</code>、W25）。毎晩の <code>bin/worktree-sweep</code> は、担当が完了を報告してOrcaの一覧から会話が消えても、帳簿でその担当が開いている間はworktreeを残す</li>
 <li>担当はworkerに数えない。担当の受け取りは <code>owners[].worker</code> に書き、タスクの <code>worker</code> に古い担当の受け取りが残っていても（Dispatchのチャットが同じ仕事の開いた担当のもの）、J4・J5に当てない。開いた担当のいる仕事の着手できるタスクは、J10で「担当「&lt;題&gt;」が受け持つ」と出る（t159）</li>
 <li>待ちは4種類だけ書ける。深田さんを待つものは <code>wait</code> に書かず、頼むカードの <code>tasks</code> から指す。person・eventの待ちを解いた事実は、発言・知らせ・操作・議事録を <code>wait.met[]</code> の <code>by</code> で指して書く</li>
 <li>カードの効果は図5の右の列。J1の「承認」は、窓口がまだ反映していない今のrevへの取り消されていない承認か、窓口が深田さんの操作で閉じたカードの今のrevへの承認</li>
@@ -505,7 +508,7 @@ a{color:var(--focus)}
 <title>図10窓の操作が帳簿に入るまで</title>
 <rect class="bg" width="1040" height="384"/>
 <rect class="fb" x="20" y="8" width="152" height="48" rx="6"/><text class="h mid" x="96" y="37">深田さん</text>
-<rect class="box" x="188" y="8" width="152" height="48" rx="6"/><text class="h mid" x="264" y="29">窓・パネル</text><text class="s mid" x="264" y="47">127.0.0.1:47231</text>
+<rect class="box" x="188" y="8" width="152" height="48" rx="6"/><text class="h mid" x="264" y="29">窓・パネル</text><text class="s mid" x="264" y="47">操作を記録</text>
 <rect class="fc" x="356" y="8" width="152" height="48" rx="6"/><text class="h mid" x="432" y="29">操作の記録</text><text class="s mid" x="432" y="47">cockpit.user.json</text>
 <rect class="box" x="524" y="8" width="152" height="48" rx="6"/><text class="h mid" x="600" y="29">郵便受けの端末</text><text class="s mid" x="600" y="47">AIを動かさない</text>
 <rect class="fa" x="692" y="8" width="152" height="48" rx="6"/><text class="h mid" x="768" y="29">窓口</text><text class="s mid" x="768" y="47">窓口のRun</text>
@@ -514,24 +517,24 @@ a{color:var(--focus)}
 <line class="ar" x1="96" y1="96" x2="263" y2="96" marker-end="url(#dg-tip)"/><circle class="num" cx="114" cy="82" r="9"/><text class="n mid" x="114" y="86">1</text><text class="s" x="130" y="87">承認を押す</text>
 <line class="ar" x1="264" y1="136" x2="431" y2="136" marker-end="url(#dg-tip)"/><circle class="num" cx="282" cy="122" r="9"/><text class="n mid" x="282" y="126">2</text><text class="s" x="298" y="127">opを追記</text>
 <circle class="num" cx="174" cy="172" r="9"/><text class="n mid" x="174" y="176">3</text><rect class="box" x="192" y="158" width="144" height="28" rx="4"/><text class="s mid" x="264" y="177">10秒の取り消しの猶予</text>
-<line class="ar" x1="264" y1="224" x2="767" y2="224" marker-end="url(#dg-tip)"/><circle class="num" cx="282" cy="210" r="9"/><text class="n mid" x="282" y="214">4</text><text class="s" x="298" y="215">未反映の操作があります</text><circle class="dot" cx="600" cy="224" r="4"/><text class="s" x="608" y="242">--fromにする</text>
+<line class="ar" x1="264" y1="224" x2="767" y2="224" marker-end="url(#dg-tip)"/><circle class="num" cx="282" cy="210" r="9"/><text class="n mid" x="282" y="214">4</text><text class="s" x="298" y="215">窓の常駐プロセスが未反映の操作を知らせる</text><circle class="dot" cx="600" cy="224" r="4"/><text class="s" x="608" y="242">--fromにする</text>
 <line class="ar dash" x1="432" y1="272" x2="767" y2="272" marker-end="url(#dg-tip)"/><circle class="num" cx="450" cy="258" r="9"/><text class="n mid" x="450" y="262">5</text><text class="s" x="466" y="263">未反映のopを読む</text>
 <line class="ar" x1="768" y1="312" x2="935" y2="312" marker-end="url(#dg-tip)"/><circle class="num" cx="786" cy="298" r="9"/><text class="n mid" x="786" y="302">6</text><text class="s" x="802" y="303">反映を1回で書く</text>
-<line class="ar dash" x1="936" y1="352" x2="265" y2="352" marker-end="url(#dg-tip)"/><circle class="num" cx="282" cy="338" r="9"/><text class="n mid" x="282" y="342">7</text><text class="s" x="298" y="343">判定して描き直す</text>
+<line class="ar dash" x1="936" y1="352" x2="265" y2="352" marker-end="url(#dg-tip)"/><circle class="num" cx="282" cy="338" r="9"/><text class="n mid" x="282" y="342">7</text><text class="s" x="298" y="343">boards.tsで読み、state.tsで判定して描き直す</text>
 </svg></div>
-<figcaption><span class="id">図10</span>窓の操作が帳簿に入るまで。番号は下の表のB1〜B7。窓は操作の中身を送らず、1行の知らせだけを送る。</figcaption>
+<figcaption><span class="id">図10</span>窓とパネルの操作が帳簿に入るまで。番号は下の表のB1〜B7。</figcaption>
 </figure>
-<p class="answer">窓は押した操作を記録に足して1行の知らせで窓口を起こし、窓口が記録を読んで、カードの変更と反映した操作の番号を1回で書きます。</p>
+<p class="answer">窓でもパネルでも、操作を記録したあとに窓の常駐プロセスだけが窓口に知らせます。窓口は記録を読み、カードの変更と反映した操作の番号を一緒に書きます。</p>
 <table>
 <thead><tr><th>ID</th><th>何が起きるか</th><th>抜けたときに拾うもの</th></tr></thead>
 <tbody>
 <tr id="B1"><td class="n">B1</td><td>深田さんが窓かパネルでボタンを押す（例: 確認の「承認」）</td><td>なし</td></tr>
-<tr id="B2"><td class="n">B2</td><td>窓が <code>cockpit.user.json</code> に操作を足す（<code>op_id</code>・<code>item_id</code>・<code>item_rev</code>・<code>type</code>）。古いrevのカードへの操作は画面が断る</td><td>なし</td></tr>
+<tr id="B2"><td class="n">B2</td><td>窓かパネルが <code>cockpit.user.json</code> に操作を足す（<code>op_id</code>・<code>item_id</code>・<code>item_rev</code>・<code>type</code>）。古いrevのカードへの操作は画面が断る</td><td>なし</td></tr>
 <tr id="B3"><td class="n">B3</td><td>押してから10秒は「この操作を元に戻す」で取り消せる。取り消した組は窓口に送らない</td><td>なし</td></tr>
-<tr id="B4"><td class="n">B4</td><td>窓が郵便受けの端末を送り主にして、窓口のRunへ「【操縦席】未反映の操作があります」を <code>orca orchestration send</code> で送る（R191）。どこまで送ったかは窓が <code>notified.json</code> に持つ</td><td>帳簿に <code>main.run_id</code> が無いと送れず、窓の上の帯に理由が出る</td></tr>
+<tr id="B4"><td class="n">B4</td><td>窓の常駐プロセスが郵便受けの端末を送り主にして、窓口のRunへ「【操縦席】未反映の操作があります」を <code>orca orchestration send</code> で送る（R191）。どこまで送ったかは窓が <code>notified.json</code> に持つ</td><td>帳簿に <code>main.run_id</code> が無いと送れず、窓の上の帯に理由が出る</td></tr>
 <tr id="B5"><td class="n">B5</td><td>窓口が <code>applied_ops</code> に無い操作を集め、取り消しの組を外し、今の <code>rev</code> と違うrevへの操作は適用しない</td><td>届かなくても、hookが発言のたびに未反映の件数を出す（<code>checks.pending_ops</code>）</td></tr>
 <tr id="B6"><td class="n">B6</td><td>窓口が操作の種類ごとに反映し、カード・タスク・依頼の変更と <code>applied_ops</code> を <code>cockpit-write</code> の1回で書く</td><td>2回に分けると、間に読んだ画面とhookが同じ操作を未反映と数える</td></tr>
-<tr id="B7"><td class="n">B7</td><td>窓とパネルが帳簿を読み直し、state.tsの判定で描き直す</td><td>なし</td></tr>
+<tr id="B7"><td class="n">B7</td><td>窓は常駐プロセスから更新を受け取る。パネルにはプラグインのworkerが <code>cockpit.changed</code> で変更のあった案件と前面の切り替えだけを知らせる。パネルは全案件の件数と状態を <code>cockpit.summary</code> で、必要な中身を <code>cockpit.get</code> で1案件ずつ読む</td><td>なし</td></tr>
 </tbody>
 </table>
 <details><summary>細部</summary>
@@ -574,7 +577,7 @@ a{color:var(--focus)}
 <table>
 <thead><tr><th>ID</th><th>何が起きるか</th><th>抜けたときに拾うもの</th></tr></thead>
 <tbody>
-<tr id="C1"><td class="n">C1</td><td>深田さんが窓の「質問」の欄（全体のタブの上・カードの詳細・タスクの詳細）に打つ。hookが発言の記録に <code>ask</code> 付きで残す</td><td>ほかの発言と同じく仕分けの対象（A3）</td></tr>
+<tr id="C1"><td class="n">C1</td><td>深田さんが窓の「やりとり」か、仕事・カード・タスクの詳細にある質問欄に打つ。hookが発言の記録に <code>ask</code> 付きで残す</td><td>ほかの発言と同じく仕分けの対象（A3）</td></tr>
 <tr id="C2"><td class="n">C2</td><td>窓が <code>consult --ask</code> で、<code>main-session.json</code> の窓口の会話を写した相手を窓口のworktreeのタブに立てる。窓口がGeminiなら会話を写せないので、文脈の束（<code>ask-context</code>）だけを渡した新しいclaudeを立てる。タブは前に出さない</td><td><code>main-session.json</code> が今のRunの窓口を指していないと立たず、窓が「窓口の会話が分かりません。窓口で compaction-keep.py switchを打つと直ります」と出す</td></tr>
 <tr id="C3"><td class="n">C3</td><td>相手はRead・Grep・Globだけで答える。hookがStopで答えを控え <code>ask-&lt;質問id&gt;.md</code> に足す</td><td>なし</td></tr>
 <tr id="C4"><td class="n">C4</td><td>窓が控えを読み、右の欄に答えを出す</td><td>なし</td></tr>
@@ -590,6 +593,7 @@ a{color:var(--focus)}
 </table>
 <details><summary>細部</summary>
 <ul>
+<li>質問の起動時にhookの <code>ask-context</code> が質問に関係する判断を集める。仕事についての質問にはその仕事の有効な判断をすべて載せ、残りの字数に全体の制約を収める。カードについての質問はカードの相談と同じ <code>consult-context</code> の内容を使う。次の発言の前にhookが増えた判断を渡す</li>
 <li>カードの相談（担当のいないカードの「窓口と協議」）も同じ形。違いは、相談がそのカード専用のタブで、返しがカードの <code>rev</code> と選んだ選択肢を持ち、窓口がカードの今の <code>rev</code> と照らす点と、反映の印がカードの <code>from_returns</code> である点</li>
 <li>相談と質問の返しは、どれも「判断の記録に書く → 帳簿の印を書く」の順で、帳簿の印が最後の書き込み（反映し終えた印）になる</li>
 <li>元の文書: cockpit skillの <code>references/consult.md</code></li>
@@ -722,17 +726,17 @@ a{color:var(--focus)}
 <tr id="W2"><td class="n">W2</td><td>rev: 中身を変えたのに1上げない・下げる・片付けるだけで上げる</td><td>B6・カードを書くとき</td><td>「中身を変えたらrevを3にする（古い版に押された操作を効かせないため）」</td><td>なし</td></tr>
 <tr id="W3"><td class="n">W3</td><td>窓口のRun（<code>main.run_id</code>）が無い帳簿への書き込み</td><td>どれでも</td><td>「main.run_id が無い。窓口のRunを…一緒に書く」</td><td>R191</td></tr>
 <tr id="W4"><td class="n">W4</td><td>柔らかい言い回し（ておきました・ですね・かも）をカード・タスク・仕事の人が読む欄に書く。深田さんと相手の原文は見ない</td><td>どれでも</td><td>「柔らかい言い回しstatus「ですね」。業務文書の語調に直す」</td><td>R84</td></tr>
-<tr id="W5"><td class="n">W5</td><td>案件の名前が「顧客｜案件」の形でない。版3へ移す書き込みだけ断り、ほかは注意を出す</td><td>移し替え</td><td>なし</td><td>R165</td></tr>
+<tr id="W5"><td class="n">W5</td><td>案件名が「顧客｜案件」の形でない。名前を書くときと、初めて <code>intake</code> を書くときに断る。ほかの書き込みでは注意を出す</td><td>案件名の変更・受付の開始</td><td>なし</td><td>R165</td></tr>
 <tr id="W6"><td class="n">W6</td><td>どの依頼にもnoneにも結んでいない発言をまたいで <code>intake.through</code> を進める</td><td>A4</td><td>「intake.throughを進める前に、発言 u-170 を依頼かnoneに結ぶ」</td><td>R33</td></tr>
 <tr id="W7"><td class="n">W7</td><td>依頼の欄: 発言か出典・済の条件（1〜3）・種類が無い、stateを書く、発言が記録に無い</td><td>A4・C10</td><td>「依頼 r30: done_when（済の条件1〜3）が無い」</td><td>R33</td></tr>
 <tr id="W8"><td class="n">W8</td><td>開いた相手・出来事の待ちがあるのに、またいだ発言と知らせを <code>wait.met</code> か <code>intake.no_wait</code> で照らしていない</td><td>A4</td><td>「開いた待ちt3（…）と照らしていない発言・知らせがある」</td><td>R204</td></tr>
-<tr id="W9"><td class="n">W9</td><td>タスクのstateがopenとok以外、廃止した欄（<code>status</code>・<code>waiting_on</code>・<code>check_on</code> など）</td><td>A4・A8</td><td>「stateはopenかok（動いている・待ち・止まりは state.ts が事実から決める）」</td><td>R204</td></tr>
+<tr id="W9"><td class="n">W9</td><td>タスクの <code>state</code> に <code>open</code> と <code>ok</code> 以外の値を書く</td><td>A4・A8</td><td>「stateはopenかok（動いている・待ち・止まりは state.ts が事実から決める）」</td><td>R204</td></tr>
 <tr id="W10"><td class="n">W10</td><td>済のタスクに待ちや新しい次の手を書く</td><td>A8</td><td>「済にするタスクにnextを書かない。残りの確認は別のタスクにする」</td><td>R204</td></tr>
 <tr id="W11"><td class="n">W11</td><td>待ちの相手に深田さんを書く・待ちの文にカードのidを書く</td><td>A4</td><td>「深田さんを待つものは書かない。頼むカードを作り、カードのtasksから指す」</td><td>R204</td></tr>
 <tr id="W12"><td class="n">W12</td><td>何を待つかが無い、日付・期間だけの待ちの文（「12月」「来週」）</td><td>A4</td><td>「日付・期間だけ（「12月」）では何を待つかが分からない」</td><td>R193</td></tr>
 <tr id="W13"><td class="n">W13</td><td>待ちの文と次の手に、都合での先送りの言い回しがある（<code>defer-guard.py</code> にかけ、検査できなければ断る）</td><td>A4</td><td>「都合での先送り「落ち着いてから」。外の理由を書くか、今進める」</td><td>R193</td></tr>
 <tr id="W14"><td class="n">W14</td><td>待ちを解いた事実（<code>met.by</code>）が発言・知らせ・操作の記録に無い、同じ証拠を2回書く</td><td>A4</td><td>「wait.met: u-999 が発言・知らせ・操作の記録に無い」</td><td>R204</td></tr>
-<tr id="W15"><td class="n">W15</td><td>workerの結びを <code>{run_id, task_id}</code> 以外で書く（<code>dispatch_id</code> は書かない）</td><td>A5</td><td>「workerは { run_id, task_id } で書く」</td><td>なし</td></tr>
+<tr id="W15"><td class="n">W15</td><td>workerの結びを <code>{run_id, task_id}</code> 以外で書く</td><td>A5</td><td>「workerは { run_id, task_id } で書く」</td><td>なし</td></tr>
 <tr id="W16"><td class="n">W16</td><td>証拠の番号に当たる済の条件が無い、操作の証拠が記録に無いか、押したカードとrevが違う</td><td>A8・B6</td><td>「証拠の操作812はカードv90の版2に押したもの」</td><td>R33</td></tr>
 <tr id="W17"><td class="n">W17</td><td>新しく済になったタスクの、同じ仕事とafter・next・goalで指す開いたタスクを、直しも <code>unaffected</code> への列挙もしていない</td><td>A8・B6</td><td>「t5「…」が済になった。前提が変わったかを見直す: …」</td><td>R204</td></tr>
 <tr id="W18"><td class="n">W18</td><td>仕事の状況の文: 元の事実が変わったのに書き直さない・前と同じ文・無い・100字を超える・控え（<code>status_basis</code>）を手で変える</td><td>A8・B6など</td><td>「仕事s1「…」の状況の文が古くなった（…）。statusを今の事実に合わせて書き直す」</td><td>R204・R187</td></tr>
@@ -741,8 +745,8 @@ a{color:var(--focus)}
 <tr id="W21"><td class="n">W21</td><td>依頼の書き換えで、カードの <code>element_map</code> が指す済の条件が無くなる・変わる</td><td>A4・B6</td><td>「要素2の行き先r30#2の済の条件が無くなる」</td><td>なし</td></tr>
 <tr id="W22"><td class="n">W22</td><td>送る文面に <code>draft.format</code> が無い・宛先と合わない・<code>draft-format-lint</code> に違反する（検査できなければ断る）</td><td>カードを書くとき</td><td>「draft.formatが無い。slack・teams・mailのどれかで書く」</td><td>R161・R162</td></tr>
 <tr id="W23"><td class="n">W23</td><td>質問の返しの印（<code>asks</code>）の形が違う。<code>from_returns</code>・<code>held_returns</code> は &lt;質問id&gt;-&lt;数&gt; だけ</td><td>C10</td><td>「質問 ask3: from_returns は ask3-&lt;数&gt; の配列」</td><td>なし</td></tr>
-<tr id="W24"><td class="n">W24</td><td>仕事の形と担当・worker が食い違う: 形の無い仕事を書く・形の無い仕事にタスクや担当を結ぶ、見張る仕事に担当を置く、1 つの仕事に開いた担当が 2 人、担当の受け取り（<code>owners[].worker</code>）をタスクの <code>worker</code> にも書く、一緒に作る仕事に済んでいないタスクがあるのに開いた担当がいない（深田さんの指示で担当を片付け、外の待ちだけ残る場合を除く）、開いた担当に <code>session</code>・<code>terminal</code> が無い</td><td>A5・担当を立てたとき</td><td>「仕事 s6: 一緒に作る仕事に済んでいないタスク（t18）があるのに、開いた担当がいない」</td><td>R51・R145（t159）</td></tr>
-<tr id="W25"><td class="n">W25</td><td>済んだ仕事に worker・担当を残す: 済にするタスクの worker の今の Dispatch がまだ動いている（worker_done を返しておらず端末も生きている）、済にせずに worker の記録を外す・替えるときに前の worker が動いている、任せる仕事のタスクが全部済になるのに担当が開いたまま、done にした担当の Dispatch が動いているか端末が残っている。終わったworkerの記録と、一緒に作る担当は残したまま済にできる。一緒に作る担当を閉じるには深田さんの指示の根拠（<code>closed_by</code>に発言・操作・判断のid）が要る。立て直しで旧担当と新担当を一緒に書く場合を除く</td><td>A8</td><td>「仕事 s14: この書き込みでタスクが全部済になるが、担当 o4 が開いたまま。orca orchestration worker-release --dispatch …で片付け、同じ書き込みで担当の state を done にする」</td><td>R240（t168）</td></tr>
+<tr id="W24"><td class="n">W24</td><td>形を決めずに仕事を書くか、タスクや担当を結ぶ。見張る仕事に担当を置く。1つの仕事に開いた担当が2人いる。担当に結んだ <code>owners[].worker</code> をタスクにも書く。開いた担当に <code>session</code> も <code>terminal</code> もない。一緒に作る仕事に済んでいないタスクがあるのに担当がいない（深田さんの指示で片付け、外の待ちだけ残る場合を除く）</td><td>A5・担当を立てたとき</td><td>「仕事 s6: 一緒に作る仕事に済んでいないタスク（t18）があるのに、開いた担当がいない」</td><td>R51・R145（t159）</td></tr>
+<tr id="W25"><td class="n">W25</td><td>動いているworkerのタスクを済にするか、そのworkerを外す。任せる仕事のタスクを全部済にするときに担当が開いている。担当を閉じるときにDispatchが動いているか端末が残っている。<br>一緒に作る仕事は担当を残したまま全部済にできる。担当を閉じるときは <code>owners[].closed_by</code> に同じ案件の発言（<code>u-…</code>）、取り消していない操作（<code>op:…</code>）、判断（<code>R…</code>）のいずれかが要る。「片付ける」の操作は指定した担当だけに使える。<code>orca-launch --replace</code> で旧担当と新担当を一緒に書く場合は根拠を省ける</td><td>A8</td><td>「仕事 s14: この書き込みでタスクが全部済になるが、担当 o4 が開いたまま。orca orchestration worker-release --dispatch …で片付け、同じ書き込みで担当の state を done にする」</td><td>R240（t168）</td></tr>
 </tbody>
 </table></div>
 <details><summary>細部</summary>
@@ -757,7 +761,7 @@ a{color:var(--focus)}
 <h2 id="s7"><span class="id">7</span>深田さんに確かめてほしいこと</h2>
 <ol class="qs">
 <li id="Q1"><span class="id">Q1</span><b>このページの粒度で足りるか</b>流れは5本（発言から済・窓の操作・窓からの質問・圧縮と再開・席と帯）、規則は25の束にした。担当の立て方やBotの流れのように、図で見たい流れがほかにあれば足す。</li>
-<li id="Q2"><span class="id">Q2</span><b>このページも見取り図と同じ時機に直してよいか</b>今の決まり（cockpit skillの <code>references/workers.md</code>、R216）は、設計が変わる取り込みのたびに見取り図だけを直す。図8・図14のように実物の順番を写した図は、state.tsや書く道具が変わるとすぐ古くなるので、同じ決まりにこのページを足すかを決めてほしい。</li>
+<li id="Q2"><span class="id">Q2</span><b>実物と照らせるか</b>設計を変える取り込みでは見取り図と詳しい図を一緒に直す。図8は <code>state.ts</code>、図14は <code>cockpit-write</code> の規則と照らす（cockpit skillの <code>references/workers.md</code>）。</li>
 <li id="Q3"><span class="id">Q3</span><b>図8のJ3の優先は感覚と合っているか</b>workerが動いていても終わっていても、深田さんのカードを結んだタスクは「深田さん待ち」と出る（取り込み待ち・作業中より先）。窓でworkerの様子より深田さんの番を先に見せる、という並びで困っていないか。</li>
 </ol>
 </div>

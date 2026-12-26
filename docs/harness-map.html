@@ -36,7 +36,7 @@ h3{font-size:17px;line-height:1.5;margin:32px 0 8px}
 .id{font-family:var(--mono);font-size:12px;font-weight:400;color:var(--ink-3);margin-right:8px}
 p,ul,ol{margin:0 0 12px}
 li{margin:2px 0}
-code{font-family:var(--mono);font-size:.88em;background:var(--dg-soft);padding:1px 4px;border-radius:4px}
+code{overflow-wrap:anywhere;font-family:var(--mono);font-size:.88em;background:var(--dg-soft);padding:1px 4px;border-radius:4px}
 figure{margin:16px 0 8px}
 figure svg{display:block;width:100%;height:auto;background:var(--dg-bg);border:1px solid var(--rule);border-radius:8px}
 figcaption{font-size:13px;color:var(--ink-2);margin-top:8px}
@@ -93,12 +93,12 @@ a{color:var(--focus)}
 <div class="wrap">
 <header>
 <h1>agent-harness の見取り図（版3）</h1>
-<p class="meta">2026-11-23作成。agent-harness のmain（5a1b0f1）のREADME・cockpit skill・worktree-flow skill・操縦席のプラグインの今の実物から起こした。取り込みで設計が変わったら直す（決まりはcockpit skillの references/workers.md）。ファイルごとの読み書き・タスクの分類・処理の流れの細部は<a href="harness-detail.html">詳しい図</a>にある。</p>
+<p class="meta">役割と知らせの経路、帳簿の読み書き、状態の決め方、席の切り替え、見張りを示す。ファイルごとの読み書きと処理の順序は<a href="harness-detail.html">詳しい図</a>にある。</p>
 </header>
 
 <h2 id="s1"><span class="id">1</span>背景と前提</h2>
-<p>agent-harness は、Orcaで複数のコーディングエージェントを並べて動かすときに、深田さんが判断と大事な確認にだけ頭を使えるようにする道具の集まりです。案件ごとの窓口のエージェントが作業を進め、深田さんは「自分の番」のものだけを左のディスプレイの窓で片付けます。</p>
-<p>前の見取り図（artifact 2b3a7062）は別の席のアカウントで公開したもので、今の窓口からは読めません。その後に設計が3か所で変わったので、今の実物から描き直しました。</p>
+<p>案件ごとの窓口が作業を進め、深田さんは操縦席の窓とOrcaのパネルで判断や確認をします。</p>
+
 <ul>
 <li>依頼の帳簿: 深田さんの依頼を受けた時点で帳簿に載せ、済の条件と証拠（mainに入ったcommit・公開したページ・深田さんの操作）がそろったときだけ済にする（帳簿の形の版3）</li>
 <li>待ちと済を事実から決める（R204）: タスクに手で書く状態は「済んでいない」と「完了」だけ。止まり・待ち・未着手は、カード・操作・workerの様子・待ちの理由・日付から判定の関数が決める</li>
@@ -108,12 +108,13 @@ a{color:var(--focus)}
 <table>
 <thead><tr><th>語</th><th>何か</th></tr></thead>
 <tbody>
-<tr><td>窓</td><td>操縦席の窓。左のディスプレイのブラウザのタブ（<code>127.0.0.1:47231</code>）で、要対応・全体・対応済みの3タブ。Orcaの右のサイドバーのパネルも同じ部品で出る</td></tr>
+<tr><td>窓・パネル</td><td>窓（<code>127.0.0.1:47231</code>）では案件を横断して「要対応」「全体」「やりとり」「対応済み」を見る。Orcaの右のパネルには前面の案件を同じ部品で表示する</td></tr>
 <tr><td>窓口</td><td>ワークスペースのメイン。深田さんと話し、帳簿を書く唯一のエージェント</td></tr>
 <tr><td>担当</td><td>1つの仕事を終わりまで受け持つチャット。深田さんと直接話し、自分のworkerを立てる</td></tr>
 <tr><td>worker</td><td>1つのworktreeの端末でコードを書くエージェント。worker用の設定（sandbox）で起こす</td></tr>
 <tr><td>Bot</td><td>Orcaのautomation。1つの案件のSlack・メールを見張り、その案件の窓口にだけ知らせる</td></tr>
 <tr><td>帳簿</td><td>各ワークスペースの <code>.orca/cockpit.json</code> と、その周りの記録（操作・判断・発言・知らせ）</td></tr>
+<tr><td>MCP</td><td>Orcaは全案件にcontext7・cua-driver・xmcp・notionを配る。backlogはminato-aidx・shiosai・hokuto-ticket-aiのClaudeとAntigravity（agy）だけに配る。nixはbeeper・tldvを全員に、slackをClaudeとagyに配る。workerがtldv・xmcp・notion・beeperを使おうとするとhookが断る</td></tr>
 </tbody>
 </table>
 
@@ -126,7 +127,7 @@ a{color:var(--focus)}
 <path class="ar" d="M84,64 V36 Q84,32 88,32 H744 Q748,32 748,36 V63" marker-start="url(#dg-tip)" marker-end="url(#dg-tip)"/>
 <circle class="num" cx="416" cy="32" r="10"/><text class="n mid" x="416" y="36">9</text>
 <rect class="fb" x="16" y="64" width="136" height="72" rx="6"/><text class="h mid" x="84" y="95">深田さん</text><text class="s mid" x="84" y="115">判断・確認・相談</text>
-<rect class="box" x="200" y="64" width="184" height="72" rx="6"/><text class="h mid" x="292" y="95">操縦席の窓・パネル</text><text class="s mid" x="292" y="115">全案件の私の番を1列に</text>
+<rect class="box" x="200" y="64" width="184" height="72" rx="6"/><text class="h mid" x="292" y="95">操縦席の窓・パネル</text><text class="s mid" x="292" y="115">窓は全案件、パネルは前面</text>
 <rect class="fa" x="432" y="64" width="184" height="72" rx="6"/><text class="h mid" x="524" y="95">窓口</text><text class="s mid" x="524" y="115">案件ごとのメイン</text>
 <rect class="box" x="664" y="64" width="168" height="72" rx="6"/><text class="h mid" x="748" y="95">担当</text><text class="s mid" x="748" y="115">仕事ごとのチャット</text>
 <rect class="box" x="872" y="64" width="152" height="72" rx="6"/><text class="h mid" x="948" y="95">worker</text><text class="s mid" x="948" y="115">worktreeごとの端末</text>
@@ -155,19 +156,19 @@ a{color:var(--focus)}
 </svg>
 <figcaption><span class="id">図1</span>全体のつながり。1つの箱は1種類の役か置き場所。青は話の中心の窓口、黄土は深田さん、緑は置き場所。番号は下の表の経路。</figcaption>
 </figure>
-<p class="answer">深田さんが触るのは窓（1）と担当のチャット（9）、それに窓口のチャットだけで、残りの経路はエージェントと道具のあいだで閉じています。</p>
+<p class="answer">深田さんは窓やパネルでカードに答え（1）、窓口や担当（9）とはチャットで話します。</p>
 <table>
 <thead><tr><th>番号</th><th>経路</th><th>流れるもの</th><th>例</th></tr></thead>
 <tbody>
-<tr id="r1"><td class="n">1</td><td>深田さん → 窓</td><td>カードへの返答。押した操作は <code>.orca/cockpit.user.json</code> に追記される</td><td>判断のカードで推す案のまま「決定」を押す</td></tr>
-<tr id="r2"><td class="n">2</td><td>窓 → 窓口</td><td>「未反映の操作があります」の1行だけ。郵便受けの端末から窓口のRunへ <code>send</code></td><td>窓口が操作を読み、帳簿に反映して op_id を <code>applied_ops</code> に足す</td></tr>
+<tr id="r1"><td class="n">1</td><td>深田さん → 窓・パネル</td><td>カードへの返答。押した操作は <code>.orca/cockpit.user.json</code> に追記される</td><td>判断のカードで推す案のまま「決定」を押す</td></tr>
+<tr id="r2"><td class="n">2</td><td>窓の常駐プロセス → 窓口</td><td>パネルでの操作も含めて「未反映の操作があります」の1行だけ。郵便受けの端末から窓口のRunへ <code>send</code></td><td>窓口が操作を読み、帳簿に反映して op_id を <code>applied_ops</code> に足す</td></tr>
 <tr id="r3"><td class="n">3</td><td>窓口 ⇄ 担当</td><td>窓口からは答えと続きの仕事（<code>send --to dispatch:</code>）。担当からは結果（<code>worker_done</code>）と「判断: &lt;題&gt;」</td><td>担当の「判断: 構成図の描き方」を窓口が判断のカードにする</td></tr>
 <tr id="r4"><td class="n">4</td><td>担当・窓口 → worker</td><td><code>orca-launch</code> で立ててbriefをTaskとして渡す。workerは <code>worker_done</code>・<code>ask</code> で返す</td><td>この見取り図も窓口が立てたworkerが作った</td></tr>
 <tr id="r5"><td class="n">5</td><td>窓口 → 帳簿</td><td>書く道具 <code>cockpit-write</code> だけで書く（検査に通らなければ書かない）</td><td>カードの <code>rev</code> を上げずに中身を変えると断られる</td></tr>
-<tr id="r6"><td class="n">6</td><td>帳簿 → 窓</td><td>判定の関数 <code>state.ts</code> で状態を決めてから描く。hookも同じ判定を読む</td><td>「深田さん待ち」「取り込み待ち」は帳簿に書かれず、判定で出る</td></tr>
+<tr id="r6"><td class="n">6</td><td>帳簿 → 窓・パネル</td><td>窓の常駐プロセスとプラグインのworkerが <code>window/boards.ts</code> で帳簿とOrcaの様子を読み、<code>state.ts</code> で状態を決める</td><td>「深田さん待ち」「取り込み待ち」は帳簿に書かれず、判定で出る</td></tr>
 <tr id="r7"><td class="n">7</td><td>Bot → 窓口</td><td>見張る連絡で気づいたこと（<code>send --to run:</code>）。窓口からBotへは送らない</td><td>顧客のSlackの新着を「受信」のカードにする</td></tr>
 <tr id="r8"><td class="n">8</td><td>見張り → 窓・深田さん</td><td>止まったもの・席の切り替え・Orcaの起動し直しを、窓の上の帯とmacOSの通知に出す</td><td>窓口が止まったらstallwatchが帯に出す</td></tr>
-<tr id="r9"><td class="n">9</td><td>深田さん ⇄ 担当</td><td>担当のチャットでの直接の会話。窓の「担当と協議」から移れる</td><td>一緒に作る仕事の提案書を担当と詰める</td></tr>
+<tr id="r9"><td class="n">9</td><td>深田さん ⇄ 担当</td><td>「担当と協議」で担当のworktreeを開く。表示された題のチャットで直接話す</td><td>一緒に作る仕事の提案書を担当と詰める</td></tr>
 </tbody>
 </table>
 
@@ -198,7 +199,7 @@ a{color:var(--focus)}
 <details><summary>細部</summary>
 <ul>
 <li>帳簿（操縦席）を書くのは窓口だけ。担当とworkerは書かず、深田さんに決めてほしいことは窓口に <code>send</code> で届け、窓口がカードにする</li>
-<li>任せる担当は仕事の完了まで、一緒に作る担当は完了後も深田さんの片付けの指示まで残る。workerは1つのworktree・1つのTaskごとに立てて畳む。1つのworktreeにworkerは1人</li>
+<li>任せる担当は仕事の完了まで、一緒に作る担当は深田さんが片付けを指示するまで残す。窓口は一緒に作る担当を閉じるときに指示の根拠を <code>owners[].closed_by</code> に書く。立て直しで担当を交代するときは省く。workerは1つのworktreeに1人ずつ立てる</li>
 <li>担当もworkerも、先に仕事の形（任せる・一緒に作る）を決めてから <code>orca-launch</code> で立てる（担当は <code>--lead</code>、workerは <code>--cockpit-task</code>）。担当の受け取りは帳簿の担当の行、workerの受け取りはタスクに書き分け、書く道具が食い違いを断る（t159）</li>
 <li>担当とworkerがcoordinatorに送るのは、完了・停止・深田さんの判断の依頼・調整の4つだけ（worktree-flow skillの references/worker-rules.md）</li>
 <li>窓口自身が止まったことは、会話の外の見張り（stallwatch、5分おき）が通知と窓の帯で知らせる</li>
@@ -264,7 +265,7 @@ a{color:var(--focus)}
 <line class="ar dash" x1="585" y1="124" x2="644" y2="124"/>
 <line class="ar dash" x1="585" y1="192" x2="644" y2="192"/>
 <path class="ar dash" d="M585,260 H640 Q644,260 644,256 V172 Q644,168 648,168 H679" marker-end="url(#dg-tip)"/>
-<rect class="box" x="888" y="56" width="136" height="44" rx="6"/><text class="h mid" x="956" y="83">窓・パネル</text>
+<rect class="box" x="888" y="56" width="136" height="44" rx="6"/><text class="h mid" x="956" y="75">窓・パネル</text><text class="s mid" x="956" y="92">boards.ts</text>
 <rect class="box" x="888" y="134" width="136" height="44" rx="6"/><text class="h mid" x="956" y="161">hook</text>
 <rect class="box" x="888" y="212" width="136" height="44" rx="6"/><text class="h mid" x="956" y="239">cockpit-write</text>
 <path class="ar" d="M833,148 H856 Q860,148 860,144 V82 Q860,78 864,78 H887" marker-end="url(#dg-tip)"/>
@@ -273,12 +274,12 @@ a{color:var(--focus)}
 </svg>
 <figcaption><span class="id">図4</span>帳簿の読み書き。実線は書く、点線は読む。緑の4つが置き場所で、どれも書き手は1種類だけ。</figcaption>
 </figure>
-<p class="answer">置き場所ごとに書き手は1種類だけで、状態は誰も手で書かず、窓・パネル・hook・書く道具がみな同じ <code>state.ts</code> の判定を読みます。</p>
+<p class="answer">窓とパネルは帳簿の読み込みと操作の記録を共用します。パネルには変更のあった案件だけを知らせ、パネルが必要な中身を1案件ずつ取りに行きます。</p>
 <details><summary>細部</summary>
 <ul>
 <li>帳簿をWrite・Editで書こうとするとhookが断り、書く道具を案内する。書く道具は型・参照・<code>rev</code>・仕分け・言い回しを検査し、通らなければ書かずに理由を返す</li>
-<li>窓口も状態は <code>node ~/.config/agent-harness/orca/plugins/cockpit/window/state.ts &lt;root&gt;</code> の出力で読む（2026-11-16に、手書きの状態を数えて済んだ依頼2件を作業中と思い込んだため）</li>
-<li>hook（periodic-reminder.sh・compaction-keep.py）は、判定の <code>checks</code> から直させることを窓口の発言のたびに流し、圧縮のあとに判断の記録と発言の原文を流し直す</li>
+<li>窓・パネル・hook・書く道具は <code>state.ts</code> で状態を判定する。パネルは表示中だけOrcaのCLIで担当のチャットやDispatch、問いを確かめる。窓口は <code>node ~/.config/agent-harness/orca/plugins/cockpit/window/state.ts &lt;root&gt;</code> で判定を読む</li>
+<li><code>periodic-reminder.sh</code> が発言のたびに判定の <code>checks</code> を窓口に知らせる。<code>compaction-keep.py</code> は圧縮後の照合を <code>resume_check.py</code> に、終了時の確認を <code>stop_checks.py</code> に、相談や質問に渡す判断の選択と返しの記録を <code>consult_returns.py</code> に任せる</li>
 <li>欄と書き手の一覧はcockpit skillの references/schema.md「ファイル」。ファイルごとの読み書きの図は<a href="harness-detail.html#s3-2">詳しい図の3.2</a></li>
 </ul>
 </details>
@@ -377,15 +378,15 @@ a{color:var(--focus)}
 <tr id="w1"><td><code>bin/stallwatch</code></td><td>launchd・数分おき</td><td>Orcaそのもの・各ワークスペースの窓口・窓・定時ジョブの停止</td><td>macOSの通知と窓の上の帯（帯の書き手はこれ1つ）</td></tr>
 <tr id="w2"><td><code>bin/account-failover</code></td><td>launchd・1分おき</td><td>利用枠の上限と、古い席で動くclaude（3.5）</td><td>通知と帯（stallwatchが合流させる）</td></tr>
 <tr id="w3"><td><code>bin/orca-watch</code></td><td>常駐・1分おき</td><td>人のいないあいだに落ちたOrca。1時間に3回まで起動し直す</td><td>帯とログ</td></tr>
-<tr id="w4"><td><code>bin/worktree-sweep</code></td><td>毎晩</td><td>取り込み済みで使い終わったworktreeを消し、人が決めるものを一覧にする。worker_doneを返さずに端末を閉じた担当・workerは、窓口の帳簿で結んだタスク・担当が済なら終わったものとして数える</td><td><code>sweep.json</code>（窓口のhookが自分の下だけ拾う）</td></tr>
+<tr id="w4"><td><code>bin/worktree-sweep</code></td><td>毎晩</td><td>窓口の帳簿で担当が開いていれば、完了報告のあともそのworktreeを残す。報告せずに端末を閉じた場合は、結んだタスクと担当がすべて済かを帳簿で確かめる。使い終わって取り込み済みのworktreeを消し、人の判断が要るものを一覧にする</td><td><code>sweep.json</code>（窓口のhookが自分の下だけ拾う）</td></tr>
 </tbody>
 </table>
 
 <h2 id="s4"><span class="id">4</span>深田さんに確かめてほしいこと</h2>
 <ol class="qs">
-<li id="Q1"><span class="id">Q1</span><b>図1の見え方は、毎日使っている感覚と合っているか</b>深田さんが触るのは窓（経路1）と担当のチャット（経路9）と、見張りの帯・通知（経路8）だけ、という描き方にした。ほかに日常で触っている経路があれば図に足す。</li>
-<li id="Q2"><span class="id">Q2</span><b>このページを直す時機を「agent-harness の取り込みで設計が変わったとき」に絞ってよいか</b>cockpit skillの references/workers.md に、担当・workerの結果を取り込んで役・知らせの経路・帳簿の読み書き・状態の決め方・席の切り替え・見張りが変わったら、同じ取り込みの中でこのページを直す、と書いた。案件の仕事の取り込みでは直さない。</li>
-<li id="Q3"><span class="id">Q3</span><b>載せる粒度はこれで足りるか</b>カードの種類・hookの一つずつ・決まりの置き場所の表は載せず、READMEとskillの該当の節を指すだけにした（同じ内容を2か所に持たないため）。図で見たいものがあれば部分の図を足す。11/23の依頼を受けて、細部は<a href="harness-detail.html">詳しい図</a>に分けた。</li>
+<li id="Q1"><span class="id">Q1</span><b>図1の見え方は、毎日使っている感覚と合っているか</b>窓やパネルでの操作（経路1）、見張りの帯と通知（経路8）、担当との会話（経路9）をたどれるか。</li>
+<li id="Q2"><span class="id">Q2</span><b>取り込みで変わる箇所を追えるか</b>設計を変える取り込みでは、見取り図と詳しい図を一緒に直す（cockpit skillの <code>references/workers.md</code>）。</li>
+<li id="Q3"><span class="id">Q3</span><b>知りたい処理をたどれるか</b>カードの種類、hookの処理、書く道具の規則は<a href="harness-detail.html">詳しい図</a>にある。</li>
 </ol>
 </div>
 </body>
