@@ -88,11 +88,12 @@ export const agentsIn = (s: OrcaSnapshot, root: string, files: Files) => orcaAge
 /** Orca を 1 回読む。prev は前の回で、読めなかった事実は前の回の値を引き継ぐ。 */
 export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, prev: OrcaSnapshot): Promise<OrcaSnapshot> {
   const { orca, cache } = d
+  let kept = async () => {}
   const next: OrcaSnapshot = { ...prev, facts: new Map(prev.facts), currents: new Map(prev.currents), questionsBy: new Map(prev.questionsBy) }
   try {
     const [rowsNow, tl, plugins, ags, repos] = await Promise.all([orca.ps(), orca.terminals(), orca.plugins().catch(() => undefined), orca.agents().catch(() => undefined), orca.repos().catch(() => undefined)])
     const terms = new Map(tl.map((t) => [`${t.tabId}:${t.leafId}`, t.handle]))
-    await observeTurns(d.dir, rowsNow, prev.ps)
+    kept = await observeTurns(d.dir, rowsNow, prev.ps)
     const chats = new Set(await liveChats([...new Set([...prev.chats, ...chatHandles([...d.workspaces()].flatMap((ws) => ws.files.log.ops))])], orca.chatOpen, cache.closedChats))
     // 失敗の理由と答えの無い question は inbox にしかない。読めなければ前のまま（失敗の理由は文から推す）。
     const inbox = await orca.inbox?.().catch((e: Error) => void console.error(`inbox: ${e.message}`))
@@ -151,6 +152,7 @@ export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, pre
   if (ended.size) next.questions = next.questions.filter((q) => !ended.has(q.id))
   if (!next.error) next.coordinatingBy = await readCoordinating(orca, cache, next, d.workspaces())
   if (!next.error && !next.ownersStale) next.owners = await withLast(orca, cache, next, d.workspaces())
+  await kept()
   return next
 }
 

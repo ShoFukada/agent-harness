@@ -26,7 +26,8 @@ export async function restoreTurns(dir: string, rows: PsRow[]) {
   for (const a of agents(rows)) if (a.orcaSessionId && a.state === 'done') a.turnStartedAt ??= matching(a, turns[a.orcaSessionId])
 }
 
-export async function observeTurns(dir: string | undefined, rows: PsRow[], prev: PsRow[]) {
+/** 開始を rows に入れ、控えの書き込みを待つ関数を返す。書き込みを公開の前で待つと、起動直後の操作を断る時間が延びる。 */
+export async function observeTurns(dir: string | undefined, rows: PsRow[], prev: PsRow[]): Promise<() => Promise<void>> {
   const previous = new Map(agents(prev).map((a) => [key(a), a]))
   const current = agents(rows)
   // 別のプロセスが途中の終了や次の開始を見ていたら、こちらの古い作業中の行からは引き継がない。
@@ -51,20 +52,21 @@ export async function observeTurns(dir: string | undefined, rows: PsRow[], prev:
     }
     return next
   }
-  if (!dir) { update({}); return }
-  const file = path.join(dir, 'turns.json')
-  try {
+  const differs = (saved: Turns, next: Turns) => Object.keys(saved).length !== Object.keys(next).length || Object.entries(next).some(([id, t]) => {
+    const old = saved[id]
+    return old?.start !== t.start || old.state !== t.state || old.since !== t.since
+  })
+  const file = dir && path.join(dir, 'turns.json')
+  const first = file ? await read(file) : {}
+  const changed = differs(first, update(first))
+  if (!file || !changed) return async () => {}
+  const writing = (async () => {
     const release = await lockTurns(dir)
     try {
       const saved = await read(file)
       const next = update(saved)
-      if (Object.keys(saved).length !== Object.keys(next).length || Object.entries(next).some(([id, t]) => {
-        const old = saved[id]
-        return old?.start !== t.start || old.state !== t.state || old.since !== t.since
-      })) await writeAtomic(file, JSON.stringify(next) + '\n')
+      if (differs(saved, next)) await writeAtomic(file, JSON.stringify(next) + '\n')
     } finally { await release() }
-  } catch (e) {
-    update({})
-    console.error('ターンの控え', e)
-  }
+  })().catch((e) => console.error('ターンの控え', e))
+  return () => writing
 }

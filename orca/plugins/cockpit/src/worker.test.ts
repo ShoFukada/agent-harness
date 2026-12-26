@@ -203,8 +203,9 @@ test('ワークスペースが切り替わったら、そのワークスペー�
   const w = await withOrca(h, writeSample(workspace()).orca)
   assert.equal((await w.request('cockpit.get')).state, 'ok')
   await w.emit('workspace.changed', { context: { workspaceId: 'w2', branch: 'b', displayName: 'b', terminals: [] } })
-  const last = await waitFor(() => w.posts.at(-1)?.payload as Changed | undefined, (post) => post?.focused === b)
-  assert.deepEqual(last, { roots: [], focused: b, allTotal: 4 })
+  // 全案件の数は Orca を読み終えてから出るので、前面の知らせと別の 1 通になることがある。
+  const sent = await waitFor(() => Object.assign({}, ...w.posts.map((post) => post.payload)) as Changed, (post) => post.focused === b && post.allTotal !== undefined)
+  assert.deepEqual([sent.focused, sent.allTotal], [b, 4])
   assert.equal((await w.request('cockpit.get', { root: b })).state, 'missing')
 })
 

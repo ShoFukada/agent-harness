@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, statSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, statSync, readFileSync, existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { sample } from '../fixtures/sample.ts'
 import { derive, REPLY_LABEL } from '../src/state.ts'
-import { emptyFiles, loadFiles } from '../src/store.ts'
+import { emptyFiles, loadFiles, lockTurns } from '../src/store.ts'
 import type { Orca } from './orca-cli.ts'
 import { agentsIn, emptyCache, emptySnapshot, readSnapshot } from './orca-snapshot.ts'
 import { observeTurns } from './turns.ts'
@@ -81,6 +81,19 @@ test('担当の番を窓と帳簿と Orca の状態でそろえる', async (t) =
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {})
 })
 
+test('ロックを取れない間も、開始の読み取りは待たせない', async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'turns-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const release = await lockTurns(dir)
+  const rows = [{ worktreeId: 'w', path: '/w', parentWorktreeId: null, agents: [{ orcaSessionId: 'a', paneKey: 'a', state: 'working' as const, stateStartedAt: 100 }] as PsAgent[] }]
+  const kept = await observeTurns(dir, rows, [])
+  assert.equal(rows[0]!.agents[0]!.turnStartedAt, 100)
+  assert.equal(existsSync(path.join(dir, 'turns.json')), false)
+  await release()
+  await kept()
+  assert.deepEqual(JSON.parse(readFileSync(path.join(dir, 'turns.json'), 'utf8')), { a: { start: 100, state: 'working', since: 100 } })
+})
+
 test('同時に別々の会話の開始を持ち寄っても両方残し、一覧から消えた会話は除く', async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'turns-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -91,11 +104,11 @@ test('同時に別々の会話の開始を持ち寄っても両方残し、一�
   await Promise.all(['a', 'b'].map(async (id, i) => {
     const prev = rows([id], 'working', 100 + i)
     prev[0]!.agents[0]!.turnStartedAt = 100 + i
-    await observeTurns(dir, done(), prev)
+    await (await observeTurns(dir, done(), prev))()
   }))
   const current = done()
-  await observeTurns(dir, current, [])
+  await (await observeTurns(dir, current, []))()
   assert.deepEqual(current[0]!.agents.map((a) => a.turnStartedAt), [100, 101])
-  await observeTurns(dir, rows(['a'], 'done', 300), current)
+  await (await observeTurns(dir, rows(['a'], 'done', 300), current))()
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(path.join(dir, 'turns.json'), 'utf8'))), ['a'])
 })
