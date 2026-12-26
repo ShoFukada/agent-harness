@@ -1931,7 +1931,7 @@ async function arrangedServer(t: TestContext) {
     await s.until(v => !!board(v, at))
     return s
   }
-  return { ...srv, a, b, c, state, methods, stream, tick }
+  return { ...srv, rows, a, b, c, state, methods, stream, tick }
 }
 
 test('再1 別アプリの背後の2窓へ配信し、配置は書き換えない', async t => {
@@ -1996,4 +1996,35 @@ test('再13 裏の接続だけなら60秒の読み直しを止め、表示で再
   await tick()
   await tick(60_000)
   assert.equal(state.reads, 2)
+})
+
+test('三2 一覧を読んだ直後に作った作業場所でも、操縦席を出す', async t => {
+  const { rows, a, orca, state, stream } = await arrangedServer(t)
+  await stream(a)
+  const fresh = path.join(tmp('cockpit-fresh-'), 'w')
+  mkdirSync(fresh)
+  orca.ps = async () => [...rows, { path: fresh, worktreeId: 'r::fresh', parentWorktreeId: null, agents: [] }]
+  const reads = state.reads
+  const s = await stream(fresh)
+  assert.deepEqual(s.got.flatMap(v => v.errors).filter(e => e.includes('見つかりません')), [])
+  assert.equal(state.reads, reads + 1)
+})
+
+test('三4・三5 裏の接続だけの間は見回りが作業場所の一覧を読み、久しぶりに表示した操縦席はすぐ読み直す', async t => {
+  const { c, s: server, orca, state, stream, tick } = await arrangedServer(t)
+  await stream(c)
+  state.shown = []
+  await tick()
+  let listed = 0
+  const ps = orca.ps
+  orca.ps = async () => { listed++; return ps() }
+  await server.sweepAsks()
+  assert.equal(listed, 1)
+  const reads = state.reads
+  const later = Date.now() + 30 * 60_000
+  t.mock.method(Date, 'now', () => later)
+  state.shown = [c]
+  await tick()
+  await new Promise(r => setTimeout(r, 60))
+  assert.equal(state.reads, reads + 1)
 })

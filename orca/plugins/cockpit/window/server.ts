@@ -114,6 +114,8 @@ export function createServer(opts: Options) {
       if (JSON.stringify(shown) === JSON.stringify(roots)) return
       shown = roots
       broadcast()
+      // 裏にいた間は読み直していない。
+      if ([...clients.values()].some((at) => at !== null && visible(at)) && Date.now() - boards.snap.at >= POLL_MS) background()
     },
     measure(root) {
       for (const [res, at] of clients) if (at === root) res.write('event: measure\ndata: {}\n\n')
@@ -286,11 +288,11 @@ export function createServer(opts: Options) {
     return v as Record<string, unknown>
   }
 
-  /** 窓のブラウザが開いていない間も、質問のタブを閉じるために案件の一覧を Orca から読んで見張る（開いている間は読み直しの見張りが読む）。 */
+  /** 窓も固定ページも見えていない間も、質問のタブを閉じるために案件の一覧を Orca から読んで見張る（開いている間は読み直しの見張りが読む）。 */
   let ticking: Promise<void> | undefined
   function sweepTick(now = Date.now()): Promise<void> {
     return (ticking ??= (async () => {
-      if (!clients.size) {
+      if (!watching()) {
         // 読み直しの途中なら終えてから読む（読み直しの公開が、ここで差し替えた行を古い行で上書きしないように）。
         await boards.refreshing?.catch(() => undefined)
         const at = boards.snap.at
@@ -340,7 +342,7 @@ export function createServer(opts: Options) {
         if (!tokenOk(url.searchParams.get('token'), at)) return json(403, { error: 'トークンが違います' })
         if (at !== null) {
           if (boards.refreshing) await boards.refreshing
-          else if (Date.now() - boards.snap.at >= POLL_MS) await refreshOrca()
+          if (!knownPath(at) || Date.now() - boards.snap.at >= POLL_MS) await refreshOrca()
           if (stopped || res.destroyed) return void res.end()
         }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })

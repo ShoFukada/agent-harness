@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
@@ -16,7 +16,7 @@ function setup(left = false, right = false) {
   const groups = new Map([['mid', ['term', 'chat']]])
   const types: Record<string, string> = { term: 'terminal', chat: 'agent-session', seat: 'browser', md: 'markdown', web: 'browser', diff: 'file', file: 'file', copy: 'file' }
   const state = {
-    key: '', missingId: false, blank: false, profileReads: 0, failWidth: false, afterDocs: '', modes: {} as Record<string, string>, sources: {} as Record<string, string>,
+    key: '', missingId: false, stuck: false, blank: false, profileReads: 0, failWidth: false, afterDocs: '', afterSeat: '', modes: {} as Record<string, string>, sources: {} as Record<string, string>,
     front: true, root: '/a', hostId: 'local', activeGroup: 'mid', failMove: '', afterMove: '', recent: ['term', 'chat'], url: '', ratio: .5, direction: 'horizontal', active: 'chat', fail: false, wrong: false, switch: false, profile: 'low', activeDocs: 'md' }
   if (left) groups.set('left', ['seat'])
   if (right) groups.set('docs', ['md'])
@@ -43,6 +43,7 @@ function setup(left = false, right = false) {
       state.url = state.blank ? 'about:blank' : args[args.indexOf('--url') + 1]!
       if (groups.get('docs')?.includes('web')) groups.get('docs')!.push('seat')
       else groups.set(groups.has('docs') ? 'between' : 'left', ['seat'])
+      if (state.afterSeat) focus(state.afterSeat)
       return { browserPageId: state.missingId ? 'other' : 'page-seat' }
     },
     rpc: async (method, p) => {
@@ -66,6 +67,7 @@ function setup(left = false, right = false) {
         if (method === 'session.tabs.move') {
           writes.push(id)
           if (state.failMove === id) throw Error('denied')
+          if (state.stuck) return {}
           if (id === 'file' && groups.get('docs')?.includes('copy') && state.modes.file === state.modes.copy && state.sources.file === state.sources.copy) throw Error('tab_exists')
           for (const group of groups.values()) if (group.includes(id)) group.splice(group.indexOf(id), 1)
           if (id === 'seat') {
@@ -93,13 +95,13 @@ function setup(left = false, right = false) {
   return { dir, save, focus, state, groups, writes, logs, make, a: make() }
 }
 
-for (const left of [false, true]) for (const right of [false, true]) test(`枠の作成 操縦席=${left} 資料=${right}、幅は作ったときだけ`, async () => {
+for (const left of [false, true]) for (const right of [false, true]) test(`枠の作成 操縦席=${left} 資料=${right}、幅は操縦席を作ったときだけ`, async () => {
   const { a, state, writes } = setup(left, right)
   await a.tick()
   a.width('/a', 975)
   await a.tick()
-  assert.deepEqual(writes, [...(left ? [] : right ? ['seat', 'seat', 'activate chat'] : ['seat']), ...(right ? [] : ['openEditorTab']), ...(left && right ? [] : ['setGroupRatios'])])
-  if (!left || !right) assert.equal(state.ratio, .2)
+  assert.deepEqual(writes, [...(left ? [] : right ? ['seat', 'seat', 'activate chat'] : ['seat']), ...(right ? [] : ['openEditorTab']), ...(left ? [] : ['setGroupRatios'])])
+  if (!left) assert.equal(state.ratio, .2)
   state.ratio = .3
   a.width('/a', 500)
   await a.tick()
@@ -527,4 +529,64 @@ test('再9 幅の報告直後に操縦席が閉じたら計測を取り消し、
   await a.tick()
   assert.deepEqual(writes, ['seat', 'openEditorTab', 'file'])
   assert.deepEqual(logs, [])
+})
+
+for (const saved of [undefined, '{']) test('三1・三3 操縦席を作った直後に替わっても、戻ったあとに操縦席を動かし続けない 一覧=' + saved, async () => {
+  const { dir, a, groups, state, writes, focus } = setup()
+  if (saved) {
+    mkdirSync(path.join(dir, 'seen'))
+    writeFileSync(path.join(dir, 'seen', createHash('sha256').update('/a').digest('hex') + '.json'), saved)
+    groups.get('mid')!.push('copy')
+  }
+  state.afterSeat = '/b'
+  await a.tick()
+  state.front = false
+  await a.tick()
+  groups.get('left')!.unshift('file')
+  focus()
+  state.front = true
+  for (let i = 0; i < 4; i++) await a.tick()
+  // 一覧が壊れていたときは、前からあった copy を新着と見ない
+  assert.deepEqual([writes, groups.get('left'), groups.get('mid')], [['seat', 'openEditorTab', 'file', 'activate file'], ['seat'], ['term', 'chat', ...(saved ? ['copy'] : [])]])
+})
+
+test('三1 左へ移しても左端に入らなければ、並びが変わるまで送らない', async () => {
+  const { a, groups, state, writes } = setup(false, true)
+  groups.get('docs')!.push('web', 'seat')
+  state.stuck = true
+  for (let i = 0; i < 4; i++) await a.tick()
+  assert.deepEqual(writes, ['seat'])
+})
+
+test('三6 アプリを行き来しても同じ理由を出し直さず、整ったら消す', async () => {
+  const { a, state, logs } = setup()
+  state.profile = ''
+  for (let i = 0; i < 3; i++) {
+    state.front = true
+    await a.tick()
+    state.front = false
+    await a.tick()
+  }
+  assert.deepEqual(logs, ['並びを整えられません: 確認専用のプロファイルを確認できません'])
+  state.profile = 'low'
+  state.front = true
+  await a.tick()
+  assert.equal(logs.at(-1), '')
+})
+
+test('三7 資料の枠だけを作り直すときは、人が変えた幅に触らない', async () => {
+  const { a, groups, state, writes } = setup()
+  await a.tick()
+  a.width('/a', 975)
+  await a.tick()
+  state.ratio = .35
+  groups.delete('docs')
+  await a.tick()
+  state.front = false
+  await a.tick()
+  state.front = true
+  await a.tick()
+  a.width('/a', 975)
+  await a.tick()
+  assert.deepEqual([writes.slice(3), state.ratio], [['openEditorTab'], .35])
 })

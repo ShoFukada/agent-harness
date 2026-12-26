@@ -77,6 +77,8 @@ class Problem extends Error {}
 const skip = Symbol()
 const shape = 'Orca の返事の形が変わりました'
 const layout = '枠の並びを判別できません'
+const broken = '並びを整えられません: '
+const unreachable = broken + 'Orca との通信に失敗しました'
 function check(ok: unknown, why = shape): asserts ok {
   if (!ok) throw new Problem(why)
 }
@@ -203,7 +205,11 @@ export function arranger(o: Options) {
       unavailable = false
       pending = undefined
     }
-    if (!root) return warn()
+    if (!root) {
+      // 背面になっただけでは消さない。戻るたびに同じ理由を出し直すことになる。
+      if (warning === unreachable || !await arrangeEnabled(o.dir)) warn()
+      return
+    }
     const guard = async () => {
       if (await active() !== root || stopped) throw changed
     }
@@ -224,17 +230,22 @@ export function arranger(o: Options) {
     const resized = old?.fit && old.fit !== signature()
     let fit = resized ? undefined : old?.fit
     let saved = JSON.stringify(old)
-    const save = async (tabs = old?.tabs ?? {}, chat = old?.chat) => {
+    // 途中で作業場所が替わったときの控え。左端に入った操縦席は、裏でその枠にファイルが開いても動かさない。
+    const sofar = () => {
+      const { [view.seatId ?? '']: _, ...rest } = view.roles
+      return { ...(old === null ? rest : old?.tabs), ...(view.left && { [view.seatId!]: 'seat' as const }) }
+    }
+    const save = async (tabs: Seen['tabs'] = sofar(), chat = old?.chat) => {
       const next = JSON.stringify({ root, tabs, chat, seatPage, fit })
       if (saved !== next) await writeAtomic(file, next)
       saved = next
     }
     const createSeat = !view.seat && entering
-    const reload = async (created = false) => {
+    const reload = async (unfitted = false) => {
       view = await list()
       check(view.s.worktree === workspace)
       // 次の変更（前の枠の復元など）の直前に作業場所が切り替わっても、幅の未設定を残す。
-      if (created && view.seat && (createSeat || !resized)) {
+      if (unfitted && view.seat) {
         fit = signature()
         await save()
       }
@@ -273,11 +284,13 @@ export function arranger(o: Options) {
       unavailable = false
     }
     if (!view.seat) seatPage = undefined
-    if (view.seat && !keepSeat && (!view.left || view.seat.tabOrder.length > 1)) {
+    if (view.seat && !keepSeat && !view.left) {
       const restore = view.s.tabGroups.find(g => g.id === view.s.activeGroupId)!.activeTabId
-      await write('session.tabs.move', { worktree: root, tabId: view.seatId, targetGroupId: view.talk.id, kind: 'split', splitDirection: 'left' })
+      await write('session.tabs.move', { worktree: root, tabId: view.seatId, targetGroupId: view.groups[0]!.id, kind: 'split', splitDirection: 'left' })
       await reload(true)
-      check(view.left && view.seat?.tabOrder.length === 1, layout)
+      blocked = fingerprint()
+      check(view.left, layout)
+      blocked = ''
       if (view.s.activeGroupId === view.seat.id && restore !== view.seatId && view.tabs.has(restore)) await activate(restore)
     }
     if (!view.docs && (entering || page)) {
@@ -287,7 +300,8 @@ export function arranger(o: Options) {
       await apply({ type: 'openEditorTab', tabId: randomUUID(), fileId: md, contentType: 'editor',
         file: { filePath: md, relativePath: md, language: 'markdown' }, groupId: randomUUID(),
         split: { besideGroupId: view.talk.id, direction: 'right' }, createdAt: Date.now() })
-      await reload(true)
+      // Orca はチャットの枠を半分に割るので、操縦席の幅は変わらない。
+      await reload(!!fit)
       check(view.docs, '資料の枠を確認できません')
     }
     const { seat, talk, docs, tabs, chats, seatId, roles } = view
@@ -355,14 +369,14 @@ export function arranger(o: Options) {
     if (failed) blocked = fingerprint()
     if (page && explicit && (await requestedPage(o.dir, root))?.id === page.id) await fs.rm(page.file, { force: true })
     await save(roles, chat)
-    warn(failed ? '並びを整えられません: 資料を移せませんでした' : pending?.failed ? '並びを整えられません: 幅を設定できませんでした' : '')
+    warn(failed ? broken + '資料を移せませんでした' : pending?.failed ? broken + '幅を設定できませんでした' : '')
   }
   return {
     tick() {
       return running ??= tickOnce().catch(e => {
-        if (e === changed) blocked = last = ''
-        if (e === changed || e === skip) return warn()
-        warn('並びを整えられません: ' + (e instanceof Problem ? e.message : 'Orca との通信に失敗しました'))
+        if (e === changed) return void (blocked = last = '')
+        if (e === skip) return warn()
+        warn(e instanceof Problem ? broken + e.message : unreachable)
       }).finally(() => { running = undefined })
     },
     width(root: string, px: number) {
