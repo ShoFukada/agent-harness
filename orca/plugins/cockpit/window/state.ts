@@ -8,7 +8,7 @@ import { report, type StateReport } from '../src/report.ts'
 import { coworkIdle, type OrcaFacts } from '../src/state.ts'
 import { emptyFiles, leadTimes, loadFiles, readReceipts, type Files } from '../src/store.ts'
 import { CHAT_HANDLE, chatHandles, coordinating, currentDispatches, readRuns, failuresOf, liveChats, orcaAgents, orcaDispatches, pluginProblem, type Chain, type Failure, type PluginRow, type PsRow, type RunPage, type RunWorker, type WorkerShow } from './orca-state.ts'
-import { restoreTurns } from './turns.ts'
+import { readTurns } from './turns.ts'
 import { orcaCli, TERMINAL_LIMIT } from './orca-cli.ts'
 
 /**
@@ -25,7 +25,7 @@ export async function orcaFacts(root: string, c: Cockpit, ps: () => Promise<PsRo
     for (const t of terms) byPane.set(`${t.tabId}:${t.leafId}`, t.handle)
     // 失敗の理由（利用枠・ログイン切れ）は inbox にしかないので、失敗で止まったエージェントがいるときだけ読む（窓と同じ）。
     const fails = failures && rows.some((r) => r.agents.some((a) => a.mainAgent?.outcome === 'failure')) ? await failures().catch(() => ({})) : {}
-    if (liveSummaries && c.streams.some((s) => liveSummaries[s.id]?.ball === 'lead')) await restoreTurns(cockpitDir(), rows)
+    if (liveSummaries && c.streams.some((s) => liveSummaries[s.id]?.ball === 'lead')) await readTurns(cockpitDir(), rows)
     const agents = orcaAgents(root, rows, byPane, c, dispatches, current, fails).workers
     const facts: OrcaFacts = { workers: agents, dispatches, current, owners, terminals: [...terms.map((t) => t.handle), ...live], terminalsPartial: terms.length >= TERMINAL_LIMIT }
     // 一緒に作る仕事の担当が worker を待っているか（窓と同じ）。作業中でない担当がいるときだけ読み、読めなければ分からないまま渡す。

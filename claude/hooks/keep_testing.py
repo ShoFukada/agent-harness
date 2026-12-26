@@ -47,7 +47,8 @@ class Base(unittest.TestCase):
         env = {k: v for k, v in os.environ.items()
                if k not in ("CONSULT_THREAD", "COCKPIT_LEDGER_GUARD", "COCKPIT_STATE") and not k.startswith("ORCA_")}
         # 本物の state.ts は呼ばない（呼ぶテストは偽のスクリプトを渡す）
-        env.update(COMPACTION_KEEP_NOW=self.now, COMPACTION_KEEP_ORCA=self.fake_orca, COCKPIT_STATE=os.path.join(self.root, "no-state.js"))
+        env.update(COMPACTION_KEEP_NOW=self.now, COMPACTION_KEEP_ORCA=self.fake_orca, COCKPIT_STATE=os.path.join(self.root, "no-state.js"),
+                   COCKPIT_DIR=os.path.join(self.root, "cockpit-dir"))
         env.update(extra)
         return env
 

@@ -675,6 +675,26 @@ def conversation(inp):
     return None
 
 
+def note_turn():
+    """ターンの始まりを会話ごとに控える。窓と state.ts が、担当の要約を今のターンで書いたものか見分ける（window/turns.ts）。
+    Orca の一覧には始まりが無く、画面を誰も開いていないと観測もできないため、発言を受けたここで書く。"""
+    chat = os.environ.get("ORCA_AGENT_SESSION_ID") or os.environ.get("ORCA_PANE_KEY")
+    # 担当が裏で起こす相談役と worker は、担当の会話の id を受け継ぐことがある
+    if not chat or os.environ.get("CONSULT_THREAD") or os.environ.get("ORCA_WORKER") == "1":
+        return
+    folder = os.path.join(os.environ.get("COCKPIT_DIR") or os.path.expanduser("~/Library/Application Support/cockpit"), "turns")
+    path = os.path.join(folder, re.sub(r"[^A-Za-z0-9_-]", "_", chat))
+    os.makedirs(folder, exist_ok=True)
+    if not os.path.exists(path):
+        for old in os.scandir(folder):
+            if time.time() - old.stat().st_mtime > 30 * 86400:
+                os.remove(old.path)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w") as f:
+        f.write(str(int(time.time() * 1000)))
+    os.replace(tmp, path)
+
+
 def hook():
     try:
         inp = json.loads(sys.stdin.read() or "{}")
@@ -683,6 +703,11 @@ def hook():
     if not isinstance(inp, dict) or deny_ledger_write(inp):
         return
     kind = None
+    if inp.get("hook_event_name") == "UserPromptSubmit":
+        try:
+            note_turn()
+        except OSError as e:
+            print("compaction-keep: %s" % e, file=sys.stderr)
     try:
         target = conversation(inp)
         if not target:

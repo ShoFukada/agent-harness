@@ -1,6 +1,6 @@
 // 窓の常駐のプロセスが Orca から読む事実（OrcaSnapshot）と、その読み方（readSnapshot）。
 // 1 回の読み直しは、Orca の一覧を読んだところと、Dispatch まで読み終えたところの 2 度、その時点でそろった値を丸ごと公開する（途中の値を見せない）。
-import { observeTurns } from './turns.ts'
+import { readTurns } from './turns.ts'
 import type { Files } from '../src/store.ts'
 import type { Ask, AutomationFact, AutomationRun, DispatchFact, OwnerLive, QuestionFact } from '../src/protocol.ts'
 import { coworkIdle, coworkSessions } from '../src/state.ts'
@@ -88,12 +88,11 @@ export const agentsIn = (s: OrcaSnapshot, root: string, files: Files) => orcaAge
 /** Orca を 1 回読む。prev は前の回で、読めなかった事実は前の回の値を引き継ぐ。 */
 export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, prev: OrcaSnapshot): Promise<OrcaSnapshot> {
   const { orca, cache } = d
-  let kept = async () => {}
   const next: OrcaSnapshot = { ...prev, facts: new Map(prev.facts), currents: new Map(prev.currents), questionsBy: new Map(prev.questionsBy) }
   try {
     const [rowsNow, tl, plugins, ags, repos] = await Promise.all([orca.ps(), orca.terminals(), orca.plugins().catch(() => undefined), orca.agents().catch(() => undefined), orca.repos().catch(() => undefined)])
     const terms = new Map(tl.map((t) => [`${t.tabId}:${t.leafId}`, t.handle]))
-    kept = await observeTurns(d.dir, rowsNow, prev.ps)
+    if (d.dir) await readTurns(d.dir, rowsNow)
     const chats = new Set(await liveChats([...new Set([...prev.chats, ...chatHandles([...d.workspaces()].flatMap((ws) => ws.files.log.ops))])], orca.chatOpen, cache.closedChats))
     // 失敗の理由と答えの無い question は inbox にしかない。読めなければ前のまま（失敗の理由は文から推す）。
     const inbox = await orca.inbox?.().catch((e: Error) => void console.error(`inbox: ${e.message}`))
@@ -152,7 +151,6 @@ export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, pre
   if (ended.size) next.questions = next.questions.filter((q) => !ended.has(q.id))
   if (!next.error) next.coordinatingBy = await readCoordinating(orca, cache, next, d.workspaces())
   if (!next.error && !next.ownersStale) next.owners = await withLast(orca, cache, next, d.workspaces())
-  await kept()
   return next
 }
 

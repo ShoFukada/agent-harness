@@ -11,6 +11,9 @@ import os
 import runpy
 import subprocess
 import sys
+import shutil
+import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -41,6 +44,45 @@ class ToolArguments(Base):
                                ([self.root, "decision"], "R1 [decision] 決定\n")):
             done = subprocess.run([HOOK, "rulings", *args], cwd=self.root, text=True, capture_output=True, env=self.env())
             self.assertEqual((done.returncode, done.stdout, done.stderr), (0, expected, ""))
+
+
+class TurnStart(Base):
+    def starts(self):
+        folder = os.path.join(self.root, "cockpit-dir", "turns")
+        return {n: int(read(os.path.join(folder, n))) for n in os.listdir(folder)} if os.path.isdir(folder) else {}
+
+    def test_a_prompt_anywhere_records_when_the_turn_began(self):
+        # 担当は操縦席の無い子の worktree にいる。Orca の知らせで始まったターンも数える
+        away = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, away, True)
+        before = int(time.time() * 1000)
+        for mark, name in (({"ORCA_AGENT_SESSION_ID": "chat-1"}, "chat-1"), ({"ORCA_PANE_KEY": "tab:leaf"}, "tab_leaf")):
+            self.hook("UserPromptSubmit", env=self.env(**mark), cwd=away, prompt="──── From: term_w (claude) (handoff) ────\n続けて")
+            self.assertGreaterEqual(self.starts()[name], before)
+        first = self.starts()["chat-1"]
+        self.hook("PreToolUse", env=self.env(ORCA_AGENT_SESSION_ID="chat-1"), cwd=away, tool_name="Bash", tool_input={"command": "ls"})
+        self.assertEqual(self.starts()["chat-1"], first)
+        time.sleep(0.002)
+        self.hook("UserPromptSubmit", env=self.env(ORCA_AGENT_SESSION_ID="chat-1"), cwd=away, prompt="次")
+        self.assertGreater(self.starts()["chat-1"], first)
+
+    def test_chats_started_behind_the_lead_do_not_move_its_start(self):
+        for mark in ({"CONSULT_THREAD": "1"}, {"ORCA_WORKER": "1"}):
+            self.hook("UserPromptSubmit", env=self.env(ORCA_AGENT_SESSION_ID="chat-1", **mark), prompt="調べて")
+        self.hook("UserPromptSubmit", prompt="Orca の外")
+        self.assertEqual(self.starts(), {})
+
+    def test_old_records_go_away_and_a_broken_folder_does_not_stop_the_prompt(self):
+        folder = os.path.join(self.root, "cockpit-dir", "turns")
+        os.makedirs(folder)
+        for name, days in (("gone", 31), ("kept", 29)):
+            with open(os.path.join(folder, name), "w") as f:
+                f.write("1")
+            os.utime(os.path.join(folder, name), (time.time() - days * 86400,) * 2)
+        self.hook("UserPromptSubmit", env=self.env(ORCA_AGENT_SESSION_ID="chat-1"), prompt="始める")
+        self.assertEqual(sorted(self.starts()), ["chat-1", "kept"])
+        self.hook("UserPromptSubmit", env=self.env(ORCA_AGENT_SESSION_ID="chat-1", COCKPIT_DIR="/dev/null"), prompt="続ける")
+        self.assertEqual([r["prompt"] for r in self.jsonl("utterances.jsonl")], ["始める", "続ける"])
 
 
 class OnlyTheMain(Base):

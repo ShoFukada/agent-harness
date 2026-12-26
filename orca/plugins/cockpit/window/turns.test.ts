@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, statSync, readFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { sample } from '../fixtures/sample.ts'
 import { derive, REPLY_LABEL } from '../src/state.ts'
-import { emptyFiles, loadFiles, lockTurns } from '../src/store.ts'
+import { emptyFiles, loadFiles } from '../src/store.ts'
 import type { Orca } from './orca-cli.ts'
 import { agentsIn, emptyCache, emptySnapshot, readSnapshot } from './orca-snapshot.ts'
-import { observeTurns } from './turns.ts'
-import type { PsAgent } from './orca-state.ts'
+import { readTurns } from './turns.ts'
+import type { PsRow } from './orca-state.ts'
 import { stateOf } from './state.ts'
 
 test('担当の番を窓と帳簿と Orca の状態でそろえる', async (t) => {
@@ -59,11 +59,10 @@ test('担当の番を窓と帳簿と Orca の状態でそろえる', async (t) =
       [waiting, waiting, waiting, waiting ? 'in-review' : 'in-progress', expectedCalls], name)
   }
   await check('開始不明', true, 0)
-  const start = await readSnapshot(deps(undefined, true), emptySnapshot())
-  await Promise.all([1, 2].map(() => readSnapshot(deps(), start)))
-  await check('再起動後も担当の番', false, 1)
-  const file = path.join(dir, 'turns.json')
-  const before = statSync(file).ino
+  const began = (at: number) => writeFileSync(path.join(dir, 'turns', session), String(at))
+  mkdirSync(path.join(dir, 'turns'), { recursive: true })
+  began(now - 5000)
+  await check('担当の番', false, 1)
   last = 'どうしますか？'
   await check('問い', true, 1)
   last = null
@@ -73,42 +72,18 @@ test('担当の番を窓と帳簿と Orca の状態でそろえる', async (t) =
   await check('深田さんの番', true, 0, now - 2000, 'you')
   await check('要約なし', true, 0, now - 2000, '')
   await check('読めない要約', true, 0, now - 2000, 'broken')
-  assert.equal(statSync(file).ino, before)
-  end++
-  const missed = await readSnapshot(deps(), start)
-  assert.equal(missed.ps[1]!.agents[0]!.turnStartedAt, undefined, '別のプロセスだけが間の終了を見た')
-  await check('別の終了', true, 0)
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {})
+  began(now - 1500)
+  await check('要約のあとに別のターンが始まった', true, 0)
+  writeFileSync(path.join(dir, 'turns', session), '壊れた')
+  await check('控えが読めない', true, 0)
 })
 
-test('ロックを取れない間も、開始の読み取りは待たせない', async (t) => {
+test('端末の会話は、枠の id で控えた始まりを読む', async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'turns-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const release = await lockTurns(dir)
-  const rows = [{ worktreeId: 'w', path: '/w', parentWorktreeId: null, agents: [{ orcaSessionId: 'a', paneKey: 'a', state: 'working' as const, stateStartedAt: 100 }] as PsAgent[] }]
-  const kept = await observeTurns(dir, rows, [])
+  mkdirSync(path.join(dir, 'turns'))
+  writeFileSync(path.join(dir, 'turns', 'tab-1_leaf-1'), '100')
+  const rows: PsRow[] = [{ worktreeId: 'w', path: '/w', parentWorktreeId: null, agents: [{ orcaSessionId: 'a', paneKey: 'tab-1:leaf-1', state: 'done', stateStartedAt: 300 }] }]
+  await readTurns(dir, rows)
   assert.equal(rows[0]!.agents[0]!.turnStartedAt, 100)
-  assert.equal(existsSync(path.join(dir, 'turns.json')), false)
-  await release()
-  await kept()
-  assert.deepEqual(JSON.parse(readFileSync(path.join(dir, 'turns.json'), 'utf8')), { a: { start: 100, state: 'working', since: 100 } })
-})
-
-test('同時に別々の会話の開始を持ち寄っても両方残し、一覧から消えた会話は除く', async (t) => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'turns-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const rows = (ids: string[], state: PsAgent['state'], stateStartedAt: number) => [{
-    worktreeId: 'w', path: '/w', parentWorktreeId: null, agents: ids.map((id): PsAgent => ({ orcaSessionId: id, paneKey: id, state, stateStartedAt }))
-  }]
-  const done = () => rows(['a', 'b'], 'done', 300)
-  await Promise.all(['a', 'b'].map(async (id, i) => {
-    const prev = rows([id], 'working', 100 + i)
-    prev[0]!.agents[0]!.turnStartedAt = 100 + i
-    await (await observeTurns(dir, done(), prev))()
-  }))
-  const current = done()
-  await (await observeTurns(dir, current, []))()
-  assert.deepEqual(current[0]!.agents.map((a) => a.turnStartedAt), [100, 101])
-  await (await observeTurns(dir, rows(['a'], 'done', 300), current))()
-  assert.deepEqual(Object.keys(JSON.parse(readFileSync(path.join(dir, 'turns.json'), 'utf8'))), ['a'])
 })

@@ -305,21 +305,3 @@ test('一覧から消えた担当は受け取りから続きをたどり、孫�
   c.owners![0]!.state = 'done'
   assert.deepEqual(from('/kid'), [])
 })
-
-test('5 許可待ちを挟んで再開しても、同じターンの始まりを保つ', async () => {
-  const deps = (a: PsAgent) => ({
-    orca: { ps: async () => [{ worktreeId: 'w', path: '/w', agents: [a] }], terminals: async () => [], plugins: async () => [], agents: async () => [], repos: async () => [] } as unknown as Orca,
-    cache: emptyCache(), publish: () => {}, sync: async () => {}, workspaces: () => []
-  })
-  let snap = emptySnapshot()
-  const at = async (state: PsAgent['state'], stateStartedAt: number) => {
-    snap = await readSnapshot(deps(agent('p', { state, stateStartedAt })), snap)
-    return snap.ps[0]!.agents[0]!.turnStartedAt
-  }
-  assert.equal(await at('working', 100), 100)
-  assert.equal(await at('blocked', 200), 100)
-  assert.equal(await at('working', 300), 100)
-  assert.equal(await at('done', 400), 100)
-  assert.equal(await at('done', 400), 100)
-  assert.equal(await at('working', 500), 500)
-})
