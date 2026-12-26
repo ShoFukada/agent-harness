@@ -81,7 +81,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close()
 })
 
-async function start(rows: PsRow[], focusPath?: string, plugins?: PluginRow[], owners?: OwnerLive[], shows?: Record<string, WorkerShow>, showDelay?: number, more: { rpc?: Options['rpc']; consult?: Consult; terms?: string[]; ask?: AskCmd; tabs?: Orca['tabs']; chatOpen?: Orca['chatOpen']; chatLast?: Orca['chatLast']; notifyRun?: Orca['notifyRun']; mailbox?: Orca['mailbox']; mailboxFile?: string; tailnetHosts?: string[]; lint?: Options['lint']; runs?: Orca['runs']; runWorkers?: Orca['runWorkers']; pagesDir?: string; runInbox?: Orca['runInbox'] } = {}) {
+async function start(rows: PsRow[], focusPath?: string, plugins?: PluginRow[], owners?: OwnerLive[], shows?: Record<string, WorkerShow>, showDelay?: number, more: { rpc?: Options['rpc']; consult?: Consult; terms?: string[]; ask?: AskCmd; tabs?: Orca['tabs']; chatOpen?: Orca['chatOpen']; chatLast?: Orca['chatLast']; notifyRun?: Orca['notifyRun']; mailbox?: Orca['mailbox']; mailboxFile?: string; tailnetHosts?: string[]; lint?: Options['lint']; runs?: Orca['runs']; runWorkers?: Orca['runWorkers']; home?: string; runInbox?: Orca['runInbox'] } = {}) {
   const dir = tmp('cockpit-dir-')
   const setFocus = (p: string, extra: Record<string, unknown> = {}) =>
     writeFileSync(path.join(dir, 'focus.json'), JSON.stringify({ path: p, at: new Date().toISOString(), ...extra }))
@@ -96,7 +96,7 @@ async function start(rows: PsRow[], focusPath?: string, plugins?: PluginRow[], o
   if (more.runWorkers) fake.orca.runWorkers = more.runWorkers
   if (more.runInbox) fake.orca.runInbox = more.runInbox
   if (more.mailboxFile) writeFileSync(path.join(dir, 'mailbox.json'), more.mailboxFile)
-  const s = createServer({ port: 0, dir, orca: fake.orca, rpc: more.rpc, consult: more.consult, ask: more.ask, tailnetHosts: more.tailnetHosts, lint: more.lint, pagesDir: more.pagesDir })
+  const s = createServer({ port: 0, dir, orca: fake.orca, rpc: more.rpc, consult: more.consult, ask: more.ask, tailnetHosts: more.tailnetHosts, lint: more.lint, home: more.home })
   servers.push(s)
   const port = await s.listen()
   const origin = `http://127.0.0.1:${port}`
@@ -1396,23 +1396,26 @@ test('Orca に無い Dispatch は null で渡して詰まりの票にし、済�
   assert.ok(board(v, a)!.cockpit!.tasks[0]!.worker)
 })
 
-test('Gemini の窓口・担当が渡す ~/orca-pages の HTML と md を Orca で開き、Shift で Chrome に渡す（R252）', async () => {
+test('Gemini の窓口・担当が渡す ~/orca-pages の HTML と md、~/drafts の下書きを Orca で開き、Shift で Chrome に渡す（R252）', async () => {
   const { a, rows } = workspaces()
-  const pages = path.join(tmp('cockpit-home-'), 'orca-pages')
+  const home = tmp('cockpit-home-')
+  const pages = path.join(home, 'orca-pages')
+  mkdirSync(path.join(home, 'drafts'))
+  writeFileSync(path.join(home, 'drafts', '返信.md'), 'x')
   mkdirSync(path.join(pages, 'aoba'), { recursive: true })
   writeFileSync(path.join(pages, 'aoba', 'plan.html'), '<h1>plan</h1>')
   writeFileSync(path.join(pages, 'aoba', 'note.md'), 'x')
   writeFileSync(path.join(a, 'page.html'), '<h1>in worktree</h1>')
-  const { s, port, post, calls } = await start(rows, a, undefined, undefined, undefined, undefined, { pagesDir: pages })
+  const { s, port, post, calls } = await start(rows, a, undefined, undefined, undefined, undefined, { home })
   await listen(port, s.token).until(ready)
   const page = path.join(pages, 'aoba', 'plan.html')
   const opened = { opened: true, how: 'Orca' }
-  for (const file of [page, `file://${page}`, '~/orca-pages/aoba/note.md', 'page.html'])
+  for (const file of [page, `file://${page}`, '~/orca-pages/aoba/note.md', 'page.html', `file://${home}/drafts/返信.md`])
     assert.deepEqual((await post('open', { root: a, path: file })).body, opened)
   assert.deepEqual((await post('open', { root: a, path: page, external: true })).body, { opened: true, how: 'Chrome' })
   assert.match((await post('open', { root: a, path: `${pages}/aoba/../../x.html` })).body.reason, /\.\. を含む/)
   assert.deepEqual(calls.filter((x) => x[0] === 'chrome' || x[0] === 'open'), [['chrome', realpathSync(page)]])
-  assert.equal(calls.filter((x) => x[2] === 'media').length, 4)
+  assert.equal(calls.filter((x) => x[2] === 'media').length, 5)
 })
 
 test('開けるのは本線と、その子孫（担当とその worker）の worktree の中のファイルだけ。日本語の名前と path:行 も開く', async () => {

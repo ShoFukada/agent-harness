@@ -24,7 +24,7 @@ type Context = {
   rows: Worktree[]
   roots(file: string): Promise<string[]>
   editor: Orca['openFile']
-  pagesDir?: string
+  home?: string
   window?: boolean
   dir?: string
 }
@@ -130,7 +130,7 @@ async function open(c: Context, input: OpenInput): Promise<OpenResult> {
     target = u.href
   } else {
     const { file, line } = splitLine(href.startsWith('file://') ? fileURLToPath(href) : href)
-    const page = await localPage(file, c.pagesDir)
+    const page = await localPage(file, c.home)
     if (page && 'reason' in page) return failed(page.reason)
     if (page) target = page.file
     else {

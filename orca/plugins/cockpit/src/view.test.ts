@@ -364,8 +364,8 @@ test('パネルはどの幅でも1列で、字の大きさは12px以上', () => 
 
 test('文中のパスとURLを開ける。コードや相対のソースファイルはそのまま', () => {
   const html = rich('図は「~/orca-pages/図.html」、表は /tmp/表.mdを参照。file:///a/b.ts:7 と docs/説明.md、./a.html を参照。\n' +
-    'a.ts ./b.pdf ~/other/file.html https://example.org/x.md?x=1&b=2。`cat docs/説明.md`\n```sh\ncat /a/file.md\n```')
-  assert.deepEqual([...html.matchAll(/data-file="([^"]+)"/g)].map((m) => m[1]), ['~/orca-pages/図.html', '/tmp/表.md', 'file:///a/b.ts:7', 'docs/説明.md', './a.html'])
+    '~/drafts/返信.md a.ts ./b.pdf ~/other/file.html https://example.org/x.md?x=1&b=2。`cat docs/説明.md`\n```sh\ncat /a/file.md\n```')
+  assert.deepEqual([...html.matchAll(/data-file="([^"]+)"/g)].map((m) => m[1]), ['~/orca-pages/図.html', '/tmp/表.md', 'file:///a/b.ts:7', 'docs/説明.md', './a.html', '~/drafts/返信.md'])
   assert.match(html, /data-url="https:\/\/example.org\/x.md\?x=1&#38;b=2"/)
   // 置き場所の分からない名前は押しても開けないので、字のまま出す。
   assert.doesNotMatch(rich('合意は 青葉 版の手順書.md:26 と CLAUDE.md、「一覧.html」'), /data-file/)
