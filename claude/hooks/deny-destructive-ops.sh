@@ -1,11 +1,17 @@
 #!/bin/bash
-# PreToolUse(Bash・Backlog MCP)。agy-hook.py も Claude の matcher とこの入口を使う。
+# agy-hook.py も Claude の matcher とこの入口を使う。
 # orca-launch は worker だけに ORCA_WORKER=1 を渡す。Codex と agy の入力には agent_id がない。
 # サブエージェントは agent_id で見分ける。agent_type は --agent 起動のメインにも付く。
 input=$(cat)
-cmd=$(printf '%s' "$input" | jq -r --arg worker "${ORCA_WORKER:-}" '
-  select((.tool_name // "Bash") == "Bash" and ($worker == "1" or (.agent_id // "") != "")) | .tool_input.command // empty')
-if printf '%s\n' "$cmd" | grep -qiE \
+target=$(printf '%s' "$input" | jq -r --arg worker "${ORCA_WORKER:-}" '
+  if (.tool_name // "Bash") == "Bash" then
+    select($worker == "1" or (.agent_id // "") != "") | "Bash:" + (.tool_input.command // "")
+  else .tool_name end')
+if [[ "$target" =~ ^mcp__(tldv|xmcp|notion|beeper)(-orca-[A-Za-z0-9_-]+)?__ ]]; then
+  if [ "${ORCA_WORKER:-}" = 1 ]; then
+    echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"worker は tldv・xmcp・notion・beeper を使えません。担当に依頼してください。"}}'
+  fi
+elif printf '%s\n' "${target#Bash:}" | grep -qiE \
   -e 'terraform +(apply|destroy)' \
   -e '\baws +\S+ +(delete|terminate|remove)-' \
   -e '\baws +s3 +(rm|rb)\b' \
