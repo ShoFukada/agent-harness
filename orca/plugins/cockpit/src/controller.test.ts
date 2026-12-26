@@ -835,3 +835,21 @@ test('17 選択肢のない停止も別の回答を決定できる', async () =>
   await s.flush()
   assert.equal(ops(s)[0]?.text, 'このまま続ける')
 })
+
+for (const opts of [{ panel: true }, { window: true }]) test(`${opts.panel ? 'パネル' : '窓'}の課題札はキーを保ち、案件の共通の開き方を使う`, async () => {
+  const v = view()
+  const url = 'https://example.backlog.jp/view/AOBA-122'
+  v.cockpit!.tasks.find((t) => t.id === 't1')!.sources = [url]
+  const s = setup([v], opts)
+  if (opts.window) {
+    s.click('[data-tab="whole"]')
+    if (!s.$('.issue')) s.click('[data-stream="s1"][data-toggle]')
+  }
+  const button = s.$('.issue')!
+  assert.equal(button.getAttribute('aria-label'), 'AOBA-122')
+  assert.match(button.getAttribute('title')!, /AOBA-122/)
+  s.t.openUrl = async (...a) => (s.calls.push(['openUrl', ...a]), { opened: true })
+  s.click('.issue')
+  await s.flush()
+  assert.deepEqual(s.calls.at(-1), ['openUrl', url, R, { external: false }])
+})

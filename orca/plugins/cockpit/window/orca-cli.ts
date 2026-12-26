@@ -12,7 +12,7 @@ export type AutomationRow = { id: string; name: string; rrule: string; timezone?
 export const TERMINAL_LIMIT = 500
 export const MAILBOX_TITLE = '操縦席｜郵便受け'
 
-export type RepoRow = { id: string; path: string; browserProfileId?: string | null }
+export type RepoRow = { gitRemoteIdentity?: { canonicalKey: string } | null; id: string; path: string; browserProfileId?: string | null }
 export type Orca = {
   repos(): Promise<RepoRow[]>
   browser(args: string[]): Promise<Record<string, unknown>>
@@ -116,7 +116,7 @@ export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
     ps: async () =>
       ((await run(['worktree', 'ps', '--limit', '500'])).worktrees as (PsRow & { hostId?: string })[]).filter((r) => !r.hostId || r.hostId === 'local').map((r) => ({
         worktreeId: r.worktreeId, path: r.path, parentWorktreeId: r.parentWorktreeId, repoId: r.repoId, isMainWorktree: r.isMainWorktree,
-        displayName: r.displayName, comment: r.comment,
+        displayName: r.displayName, comment: r.comment, linkedIssue: r.linkedIssue,
         agents: r.agents.map((a) => ({
           paneKey: a.paneKey, state: a.state, agentType: a.agentType, conversationName: a.conversationName,
           displayName: a.displayName, taskTitle: a.taskTitle, stateStartedAt: a.stateStartedAt, ...(a.turnStartedAt && { turnStartedAt: a.turnStartedAt }), interrupted: a.interrupted,

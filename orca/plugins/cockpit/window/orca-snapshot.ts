@@ -1,5 +1,6 @@
 // 窓の常駐のプロセスが Orca から読む事実（OrcaSnapshot）と、その読み方（readSnapshot）。
 // 1 回の読み直しは、Orca の一覧を読んだところと、Dispatch まで読み終えたところの 2 度、その時点でそろった値を丸ごと公開する（途中の値を見せない）。
+import { issues } from '../src/issues.ts'
 import { readTurns } from './turns.ts'
 import type { Files } from '../src/store.ts'
 import type { Ask, AutomationFact, AutomationRun, DispatchFact, OwnerLive, QuestionFact } from '../src/protocol.ts'
@@ -10,6 +11,13 @@ import {
 } from './orca-state.ts'
 import { readStuckBand } from './undelivered.ts'
 import type { AutomationRow, Orca, RepoRow } from './orca-cli.ts'
+
+export function linkedIssue(row: PsRow | undefined, repos?: RepoRow[]) {
+  if (!row?.linkedIssue || !Number.isSafeInteger(row.linkedIssue)) return
+  const repo = repos?.find((r) => r.id === row.repoId)?.gitRemoteIdentity?.canonicalKey
+  if (!repo?.startsWith('github.com/')) return
+  return issues([`https://${repo}/issues/${row.linkedIssue}`])[0]?.url
+}
 
 export type OrcaSnapshot = {
   at: number
@@ -138,7 +146,14 @@ export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, pre
       try {
         const { current, status } = await currentDispatches(c, chain, cache.links)
         next.currents.set(ws.root, current)
-        next.facts.set(ws.root, await orcaDispatches(c, showOnce, current, status))
+        const facts = await orcaDispatches(c, showOnce, current, status)
+        for (const fact of Object.values(facts)) {
+          if (!fact) continue
+          const path = fact.worktree ?? termAt.get(fact.terminal ?? '') ?? next.owners.find((a) => a.session === fact.session)?.worktree
+          const url = linkedIssue(next.ps.find((r) => r.path === path), next.repos)
+          if (url) fact.issueUrl = url
+        }
+        next.facts.set(ws.root, facts)
         next.questionsBy.set(ws.root, await questionFacts(c, ws.root, next.ps, next.questions, next.facts.get(ws.root)!, current, next.owners, showOnce, termAt, ended, next.ownerPaths.get(ws.root)))
       } catch (e) {
         console.error(`orchestration: ${(e as Error).message}`)

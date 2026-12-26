@@ -1,5 +1,6 @@
 // 帳簿（cockpit.json）を書く道具の中身。窓口は Write・Edit で cockpit.json を書かず、この検査を通した変更だけを書く（R47-1）。
 // ファイルに触らない純粋な関数で、CLI（window/write.ts）が読み書きとロックを受け持つ。
+import { issues } from './issues.ts'
 import {
   ASK_ID, cleanupText, isCleanupOp, badFields, CHAT_HANDLE, busyDispatch, CARD_SHAPE, returnId, tidyOpsOf, cardHeadError, DRAFT_FORMATS, draftRoute, FORMAT_LABEL, FORMS, INTAKE_SHAPE, LEGACY_TASK_KEYS, isNewCard, OPTION_COLUMNS, missingFields, overlay, parseCockpit, REQUEST_SHAPE, RUN_ID, STATUS_MAX, TASK_MARKS, TASK_SHAPE, timeOf, unmappedElements, upgradeCard, WATCH_SHAPE, WORKER_SHAPE,
   type AskRecord, type Card, type CardView, type Cockpit, type DraftCheck, type DraftFormat, type Intake, type Op, type Owner, type Request, type Ruling, type Stream, type StreamForm, type Task, type TaskMark, type TaskWorker, type UserLog, type Utterance
@@ -966,6 +967,35 @@ function intakeOf(c: Cockpit, ch: Change, rows: Rows, x: Input): { intake: Intak
   return { intake, errors: skipped.length ? [`intake.through を進める前に、発言 ${skipped.join('・')} を依頼か none に結ぶ`] : [] }
 }
 
+function backlogChecks(tasks: Map<string, TaskView>, cards: Card[], changed: Card[], warnings: string[]): string[] {
+  const groups = new Map<string, { key: string; rows: TaskView[] }>()
+  for (const row of tasks.values()) {
+    for (const { provider, key, url } of issues(row.task.sources)) {
+      if (provider !== 'backlog') continue
+      const group = groups.get(url) ?? { key, rows: [] }
+      group.rows.push(row)
+      groups.set(url, group)
+    }
+  }
+  const errors: string[] = []
+  for (const [url, { key, rows }] of groups) {
+    const match = new RegExp(`(?:^|[^A-Z0-9_])${key}(?![A-Z0-9_])`)
+    const open = cards.filter((c) => c.kind === 'permit' && c.state !== 'done' &&
+      (issues([c.href ?? ''])[0]?.url === url || match.test([c.title, c.target, c.situation?.ask].join(' '))))
+    if (open.length > 1 && open.some((c) => changed.some((x) => x.id === c.id)))
+      errors.push(`Backlog ${key} の許可カードは1枚にまとめる（${open.map((c) => c.id).join('、')}）`)
+    if (rows.some((r) => r.state !== 'ok')) continue
+    const text = `Backlog照合 ${key}`
+    const checked = rows.some(({ task }) => task.done?.some((d) =>
+      typeof d !== 'string' && d.text === text && d.at && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(d.at) && Number.isFinite(Date.parse(d.at))))
+    if (checked) continue
+    const action = open.length ? `許可カード ${open[0]!.id} があるので追加しない`
+      : `未更新なら「${key} を処理済みに更新しますか」の許可カードを1枚出す（kind: permit、stream、href に課題URL、situation.problem・situation.ask・target・effect・undo・fallback を書く）`
+    warnings.push(`窓口は Backlog で ${key} の状態を確認する（${url}）。${action}。確認後にタスク ${rows[0]!.task.id} の done に {"text":"${text}","at":"確認日時（ISO 8601）"} を追記する`)
+  }
+  return errors
+}
+
 /** 書いたあとの帳簿全体の断り: 仕分けと待ち・仕事の形と担当・済んだ仕事の worker と担当・状況の文の古さ。返す streams は控え（status_basis）を押し直した仕事。 */
 function ledgerErrors(c: Cockpit, next: Cockpit, ch: Change, x: Input, warnings: string[]): { errors: string[]; streams: Stream[] } {
   const before = judge(c, x.log, x.archive, x.now)
@@ -979,6 +1009,10 @@ function ledgerErrors(c: Cockpit, next: Cockpit, ch: Change, x: Input, warnings:
     ...formErrors(c, next, ch, after),
     ...closeErrors(c, next, ch, x, after)
   ]
+  if (next.tasks.some((t) => t.sources?.length)) {
+    const { judged, read } = after()
+    errors.push(...backlogChecks(judged, read.cards, ch.cards ?? [], x.lead ? [] : warnings))
+  }
   // 相談役は状況の文を書けない。元の控えを残し、窓口が見直すまで古さの判定を保つ。
   // status を書いた時点の控えとは別に、担当だけが変えた直後の事実を記録する。
   if (x.lead && next.facts_since) {

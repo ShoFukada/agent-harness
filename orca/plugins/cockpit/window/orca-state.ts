@@ -314,7 +314,7 @@ export function screenAsk(lines: string[], kind: Ask['kind'] = 'question'): Ask 
 export const screenSig = (a: Pick<Ask, 'kind' | 'text' | 'body' | 'choices' | 'free'>) =>
   JSON.stringify([a.kind, a.text, a.body ?? [], (a.choices ?? []).map((c) => [c.n, c.label, c.note ?? '']), a.free ?? 0])
 
-export type PsRow = Worktree & { displayName?: string | null; comment?: string | null; agents: PsAgent[] }
+export type PsRow = Worktree & { linkedIssue?: number | null; displayName?: string | null; comment?: string | null; agents: PsAgent[] }
 // 道具の入力の 1 行を窓に渡すときの上限（server.ts の orcaCli が切る）。
 export const SHORT = 400
 // Orca の失敗の detail の文に当てる。bin/stallwatch の LIMIT と同じ形にそろえる（Claude Code の上限の 1 行は「You've hit your 5-hour limit · resets …」「You've reached your Fable limit.」）。

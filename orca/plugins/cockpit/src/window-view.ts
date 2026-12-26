@@ -2,7 +2,7 @@ import { actionVerb, COWORK_ID, STAGES, stageOf, FORMS, FORM_LABEL, KIND_LABEL, 
 import { fmtDate, nearDate, tokyoDay, upcomingMilestones } from './dates.ts'
 import { REPLY_LABEL, STOP_LABEL, byUrgency, countedRow, statusFallback, routeProblem, type IdleTask, type JobState, type JobView, type Row, type TaskView } from './state.ts'
 import {
-  actsHtml, draftText, coworkHtml, cardContent, excerptHtml, standbyHtml, points, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
+  issueBadges, actsHtml, draftText, coworkHtml, cardContent, excerptHtml, standbyHtml, points, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
   type Board, type Model, type Theme, type Ui, type VRow
 } from './view.ts'
 import { markdown } from './markdown.ts'
@@ -148,7 +148,7 @@ function groupHead(b: Board, sid: string, xs: VRow[], closed = false): string {
   // 工程は仕事の名前の横に置き、右の列は行の期限・経過だけにする（右に工程と期限が混ざって右端がずれる。初見 2 巡目 2）。
   // 担当の名前が仕事の名前と同じなら出さない（初見 2 巡目 3）。
   const prog = phaseBar(ts, s.form, j?.state)
-  return `<div class="gh f-${s.form ?? 'none'}">${formChip(s.form)}<b>${esc(s.title)}</b>${prog ? `<span class="prog">${prog}</span>` : ''}<span class="mut">${n}</span>${j?.owner && j.owner.title !== s.title ? `<span class="mut">担当: ${esc(j.owner.title)}</span>` : ''}</div>`
+  return `<div class="gh f-${s.form ?? 'none'}">${issueBadges(s.sources)}${formChip(s.form)}<b>${esc(s.title)}</b>${prog ? `<span class="prog">${prog}</span>` : ''}<span class="mut">${n}</span>${j?.owner && j.owner.title !== s.title ? `<span class="mut">担当: ${esc(j.owner.title)}</span>` : ''}</div>`
 }
 
 function viewTodo(b: Board, ui: Ui, now: number, svg: Svg): string {
@@ -408,7 +408,7 @@ function taskRow(t: TaskView, todo: Map<string, VRow[]>, cur: string | undefined
   const sub = st === 'ok' ? '' : t.label
   const subHtml = sub && note(sub)
   // 協議のボタンはタスクの詳細（右）にだけ置く（行ごとに同じボタンを並べない。初見 1）。
-  return `<div class="task"><button type="button" class="tsel" data-task="${esc(t.task.id)}" aria-current="${cur === t.task.id}"><span class="tst s-${reply ? 'stop' : st}">${reply ? REPLY_LABEL : TSTATE[st]}</span>
+  return `<div class="task">${issueBadges(t.task.sources)}<button type="button" class="tsel" data-task="${esc(t.task.id)}" aria-current="${cur === t.task.id}"><span class="tst s-${reply ? 'stop' : st}">${reply ? REPLY_LABEL : TSTATE[st]}</span>
     <span class="tn"><span>${esc(t.task.title)}${markTag(mark)}${checkOnHtml(t, now)}${idleHtml(idle)}</span>${t.task.goal?.trim() ? `<span class="nx gl" title="${esc(t.task.goal.trim())}">${esc(t.task.goal.trim())}</span>` : ''}${sub ? `<span class="nx">${mono(subHtml)}</span>` : ''}</span></button>
     <span class="wk">${chips}</span></div>`
 }
@@ -451,7 +451,7 @@ function streamBox(b: Board, j: JobView, ui: Ui, todo: Map<string, VRow[]>, now:
     : ''
   const { status, owners, allDone } = streamFacts(b, j, todo)
   const line = (lb: string, body: string, cls = '', full = '') => `<span class="sx${cls}"${full ? ` title="${esc(full)}"` : ''}><span class="lb">${lb}</span><span class="sv">${body}</span></span>`
-  return `<div class="st f-${s?.form ?? 'none'}${ui.stream === j.id ? ' cur' : ''}"><div class="sh">
+  return `<div class="st f-${s?.form ?? 'none'}${ui.stream === j.id ? ' cur' : ''}"><div class="sh">${issueBadges(s?.sources)}
     <button type="button" class="t" data-stream="${esc(j.id)}" data-toggle="s:${esc(j.id)}" aria-expanded="${open}"${ui.stream === j.id ? ' aria-current="true"' : ''}><span class="nm">${esc(j.title)}</span></button>
     <span class="right"><span class="prog">${allDone && s?.form !== 'watch' ? '<span class="pbar">全工程 完了</span>' : phaseBar(ts, s?.form, j.state)}</span></span>
     ${s?.summary?.trim() ? line('概要', esc(s.summary.trim()), ' sum', s.summary.trim()) : ''}${line('状況', status)}${owners.length ? `<span class="meta">担当: ${esc(owners.join('・'))}</span>` : ''}</div>

@@ -101,13 +101,13 @@ export function createBoards(opts: {
   async function cockpitView(root: string | undefined, slim = false): Promise<CockpitView> {
     const ws = root ? wss.get(root) : undefined
     const files = ws?.files ?? emptyFiles()
-    const base = board(root, ws, files)
+    const base = await board(root, ws, files)
     if (!slim) return base
     const proof = files.cockpit ? requestCards(files.cockpit, files.log) : new Set<string>()
-    const { cockpit, archive } = compact(files.cockpit, files.archive, Date.now(), proof)
+    const { cockpit, archive } = compact(files.cockpit, files.archive, Date.now(), proof, base)
     const askSent = root ? await readAskSent(opts.dir).then((v) => v[root] ?? [], () => undefined) : undefined
     return {
-      ...await base, cockpit, archive, askSent,
+      ...base, cockpit, archive, askSent,
       // 仕分けの検査は intake の位置より後と結ばれていない行だけを見るので、本文は頭だけ送る。
       utterances: files.utterances.map((u) => ({ ...u, prompt: u.prompt?.slice(0, 80) })), firstSeen: files.firstSeen, taskSeen: files.taskSeen,
       returned: files.cockpit ? returnedUtterances(files.cockpit, files.rulings, files.consults, files.asks) : undefined,

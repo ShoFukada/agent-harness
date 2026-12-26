@@ -272,6 +272,15 @@ body { margin:0; }
 .ck .ms b { color:var(--ink); }
 .ck .jobs { display:grid; margin:0; padding:0; list-style:none; }
 .ck .job { display:grid; grid-template-columns:12px minmax(0,1fr); gap:0 8px; padding:7px 0; border-top:1px solid var(--rule2); font-size:var(--fs-s); }
+.ck .issues { display:inline-flex; flex-wrap:wrap; gap:4px; max-width:100%; vertical-align:middle; }
+.ck button.issue { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:var(--fs-xs); font-weight:600; line-height:1.6; padding:0 4px; border:1px solid var(--rule); border-radius:4px; color:var(--focus); background:var(--sunk); }
+.ck button.issue:hover { text-decoration:underline; }
+.ck .job .issues { margin-right:4px; }
+@container (max-width:280px) { .ck .job .issues { display:flex; margin:0 0 4px; } }
+.ck .issue-task { padding-top:4px; overflow-wrap:anywhere; }
+.ck .issue-task .mut { display:block; }
+.ck.win .sh > .issues, .ck.win .task > .issues { grid-column:1 / -1; }
+.ck.win .task > .issues { margin-left:12px; }
 .ck .job .t { font-weight:600; color:var(--ink); }
 .ck .job .st { grid-column:2; font-size:var(--fs-xs); font-weight:600; }
 .ck .job .nx { grid-column:2; color:var(--ink2); font-size:var(--fs-xs); }

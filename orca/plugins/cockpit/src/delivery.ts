@@ -1,4 +1,5 @@
 // worker が返すデータ。描画や押す操作の種類には依存しない。
+import { issues } from './issues.ts'
 import { DAY } from './dates.ts'
 import { isCleanupOp, openTidyOps, type Card, type Cockpit, type UserLog } from './model.ts'
 import type { BoardSummary, CardDetail, CockpitView, Summary } from './protocol.ts'
@@ -30,7 +31,7 @@ export function related(c: Cockpit | undefined, log: UserLog, facts: OrcaFacts):
 const figureOf = (c: Card) => c.figure ?? (typeof c.compare === 'string' ? c.compare : undefined)
 
 // パネルと窓で同じ期間を使う。窓は依頼の証拠も見るため、期間外のカードの id を追加で渡す。
-export function compact(c: Cockpit | undefined, past: Card[], now: number, proof = new Set<string>()) {
+export function compact(c: Cockpit | undefined, past: Card[], now: number, proof = new Set<string>(), facts?: Pick<OrcaFacts, 'current' | 'dispatches'>) {
   const since = now - CLOSED_DAYS * DAY
   const live = new Set(c?.tasks.filter((t) => t.state !== 'ok').map((t) => t.id))
   // 古い手順も、進行中の列に限り番号の計算に残す。
@@ -47,9 +48,17 @@ export function compact(c: Cockpit | undefined, past: Card[], now: number, proof
     }
   }
   const keep = (x: Card) => steps.has(x.id) || Date.parse(x.resolved_at ?? '') > since || proof.has(x.id) || x.tasks?.some((id) => live.has(id))
+  function links(sources?: string[], extra?: string) {
+    const urls = issues(extra ? [...(sources ?? []), extra] : sources).map((i) => i.url)
+    return urls.length ? { sources: urls } : {}
+  }
   const cockpit = c && {
     ...c,
-    tasks: c.tasks.map(({ done: _done, sources: _sources, ...t }) => t),
+    streams: c.streams.map(({ sources, ...s }) => ({ ...s, ...links(sources) })),
+    tasks: c.tasks.map(({ done: _done, sources, ...t }) => {
+      const id = t.worker && facts?.current?.[t.id]
+      return { ...t, ...links(sources, id ? facts?.dispatches?.[id]?.issueUrl : undefined) }
+    }),
     cards: c.cards.filter((x) => x.state !== 'done' || !x.resolved_at || keep(x))
   }
   return { cockpit, archive: past.filter(keep) }
@@ -58,7 +67,7 @@ export function compact(c: Cockpit | undefined, past: Card[], now: number, proof
 /** 依頼は記入漏れの表示に使うものだけ。案件の詳細や操作の判定に使わない窓専用の記録は載せない。 */
 export function forBoard(v: CockpitView, now: number): CockpitView {
   const { state, root, log, errors, notifiedOp, handoff, drafts, workers, owners, ownersStale, current, dispatches, questions, coordinating, terminals, terminalsPartial } = v
-  const { cockpit: c, archive } = compact(v.cockpit, v.archive, now)
+  const { cockpit: c, archive } = compact(v.cockpit, v.archive, now, undefined, v)
   const cockpit: Cockpit | undefined = c && {
     version: c.version, workspace: c.workspace, main: c.main, streams: c.streams, routes: c.routes, owners: c.owners,
     applied_ops: c.applied_ops, tasks: c.tasks, cards: c.cards,

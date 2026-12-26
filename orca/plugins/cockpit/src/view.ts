@@ -1,4 +1,5 @@
 // 表示の状態から HTML を作る（DOM に触らない）。窓とパネルが同じ関数を使う。
+import { issues } from './issues.ts'
 import { answerHtml, answerActs, answerWay } from './window-answer.ts'
 import { actionVerb, isNewCard, CONTEXT_FIELDS, COUNTED, COWORK_ID, dismissable, DRAFT_FORMATS, draftFormat, FORMAT_LABEL, KIND_LABEL, OTHER, permitEffect, permitTarget, TEXT_MAX, UNDO_GRACE_MS, type Card, type CardKind, type Repo } from './model.ts'
 import type { CockpitView, FocusResult, OwnerLive, RulingHit, TalkResult } from './protocol.ts'
@@ -792,7 +793,15 @@ function unseenList(m: Model, now: number): string[] {
   ]
 }
 
-function jobHtml(j: JobView): string {
+export function issueBadges(sources?: string[]): string {
+  const buttons = issues(sources).map(({ provider, key, url }) => {
+    const label = provider === 'github' ? key.slice(key.indexOf('#')) : key
+    return `<button class="issue" type="button" data-url="${esc(url)}" title="${esc(key)}" aria-label="${esc(key)}">${esc(label)}</button>`
+  }).join('')
+  return buttons ? `<span class="issues">${buttons}</span>` : ''
+}
+
+function jobHtml(j: JobView, b: Board): string {
   const ownerText = (j: JobView) => {
     const o = j.owner
     if (!o) return ''
@@ -800,8 +809,14 @@ function jobHtml(j: JobView): string {
     return o.title === j.title ? st : st ? `${o.title}（${st}）` : o.title
   }
   const who = ownerText(j)
-  return `<li class="job ${j.state === 'outside' ? 'customer' : j.state}"><span class="js" aria-hidden="true"></span><span class="t">${esc(j.title)}</span><span class="st">${esc(j.label)}${j.since ? `（${esc(fmtDate(j.since.slice(0, 10)))} から）` : ''}</span>
-    ${j.next || who ? `<span class="nx sp">${sp([j.next && `<b class="pl">次</b>${mono(note(j.next))}`, who && `<span class="nw"><b class="pl">担当</b>${esc(who)}</span>`])}</span>` : ''}</li>`
+  const parent = issueBadges(b.v.cockpit!.streams.find((s) => s.id === j.id)?.sources)
+  const children = [...b.d.tasks.values()].filter((t) => t.task.stream === j.id && t.state !== 'ok' && t.task.sources?.length).map(({ task, label }) => {
+    const badges = issueBadges(task.sources)
+    const worker = b.v.workers.find((w) => w.task === task.id)?.title
+    return badges ? `<span class="nx issue-task">${badges}${esc(task.title)}<span class="mut">${esc([label, worker].filter(Boolean).join('・'))}</span></span>` : ''
+  }).join('')
+  return `<li class="job ${j.state === 'outside' ? 'customer' : j.state}"><span class="js" aria-hidden="true"></span><span class="t">${parent}${esc(j.title)}</span><span class="st">${esc(j.label)}${j.since ? `（${esc(fmtDate(j.since.slice(0, 10)))} から）` : ''}</span>
+    ${j.next || who ? `<span class="nx sp">${sp([j.next && `<b class="pl">次</b>${mono(note(j.next))}`, who && `<span class="nw"><b class="pl">担当</b>${esc(who)}</span>`])}</span>` : ''}${children}</li>`
 }
 
 function jobsHtml(b: Board, now: number, label: string): string {
@@ -811,9 +826,9 @@ function jobsHtml(b: Board, now: number, label: string): string {
   const live = b.d.jobs.filter((j) => j.state !== 'done' && !b.v.here?.includes(j.id))
   const done = b.d.jobs.filter((j) => j.state === 'done').length
   return `<section class="pane" aria-label="案件の今"><h2>${esc(c.workspace.name)} <small>${esc(label)}</small></h2>
-    ${here.length ? `<b>この作業場所の仕事</b><ul class="jobs here">${here.map(jobHtml).join('')}</ul>` : ''}
+    ${here.length ? `<b>この作業場所の仕事</b><ul class="jobs here">${here.map((j) => jobHtml(j, b)).join('')}</ul>` : ''}
     ${ms.length ? `<ul class="ms">${ms.map((x) => `<li><b>${x.left === 0 ? '今日' : `あと ${x.left} 日`}</b><span>${esc(x.label)}</span></li>`).join('')}</ul>` : ''}
-    ${live.length ? `<ul class="jobs">${live.map(jobHtml).join('')}</ul>` : b.v.here?.length ? '' : '<p class="mut">動いている仕事はありません</p>'}
+    ${live.length ? `<ul class="jobs">${live.map((j) => jobHtml(j, b)).join('')}</ul>` : b.v.here?.length ? '' : '<p class="mut">動いている仕事はありません</p>'}
     ${done ? `<p class="mut" style="margin:6px 0 0;font-size:var(--fs-xs)">済んだ仕事 ${done}</p>` : ''}</section>`
 }
 

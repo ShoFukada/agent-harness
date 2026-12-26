@@ -128,7 +128,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
     const tpl = document.createElement('template')
     tpl.innerHTML = html
     for (const button of tpl.content.querySelectorAll<HTMLElement>('[data-url],[data-file]')) {
-      if (button.dataset.url || /\.(?:html|md)(?::\d+)?$/i.test(button.dataset.file ?? '')) button.title = 'Shift＋クリックでChrome'
+      if (button.dataset.url || /\.(?:html|md)(?::\d+)?$/i.test(button.dataset.file ?? '')) button.title = [button.title, 'Shift＋クリックでChrome'].filter(Boolean).join('・')
     }
     morph(app, tpl.content, document.activeElement)
   }

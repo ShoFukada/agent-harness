@@ -64,6 +64,7 @@ export type AgentRow = {
 
 /** Orca の orchestration の Dispatch の様子（orca orchestration worker-show）。 */
 export type DispatchFact = {
+  issueUrl?: string
   /** ready・dispatched（進行中）、succeeded（worker_done を返した）、failed（起動できない・落ちた・端末が消えた）など。 */
   state: string
   /** live・exited・unverifiable。 */
