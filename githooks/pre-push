@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""公開しているこのリポジトリに、顧客名と案件名を push しない。
+
+push する先頭の版の全ファイルと、送る commit の文・足した行・ファイル名を、非公開の nix-darwin にある一覧と照らす。
+一覧が読めないときと、git の読み取りに失敗したときも止める。
+有効にする: git config core.hooksPath ~/.config/agent-harness/githooks
+"""
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+NAMES = Path.home() / ".config/nix-darwin/claude/client-names.txt"
+SHOWN = 20
+
+
+def pattern():
+    names = [s.strip() for s in NAMES.read_text(encoding="utf-8").splitlines()]
+    names = [s for s in names if s and not s.startswith("#")]
+    if not names:
+        raise ValueError("一覧が空")
+    # _ と - は語の区切りとみなす（「aoba」で「aoba-haisha」も拾う）。
+    edge = lambda c, look: look if c.isascii() and c.isalnum() else ""
+    return re.compile("|".join(edge(n[0], "(?<![A-Za-z0-9])") + re.escape(n) + edge(n[-1], "(?![A-Za-z0-9])") for n in names), re.I)
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, check=True).stdout.decode("utf-8", "replace")
+
+
+def commit_lines(rng):
+    where = body = None
+    for line in git("log", "-p", "-U0", "-m", "--no-color", "--no-ext-diff", "--no-textconv", "--format=%x00%h%n%B%x01", *rng).splitlines():
+        if line.startswith("\0"):
+            where, body = f"commit {line[1:]}", True
+        elif body:
+            yield where + " の文", line.rstrip("\1")
+            body = not line.endswith("\1")
+        elif line.startswith("+"):
+            yield where, line[1:]
+        elif line.startswith(("rename to ", "Binary files ")):
+            yield where, line
+
+
+def main():
+    names = pattern()
+    hits = {}
+    for ref in sys.stdin.read().splitlines():
+        _, new, _, old = ref.split()
+        if not new.strip("0"):
+            continue
+        for line in git("grep", "-nI", "", new).splitlines():
+            if names.search(line):
+                hits[line.split(":", 1)[1]] = None
+        for path in git("ls-tree", "-r", "-z", "--name-only", new).split("\0"):
+            if names.search(path):
+                hits["ファイル名: " + path] = None
+        # 手元に無い相手の版（force push など）とは比べられないので、どのリモートにも無い commit を全部見る。
+        known = old.strip("0") and not subprocess.run(["git", "cat-file", "-e", old], capture_output=True).returncode
+        for where, line in commit_lines([new, "^" + old] if known else [new, "--not", "--remotes"]):
+            if names.search(line):
+                hits[f"{where}: {line}"] = None
+    if hits:
+        print(f"pre-push: 公開のリポジトリに書かない名前が {len(hits)} か所にあります。push を止めました。", file=sys.stderr)
+        for hit in list(hits)[:SHOWN]:
+            print("  " + hit[:200], file=sys.stderr)
+        print("名前を架空のものに替えてください。commit の文や過去の commit にあるなら、その commit を作り直します。", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        sys.exit(f"pre-push: 名前を照らせないので push を止めました（{e}）。一覧は {NAMES}")

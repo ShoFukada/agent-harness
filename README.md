@@ -222,6 +222,7 @@ home.file.".local/bin/orca-launch".source =
 | `orca/plugins/cockpit/` | Orca のプラグイン（パネルと worker）と、窓の常駐プロセス（`window/server.ts`）。使い方と仕組みは同じ場所の README、画面が満たす条件は `docs/user-stories.md` |
 | `bin/orca-launch`・`bin/launch_runtime.py`・`bin/replace_lead.py` | workerと担当の起動、起動の確認、担当の立て直し。使い方はworktree-flow skillのreferences/launch.md |
 | `claude/bin/agent_models.py` | 役割ごとの既定のモデル。版を変えたら `python3 bin/orca_launch_test.py` で指示文と起動コマンドを確かめる。経緯のため古いモデル名を残す行には `<!-- model-history: 理由 -->` を添える |
+| `githooks/pre-push`・`githooks/pre_push_test.py` | このリポジトリは公開なので、顧客名と案件名が、ファイル・ファイル名・commit の文のどこかにあれば push を止める。名前の一覧は非公開の `~/.config/nix-darwin/claude/client-names.txt`。新しい clone では `git config core.hooksPath ~/.config/agent-harness/githooks` で有効にする（nix-darwin の switch でも入る） |
 | `bin/stallwatch`・`bin/stallwatch_test.py` | 止まったものの見張りとそのテスト。記録先は `~/Library/Application Support/stallwatch/`（`STALLWATCH_HOME`）、見つけたものの書き出し先は窓が読む `~/Library/Application Support/cockpit/alerts.json`（`COCKPIT_DIR`） |
 | `bin/cockpit-mail` | Orca の外のプロセスから案件の窓口の Run に知らせるコマンド。中身と試験は `orca/plugins/cockpit/window/mail.ts`・`mail.test.ts` |
 | `bin/account-failover`・`bin/account_failover_test.py` | 利用枠の上限に達したときの席の切り替えとそのテスト。記録先は stallwatch と同じ `STALLWATCH_HOME`（`failover-state.json`・`failover.json`・`failover-history.jsonl`） |
