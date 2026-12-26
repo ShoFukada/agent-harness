@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """agy-hook.py が、agy の hook の入力を Claude の形に直して Claude の設定の hook を動かし、返事を agy の形に直すことを保証する。
 
-入力は agy 1.5.3 で記録した実物（testdata/agy-hook/。lastUserInput だけ短くした）。Claude の設定は一時フォルダに作り、
-hook は呼ばれた入力を控えて決めた返事をする偽物にする（危険な操作の拒否だけはこのリポジトリの本物の hook で確かめる）。
+入力は agy 1.5.3 の記録（lastUserInput は短縮）と架空の圧縮の記録（testdata/agy-hook/）。Claude の設定は一時フォルダに作る。
+hook は入力を控えて決めた返事をする偽物を使う。圧縮後の再開と危険な操作の拒否は本物の hook でも確かめる。
 """
 
 import json
@@ -438,6 +438,109 @@ class WorkerInTheMainFolder(Base):
         with open(os.path.join(self.work, ".orca", "cockpit", "main-session.json")) as f:
             self.assertEqual(json.load(f)["session_id"], "conv-1")
         self.assertTrue(os.path.exists(os.path.join(self.work, ".orca", "cockpit", "utterances.jsonl")))
+
+    def test_compact_requires_resume_only_at_the_main(self):
+        entry = [{"hooks": [{"type": "command", "command": self.KEEP}]}]
+        self.settings({event: entry for event in ("PostCompact", "SessionStart", "PreToolUse")})
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("CONSULT_", "ORCA_"))}
+        env.update(COMPACTION_KEEP_ORCA=self.orca, COCKPIT_WRITE="/usr/bin/true")
+        with patch.dict(os.environ, env, clear=True):
+            invoke = self.recorded("pre-invocation-1.json")
+            send = self.recorded("pre-run_command.json",
+                                 toolCall={"name": "run_command", "args": {"CommandLine": "orca orchestration worker-start"}})
+            for name, mark in (("worker", {"ORCA_WORKER": "1"}), ("thread", {"CONSULT_THREAD": "1"}), ("bare", {})):
+                with self.subTest(name=name), patch.dict(os.environ, mark):
+                    other = dict(invoke, conversationId=name)
+                    if name == "bare":
+                        other["workspacePaths"] = [self.home]
+                    self.use_transcript("transcript-rec.jsonl")
+                    self.run_hook("PreInvocation", other)
+                    self.use_transcript("transcript-compact.jsonl")
+                    self.assertEqual(self.run_hook("PreInvocation", other), {})
+                    self.assertEqual(os.listdir(os.path.join(self.work, ".orca")), ["cockpit.json"])
+                    self.assertFalse(os.path.exists(os.path.join(self.home, ".orca")))
+            self.use_transcript("transcript-rec.jsonl")
+            self.run_hook("PreInvocation", invoke)
+            self.use_transcript("transcript-compact.jsonl")
+            self.assertIn("圧縮のあとの組み直し", str(self.run_hook("PreInvocation", invoke)))
+            self.assertEqual(self.run_hook("PreToolUse", send)["decision"], "deny")
+            subprocess.run([self.KEEP, "resume", self.work], input='{"next":"箱を調べる"}',
+                           text=True, capture_output=True, check=True)
+            self.assertIsNone(self.run_hook("PreToolUse", send))
+            os.remove(os.path.join(self.dir, "state", "conv-1.json"))
+            self.assertIn("圧縮のあとの組み直し", str(self.run_hook("PreInvocation", invoke)))
+            self.assertEqual(self.run_hook("PreInvocation", invoke), {})
+            with open(os.path.join(self.work, ".orca", "cockpit", "compactions.jsonl")) as f:
+                self.assertEqual([json.loads(line)["n"] for line in f if json.loads(line)["type"] == "compact"], [1])
+
+
+class Compactions(Base):
+    def setUp(self):
+        super().setUp()
+        self.settings({"PreCompact": [group("pre")], "PostCompact": [group("post", matcher="auto"), group("manual", matcher="manual")],
+                       "SessionStart": [group("start", matcher="compact"), group("startup", matcher="startup")],
+                       "UserPromptSubmit": [group("prompt")]})
+        self.reply("post", {"hookSpecificOutput": {"additionalContext": "照合"}})
+        self.reply("start", "組み直し")
+        self.reply("prompt", "発言")
+        with open(os.path.join(DATA, "transcript-compact.jsonl")) as f:
+            lines = f.readlines()
+        self.checkpoint = json.loads(lines[-1])
+        with open(self.transcript, "w") as f:
+            f.writelines(lines[:-1])
+        self.run_hook("PreInvocation", self.recorded("pre-invocation-0.json"))
+        self.use_transcript("transcript-compact.jsonl")
+
+    def invoke(self):
+        return self.run_hook("PreInvocation", self.recorded("pre-invocation-1.json"))
+
+    def names(self):
+        return [r["name"] for r in self.calls()]
+
+    def test_mid_turn_without_cockpit(self):
+        self.assertEqual(self.invoke()["injectSteps"][0]["systemMessage"]["systemMessage"], "照合\n\n組み直し")
+        self.assertEqual(self.names(), ["prompt", "post", "start"])
+        post = self.calls("post")[0]["input"]
+        self.assertEqual((post["hook_event_name"], post["compact_summary"]), ("PostCompact", self.checkpoint["content"]))
+        self.assertEqual(self.calls("start")[0]["input"]["source"], "compact")
+        self.assertFalse(os.path.exists(os.path.join(self.work, ".orca")))
+
+    def test_prompt_after_compact_preserves_both_steps(self):
+        self.use_transcript("transcript-compact.jsonl", [{"step_index": 3, "type": "USER_INPUT", "content": "続けて"}])
+        self.assertEqual(self.invoke()["injectSteps"][0]["systemMessage"]["systemMessage"], "照合\n\n組み直し\n\n発言")
+        self.assertEqual(self.invoke(), {})
+        self.assertEqual(self.names(), ["prompt", "post", "start", "prompt"])
+
+    def test_once_then_latest_only(self):
+        self.invoke()
+        self.assertEqual(self.invoke(), {})
+        self.use_transcript("transcript-compact.jsonl", [dict(self.checkpoint, step_index=i, content="要約%d" % i) for i in (4, 6)])
+        self.invoke()
+        self.assertEqual(self.names(), ["prompt", "post", "start", "post", "start"])
+        self.assertEqual(self.calls("post")[-1]["input"]["compact_summary"], "要約6")
+
+    def test_reopen_does_not_count_or_resubmit(self):
+        self.invoke()
+        os.remove(os.path.join(self.dir, "state", "conv-1.json"))
+        self.invoke()
+        self.assertEqual(self.invoke(), {})
+        self.assertEqual(self.names(), ["prompt", "post", "start", "start"])
+
+    def test_reopen_with_new_prompt(self):
+        os.remove(os.path.join(self.dir, "state", "conv-1.json"))
+        self.use_transcript("transcript-compact.jsonl", [{"step_index": 3, "type": "USER_INPUT", "content": "続けて"}])
+        self.invoke()
+        self.assertEqual(self.invoke(), {})
+        self.assertEqual(self.names(), ["prompt", "start", "prompt"])
+
+    def test_bad_tail_does_not_hide_checkpoint(self):
+        with open(self.transcript, "a") as f:
+            for change in (dict(source="MODEL"), dict(status="PENDING"), dict(content=42)):
+                print(json.dumps(dict(self.checkpoint, step_index=4, **change)), file=f)
+            f.write('{"type":')
+        self.invoke()
+        self.assertEqual(self.names(), ["prompt", "post", "start"])
+        self.assertEqual(self.calls("post")[0]["input"]["compact_summary"], self.checkpoint["content"])
 
 
 class Prompts(Base):

@@ -25,6 +25,9 @@ Claude に hook を足せば agy でも同じものが動く。agy 専用の検�
 
 入力は Claude の形に直して渡し、返事は agy の形に直して返す。
 - SessionStart → SessionStart（source は startup）。追加の文脈（stdout の文か additionalContext）は injectSteps の systemMessage
+- PreInvocation → 最後の完了済み CHECKPOINT が新しければ、発言の処理より先に PostCompact（本文が要約）、
+  SessionStart（compact）の順で呼び、その場で文脈を渡す。圧縮前には分からないので PreCompact は呼ばない。
+  控えがないときは過去の圧縮を数え直さず、SessionStart（compact）だけを 1 回呼んで記録と再開の確かめを戻す。
 - PreInvocation → 会話記録のユーザー入力の行ごとに 1 回だけ UserPromptSubmit（prompt はその行の本文）。PreInvocation は
   1 回の発言でモデルを呼ぶたびに来るので、毎回渡すと操縦席の発言の記録に同じ依頼が別の番号で並ぶ。会話 id と行の
   step_index で見分け、本文の一致では見分けない（同じ文を次のターンで送ったときに落ちる）。止められたら terminate
@@ -495,7 +498,15 @@ def rows_of(path):
 
 
 def last_user_input(rows):
-    return next((r for r in reversed(rows) if r.get("type") == "USER_INPUT"), None)
+    return next((r for r in reversed(rows) if r.get("type") == "USER_INPUT"
+                 and type(r.get("step_index")) is int and isinstance(r.get("content"), str)), None)
+
+
+def last_checkpoint(rows):
+    return next((r for r in reversed(rows)
+                 if r.get("type") == "CHECKPOINT" and r.get("source") == "SYSTEM" and r.get("status") == "DONE"
+                 and type(r.get("step_index")) is int and r["step_index"] >= 0
+                 and isinstance(r.get("content"), str) and r["content"].strip()), None)
 
 
 def prompt_text(content):
@@ -597,23 +608,55 @@ def on_session_start(inp):
     return inject(o["context"] + ([listing] if listing else []), o["notice"])
 
 
+def replay_compaction(base, state, rows, user):
+    checkpoint = last_checkpoint(rows)
+    # -1 は記録を読めて、まだ圧縮されていない。控えが無いときだけ古い圧縮の再集計を避ける。
+    if not checkpoint or checkpoint["step_index"] <= state.get("checkpoint_step", -1):
+        if rows and "checkpoint_step" not in state:
+            state["checkpoint_step"] = -1
+            save_state(base["session_id"], state)
+        return [], []
+    context, notice = [], []
+    known = "checkpoint_step" in state
+    state["checkpoint_step"] = checkpoint["step_index"]
+    if not known and user and "prompt_step" not in state:
+        # 開き直した会話で、圧縮前や既に返答のある発言を再送しない。
+        if user["step_index"] < checkpoint["step_index"] or any(
+                r.get("type") == "PLANNER_RESPONSE" and type(r.get("step_index")) is int
+                and r["step_index"] > user["step_index"] for r in rows):
+            state["prompt_step"] = user["step_index"]
+    save_state(base["session_id"], state)
+    if known:
+        post = dict(base, hook_event_name="PostCompact", trigger="auto", compact_summary=checkpoint["content"])
+        o = run_event("PostCompact", post, target="auto")
+        context.extend(o["context"])
+        notice.extend(o["notice"])
+    start = dict(base, hook_event_name="SessionStart", source="compact")
+    o = run_event("SessionStart", start, target="compact")
+    context.extend(o["context"])
+    notice.extend(o["notice"])
+    return context, notice
+
+
 def on_pre_invocation(inp):
     conversation = inp.get("conversationId") or ""
     base = common(inp, "UserPromptSubmit")
     state = load_state(conversation)
-    context, notice = [], []
-    user = last_user_input(rows_of(base["transcript_path"]))
+    rows = rows_of(base["transcript_path"])
+    user = last_user_input(rows)
+    context, notice = replay_compaction(base, state, rows, user)
     if user is not None and user.get("step_index") != state.get("prompt_step"):
         # 新しい発言。hook より先に控える（hook が長引いて agy に打ち切られても、次の呼び出しで同じ発言を二度渡さない）
         # 前のターンのモデル向けの指摘は持ち越さない（中断されたターンの指摘が別の依頼に入る）。利用者向けの知らせは出す
-        state = {"prompt_step": user.get("step_index"),
+        state = {"prompt_step": user.get("step_index"), "checkpoint_step": state["checkpoint_step"],
                  "pending": [p for p in state.get("pending") or [] if p.get("to") == "user"]}
         save_state(conversation, state)
         o = run_event("UserPromptSubmit", dict(base, prompt=prompt_text(user.get("content"))))
         if o["block"]:
             return {"injectSteps": [{"errorMessage": {"userMessage": "\n\n".join(o["block"])}}],
                     "terminationBehavior": "terminate"}
-        context, notice = o["context"], o["notice"]
+        context.extend(o["context"])
+        notice.extend(o["notice"])
         state = load_state(conversation)
     pending = state.pop("pending", None) or []
     if pending:
