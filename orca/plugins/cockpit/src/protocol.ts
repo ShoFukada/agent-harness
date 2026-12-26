@@ -92,6 +92,7 @@ export type OwnerLive = {
 export type CockpitView = {
   /** パネルで別の作業場所から見ているとき、その場所の仕事の id。特定できなければ空。 */
   here?: string[]
+  noBrowserProfile?: boolean
   /** no-workspace: どのワークスペースも開いていない。missing: cockpit.json が無い。 */
   state: 'no-workspace' | 'missing' | 'ok'
   root?: string
@@ -180,9 +181,10 @@ export type AnswerResult = { sent: boolean; how?: string; op?: number; reason?: 
  * terminal は、相談のタブを開いたのに協議の記録を残せなかったときの、そのタブの handle。
  */
 export type TalkResult = { opened: boolean; how: string; tab?: string; reason?: string; note?: string; terminal?: string }
-/** 開く系の結果。開けなければ理由を返し、画面が黙って何も起きないようにしない。 */
-/** how は Orca の外で開いたときの開いた先（手元の HTML のページは「Chrome」）。無ければ Orca で開いた。 */
-export type OpenResult = { opened: boolean; how?: string; reason?: string }
+export type OpenOptions = { cardId?: string; external?: boolean }
+export type OpenInput = OpenOptions & { root: string; path?: string; url?: string }
+/** 失敗時は reason、開いた後の案内や配色の変更に失敗した理由は note に入れる。 */
+export type OpenResult = { opened: boolean; how?: string; reason?: string; note?: string }
 /** 送る文面を宛先の書式でクリップボードに入れた結果。subject はメールの先頭の「件名:」行（本文からは外す）。 */
 export type ClipResult = { copied: boolean; subject?: string; reason?: string }
 /** 帯の印・「端末を開く」の結果。how は前に出したもの（端末かワークスペース）。 */
@@ -223,8 +225,8 @@ declare module 'orca' {
     'cockpit.card': { input: { root: string; id: string }; output: CardDetail }
     'cockpit.op': { input: OpInput; output: { view: CockpitView; notify?: NotifyResult } }
     'cockpit.notify': { output: NotifyResult }
-    /** ファイルを Orca で開く。path はワークスペースからの相対パスか、同じリポジトリの worktree の中の絶対パス。 */
-    'cockpit.open': { input: { root: string; path: string }; output: OpenResult }
+    /** カードの案件 root に属する URL またはファイルを開く。前面とプロファイルは worker が選ぶ。 */
+    'cockpit.open': { input: OpenInput; output: OpenResult }
     'cockpit.focus': { input: { terminalId?: string; worktree?: string }; output: FocusResult }
     /** 送る文面を clip-draft に渡し、宛先の書式でクリップボードに入れる。 */
     'cockpit.clip': { input: { text: string; format: DraftFormat }; output: ClipResult }

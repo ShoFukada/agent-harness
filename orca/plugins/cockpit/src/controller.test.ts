@@ -540,3 +540,31 @@ for (const opts of [{ window: true }, { panel: true }]) test(`${opts.panel ? '�
   assert.equal(ops(s)[1]?.undo_of, 101)
   assert.ok(s.$(button))
 })
+
+for (const opts of [{ panel: true }, { window: true }]) test(`${opts.panel ? 'パネル' : '窓'}でカードの案件・番号とShiftを渡し、未固定の注意は1回だけ出す`, async () => {
+  const v = view()
+  v.noBrowserProfile = true
+  const card = v.cockpit!.cards.find((x) => x.id === 'r5')!
+  card.look_for = ['並べ替えの比較は docs/一覧.md を見る']
+  const s = setup([v], opts)
+  s.click(`[data-sel="${R}#r5"]`)
+  const file = s.doc.querySelector('[data-file="docs/一覧.md"]')!
+  assert.equal(file.getAttribute('title'), 'Shift＋クリックでChrome')
+  file.dispatchEvent(new s.w.MouseEvent('click', { bubbles: true, shiftKey: true }))
+  assert.deepEqual(s.calls.at(-1), ['open', R, 'docs/一覧.md', { external: true, cardId: 'r5' }])
+  assert.equal(s.doc.body.textContent!.split('この案件専用のログインはまだありません').length, 2)
+  s.t.openUrl = async (...a) => (s.calls.push(['openUrl', ...a]), { opened: false, reason: 'タブを作れませんでした' })
+  const link = `[data-url="${card.href}"]`
+  s.click(link)
+  await s.flush()
+  assert.deepEqual(s.calls.at(-1), ['openUrl', card.href, R, { external: false, cardId: 'r5' }])
+  assert.match(s.doc.body.textContent!, /タブを作れませんでした/)
+  card.title = '管理者用の画面を確かめる'
+  s.click(link)
+  assert.equal(s.calls.filter(([k]) => k === 'openUrl').length, 1)
+  assert.match(s.doc.body.textContent!, /管理者用のリンクは開きません/)
+  card.href = 'plan.html'
+  delete card.diff
+  s.ctl.draw()
+  assert.doesNotMatch(s.doc.body.textContent!, /この案件専用のログイン/)
+})

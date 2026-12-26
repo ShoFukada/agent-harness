@@ -327,7 +327,7 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
 <details>
 <summary>子の作業場所でどの案件を出すか</summary>
 
-チャットでも端末でも、パネルと下の帯は前面の作業場所から同じ案件を引きます。窓が追う `focus.json` の `path` と `main_terminal` はその案件のものです。`workspace_id` は実際に開いている作業場所を指します。
+チャットでも端末でも、パネルと下の帯は前面の作業場所から同じ案件を引きます。窓が追う `focus.json` の `path` と `main_terminal` はその案件のものです。`workspace_id` と `active` は実際に開いている作業場所の ID とパスです。
 
 1. その場所の `.orca/cockpit.json` を使います。
 2. 無ければ Orca の親を順にたどり、最初に帳簿のある案件を使います。別リポジトリに資料を作るときも、依頼元の案件が先です。親が消えていたり、同じ親に戻ったりしたら次に進みます。
@@ -405,10 +405,11 @@ Orca ──workspace.changed / agent.status.changed──▶ パネルの worker
 
 `href`・`links` は種類の印（Drive・PR・Slack・ページ・ファイル）を付けたボタンで出します。
 
-- http(s) の URL: 窓は常駐プロセスが macOS の `open` で既定のブラウザに渡す（http と https 以外は断る）。パネルは Orca の `shell.openExternal` で開く
-- ファイル: ワークスペースからの相対パスと、本線の子 worktree 内にある絶対パスだけを開く。`path:行` は窓では `orca file open --line` でその行を開く
+- パネルと窓は同じ `window/open.ts` を使います。HTTP(S) のリンクと手元の HTML・Markdown を押すと、今いる作業場所の Orca 内蔵ブラウザに新しいタブを開きます。ブラウザがなければ右に分割し、あれば既存のブラウザの枠を使います。Shift＋クリックで Chrome に渡せます。失敗しても自動的に Chrome に渡しません。
+- URL はカードが属する案件の固定プロファイルで開きます。固定がなければカードにその旨を添え、Orca の選択に任せます。固定を確認できない場合は開きません。URL・リンクの名前・カードの題・手作業の場所（`manual.where`）に `admin@` か「管理者用」があるときと、固定先の名前に `admin` を含むときも開きません（本文で触れるだけなら開きます）。ログインを求められたら、そこでログインせず窓口に知らせてください。Chrome のログインは Orca とは別です。
+- 手元の HTML・Markdown は共用の「確認専用」で開きます。見つからなければ開きません。開いたタブだけを明るい表示にし、Markdown は白地の HTML に組版します。確認事項などに書いた `~/orca-pages/`、絶対パス、`file://`、末尾が `.html`・`.md` の相対パスも押せます。
+- 相対パスはカードの案件から解決します。パネルは同一プロジェクトのローカルの作業場所、窓はその案件と子孫の作業場所を対象にします。ほかに `~/orca-pages/` 内の `.html` と `.md` だけを許可し、`..` や外へのシンボリックリンクを断ります。そのほかの作業場所内のファイルはエディタで開き、窓では `path:行` の行に移動します。
 - 一時フォルダ（`/tmp`・`/private/tmp`・`/var/folders`）のファイルを指す「見て」「報告」のカードは、`window/state.ts` の `checks.local_deliverables` に出る。窓口は artifact にして URL で渡し直す。Gemini（agy）の窓口・担当は `~/orca-pages/<ワークスペース名>/<ファイル名>.html` に置いてそのパスで渡し直す（R252。`~/orca-pages/` は一時フォルダとして拾わない）
-- 成果物が `~/orca-pages/` の下の `.html`（絶対パス・`file://`・`~/`）なら、窓の成果物のボタンで窓のサーバーが `open -a "Google Chrome"` で開く（`window/local-page.ts`）。`~/orca-pages/` を指していても `.html` 以外・`..` を含むもの・シンボリックリンクで外を指すものは断る。ほかの手元のファイルは今までどおり Orca のエディタで開く
 
 </details>
 
@@ -418,7 +419,7 @@ Orca ──workspace.changed / agent.status.changed──▶ パネルの worker
 - 待ち受けは 127.0.0.1 だけ。Host が `127.0.0.1:<port>`・`localhost:<port>` 以外の要求は断る（DNS rebinding）
 - 書き込みと送信（`/api/*`）は、起動のたびに作るトークン（配るページにだけ埋める）と Origin の両方が合うものだけ受ける。SSE もトークンが要る
 - スマホからは `tailscale serve`（tailnetの中だけ。Funnelは使わない）で開く。serveは元のHostのまま127.0.0.1に繋ぐので、環境変数 `COCKPIT_TAILNET_HOSTS`（カンマ区切りの `ホスト名[:ポート]`）に入れた名前だけをHostとして、`https://<名前>` だけをOriginとして足す。空なら今までどおり。tailnetの端末は誰でもページ（とトークン）を受け取れるので、tailnetに他の人の端末を入れない。スマホから押した「開く」「端末に切り替え」はMacの上で動く
-- 読むファイルは `.orca/` の中だけで、`..` とシンボリックリンクで外へ出るものは読まない（`src/store.ts` の `readInOrca`）。開くファイルもワークスペースの中だけ
+- 読むファイルは `.orca/` の中だけで、`..` とシンボリックリンクで外へ出るものは読まない（`src/store.ts` の `readInOrca`）。開くファイルは上記の作業場所の中と `~/orca-pages/` の HTML・Markdown に限る
 - figure の SVG は、パネルと同じように script・外部参照・イベント属性を取り除いてから描く
 
 </details>

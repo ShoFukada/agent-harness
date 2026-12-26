@@ -12,7 +12,12 @@ export type AutomationRow = { id: string; name: string; rrule: string; timezone?
 export const TERMINAL_LIMIT = 500
 export const MAILBOX_TITLE = '操縦席｜郵便受け'
 
+export type RepoRow = { id: string; path: string; browserProfileId?: string | null }
 export type Orca = {
+  repos(): Promise<RepoRow[]>
+  browser(args: string[]): Promise<Record<string, unknown>>
+  chrome(target: string): Promise<void>
+  reveal?(): Promise<void>
   ps(): Promise<PsRow[]>
   terminals(): Promise<TerminalRow[]>
   plugins(): Promise<PluginRow[]>
@@ -59,16 +64,21 @@ export type Orca = {
   /** 端末を閉じる（orca terminal close）。答えの済んだ質問のタブを閉じる（R180）。 */
   closeTerminal?(terminal: string): Promise<void>
   openFile(root: string, abs: string, line?: number): Promise<void>
-  /** 既定のブラウザで開く。http(s) かどうかは呼ぶ側が確かめる。 */
-  openUrl(url: string): Promise<void>
 }
+
+const openApp = (app: string, ...args: string[]) =>
+  new Promise<void>((resolve, reject) => execFile('/usr/bin/open', ['-a', app, ...args], { timeout: 15_000 }, (err) => (err ? reject(err) : resolve())))
 
 export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
   // input は標準入力に渡す（深田さんの書いた文を引数にせず --body-file - で渡し、引用符・改行・「--」で始まる文でも壊さない）。
   const spawn = (args: string[], input?: string) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
       signal?.throwIfAborted()
-      const child = execFile(bin, [...args, '--json'], { signal, timeout: 15_000, maxBuffer: 64 << 20 }, (err, out) => {
+      // 窓を立てた端末のタブを分割の起点にしない。
+      const browser = args[0] === 'browser'
+      const env = { ...process.env }
+      if (browser) delete env.ORCA_TAB_ID
+      const child = execFile(bin, [...args, '--json'], { signal, env, timeout: browser ? 60_000 : 15_000, maxBuffer: 64 << 20 }, (err, out) => {
         let json: { ok?: boolean; result?: Record<string, unknown>; error?: { message?: string; code?: string } } | undefined
         try {
           json = JSON.parse(out)
@@ -217,8 +227,14 @@ export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
     closeTerminal: async (terminal) => void (await run(['terminal', 'close', '--terminal', terminal])),
     openFile: async (root, abs, line) =>
       void (await run(['file', 'open', abs, '--worktree', `path:${root}`, '--focus', ...(line ? ['--line', String(line)] : [])])),
-    openUrl: (url) =>
-      new Promise<void>((resolve, reject) => execFile('/usr/bin/open', [url], { timeout: 15_000 }, (err) => (err ? reject(err) : resolve())))
+    repos: async () => {
+      const { repos } = await run(['repo', 'list'])
+      if (!Array.isArray(repos)) throw new Error('案件の一覧を取得できません')
+      return repos
+    },
+    browser: (args) => run(['browser', ...args]),
+    chrome: (target) => openApp('Google Chrome', target),
+    reveal: () => openApp('Orca')
   }
 }
 

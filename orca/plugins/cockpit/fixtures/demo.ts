@@ -69,6 +69,18 @@ export function sampleInbox(now: number): InboxMessage[] {
   ]
 }
 
+export function sampleBrowser(rows: PsRow[], calls: string[][]): Pick<Orca, 'repos' | 'browser' | 'chrome'> {
+  return {
+    repos: async () => rows.map(({ worktreeId, repoId, path }) => ({ id: repoId ?? worktreeId, path })),
+    browser: async (args) => {
+      calls.push(['browser', ...args])
+      if (args[1] === 'profile') return { profiles: [{ id: 'preview', label: '確認専用' }] }
+      return args[1] === 'list' ? { tabs: [] } : { browserPageId: 'new' }
+    },
+    chrome: async (url) => void calls.push(['chrome', url])
+  }
+}
+
 export function writeSample(base: string, now = Date.now()): { roots: Record<string, string>; orca: Orca; calls: string[][] } {
   const roots: Record<string, string> = {}
   const ws = sample(now)
@@ -139,7 +151,7 @@ export function writeSample(base: string, now = Date.now()): { roots: Record<str
     activate: async (root) => void calls.push(['activate', root]),
     switchTerminal: async (t) => void calls.push(['switch', t]),
     openFile: async (root, abs, line) => void calls.push(['open', root, abs, String(line ?? '')]),
-    openUrl: async (url) => void calls.push(['url', url]),
+    ...sampleBrowser(rows, calls),
     ...sampleChain
   }
   return { roots, orca, calls }

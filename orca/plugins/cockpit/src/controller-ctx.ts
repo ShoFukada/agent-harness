@@ -1,6 +1,6 @@
 // 操作のつなぎ（controller-*.ts）が共有する、送り先と画面の文脈。
 import type { AskAnswer, DraftFormat } from './model.ts'
-import type { AnswerInput, AnswerResult, AskDecideResult, AskInput, AskResult, ClipResult, CockpitView, FocusResult, NotifyResult, OpenResult, OpInput, RulingHit, TalkResult } from './protocol.ts'
+import type { AnswerInput, AnswerResult, AskDecideResult, AskInput, AskResult, ClipResult, CockpitView, FocusResult, NotifyResult, OpenOptions, OpenResult, OpInput, RulingHit, TalkResult } from './protocol.ts'
 import type { Model, Ui, VRow } from './view.ts'
 
 export type Transport = {
@@ -8,8 +8,8 @@ export type Transport = {
   /** カードの担当を開く。cockpit.json にあるカードなら、話し中にする操作も記録する。 */
   talk(root: string, itemId: string, itemRev: number): Promise<TalkResult>
   notify(root: string): Promise<NotifyResult>
-  open(root: string, path: string): Promise<OpenResult>
-  openUrl(url: string): Promise<OpenResult>
+  open(root: string, path: string, options: OpenOptions): Promise<OpenResult>
+  openUrl(url: string, root: string, options: OpenOptions): Promise<OpenResult>
   focusAgent(terminalId: string | null, worktree?: string): Promise<FocusResult>
   /** 仕事の担当（無ければ窓口）を開く。窓の全体のタブが使う。カードが無いので話し中の印は付けない。 */
   talkStream?(root: string, stream: string): Promise<TalkResult>

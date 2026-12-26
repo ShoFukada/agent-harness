@@ -28,7 +28,7 @@ const REFRESH_GAP_MS = 5_000
 
 export * from './orca-cli.ts'
 
-type Focus = { path?: string; agents_at?: number }
+type Focus = { path?: string; active?: string; agents_at?: number }
 
 /**
  * カードの相談のタブを立てる（開いていれば前に出す）道具。返すのはタブの端末の handle。失敗は理由を message に持つ例外。
@@ -40,9 +40,9 @@ export type AskCmd = (root: string, id: string, o: { card?: string; task?: strin
 /**
  * clip はテストで差し替える（既定は clip-draft を呼ぶ）。tailnetHosts は tailscale serve が HTTPS で渡す Host（例: mac.tail1234.ts.net）で、
  * その Host と Origin（https://<Host>）も許す。待ち受けは 127.0.0.1 のまま（serve が Mac の中から繋ぐ）。
- * pagesDir（既定は ~/orca-pages）と openPage（既定は Chrome で開く）はテストで差し替える。
+ * pagesDir（既定は ~/orca-pages）はテストで差し替える。
  */
-export type Options = { port: number; dir: string; orca: Orca; host?: string; clip?: typeof clipDraft; lint?: ReturnType<typeof draftLinter>; consult?: Consult; ask?: AskCmd; tailnetHosts?: string[]; pagesDir?: string; openPage?: (file: string) => Promise<void> }
+export type Options = { port: number; dir: string; orca: Orca; host?: string; clip?: typeof clipDraft; lint?: ReturnType<typeof draftLinter>; consult?: Consult; ask?: AskCmd; tailnetHosts?: string[]; pagesDir?: string }
 
 /** COCKPIT_TAILNET_HOSTS（カンマ区切り）を読む。ホスト名[:ポート] の形でないものは捨てて理由を出す（ワイルドカードや URL を許す一覧に入れない）。 */
 export function parseTailnetHosts(v: string | undefined): string[] {
@@ -158,13 +158,13 @@ export function createServer(opts: Options) {
     }, Math.max(0, boards.snap.at + REFRESH_GAP_MS - Date.now()))
   }
 
-  async function readFocus(): Promise<void> {
+  async function readFocus(): Promise<Focus> {
     let next: Focus = {}
     try {
       next = JSON.parse(await fsp.readFile(path.join(opts.dir, 'focus.json'), 'utf8'))
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`focus.json: ${(e as Error).message}`)
-      return
+      return {}
     }
     const moved = next.path !== focus.path
     const agents = next.agents_at !== focus.agents_at
@@ -175,6 +175,7 @@ export function createServer(opts: Options) {
       // メインが作業中で合図を待たせていたら、入力待ちになったかを確かめて送る。
       for (const ws of wss.values()) if (ws.signal) sig.soon(ws)
     }
+    return { active: next.active ?? next.path, path: next.path }
   }
 
   function startPolling(): void {
@@ -246,7 +247,7 @@ export function createServer(opts: Options) {
   }
 
   const api = createApi({
-    opts, snap: () => boards.snap, openedChat, knownWs, cockpitView, broadcast, background, reload, inQueue, liveTerminal, sig, asks,
+    opts, active: readFocus, snap: () => boards.snap, openedChat, knownWs, cockpitView, broadcast, background, reload, inQueue, liveTerminal, sig, asks,
     stale: () => !!boards.refreshing || Date.now() - boards.snap.at > REFRESH_GAP_MS,
     refresh: refreshOrca,
   })

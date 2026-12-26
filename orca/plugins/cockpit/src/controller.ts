@@ -125,6 +125,9 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
     const html = tighten(win ? renderWindow(model(now), ui, now, svg) : render(model(now), ui, now, svg))
     const tpl = document.createElement('template')
     tpl.innerHTML = html
+    for (const button of tpl.content.querySelectorAll<HTMLElement>('[data-url],[data-file]')) {
+      if (button.dataset.url || /\.(?:html|md)(?::\d+)?$/i.test(button.dataset.file ?? '')) button.title = 'Shift＋クリックでChrome'
+    }
     morph(app, tpl.content, document.activeElement)
   }
 
@@ -155,7 +158,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
   const ask = asks(c)
   const tid = tidy(c)
   const rowOfEl = (el: HTMLElement) => {
-    const k = el.dataset.key ?? el.closest<HTMLElement>('[data-strip]')?.dataset.strip
+    const k = el.dataset.key ?? el.closest<HTMLElement>('[data-strip]')?.dataset.strip ?? el.closest<HTMLElement>('[data-card]')?.dataset.card
     return k ? c.rows.get(k) : undefined
   }
 
@@ -184,10 +187,10 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       return draw()
     }
     if (el.dataset.act === 'cleanup') return tid.cleanup(rowOfEl(el))
-    if (el.dataset.act !== undefined) return act.onAct(el.dataset.act, rowOfEl(el), el)
     const r = rowOfEl(el)
+    if (el.dataset.act !== undefined && el.dataset.act !== 'url') return act.onAct(el.dataset.act, r, el, e.shiftKey)
     const root = r?.root ?? (win ? c.shownRoot : undefined) ?? c.feed.views[0]?.root
-    if (root) act.openTarget(root, el)
+    if (root) act.openTarget(root, el, e.shiftKey, r)
   })
   app.addEventListener('toggle', (e) => {
     const d = e.target as HTMLDetailsElement

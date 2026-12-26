@@ -2,7 +2,7 @@ import { actionVerb, COWORK_ID, STAGES, stageOf, FORMS, FORM_LABEL, KIND_LABEL, 
 import { fmtDate, nearDate, tokyoDay, upcomingMilestones } from './dates.ts'
 import { REPLY_LABEL, STOP_LABEL, byUrgency, countedRow, statusFallback, routeProblem, type IdleTask, type JobState, type JobView, type Row, type TaskView } from './state.ts'
 import {
-  actsHtml, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, lintHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
+  actsHtml, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, lintHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
   type Board, type Model, type Theme, type Ui, type VRow
 } from './view.ts'
 import { markdown } from './markdown.ts'
@@ -183,7 +183,7 @@ function viewTodo(b: Board, ui: Ui, now: number, svg: Svg): string {
 /** 種類ごとの「最初に見える部分」。決めるのに要るものだけを出し、残りは「詳しく」に畳む。 */
 function firstView(r: VRow, ui: Ui, svg: Svg, now: number): string {
   const c = r.card
-  const list = (xs: string[] | undefined, ordered = false) => (xs?.length ? `<${ordered ? 'ol' : 'ul'} class="rich">${xs.map((x) => `<li>${mono(note(x))}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>` : '')
+  const list = (xs: string[] | undefined, ordered = false) => (xs?.length ? `<${ordered ? 'ol' : 'ul'} class="rich">${xs.map((x) => `<li>${linkedNote(x)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>` : '')
   if (c.manual) return manualHtml(r)
   // 承認を求める要素（9.2）。これでよいは、この全部の要素への承認として受け取られる。
   const elements = c.elements?.length ? fld('承認する要素', `<ol class="rich">${c.elements.map((e) => `<li value="${e.n}">${mono(esc(e.text))}</li>`).join('')}</ol>`) : ''
@@ -205,13 +205,13 @@ function clampQuote(text: string | undefined, ui: Ui, key: string): string {
 function points(xs: string[] | undefined): string {
   if (!xs?.length) return ''
   const NUM = /^\s*(\d+)(?:[\s.．、)）]\s*|(?=[「『（(]))/
-  if (Number(NUM.exec(xs[0]!)?.[1]) !== 1) return `<ol class="rich">${xs.map((x) => `<li>${mono(note(x))}</li>`).join('')}</ol>`
+  if (Number(NUM.exec(xs[0]!)?.[1]) !== 1) return `<ol class="rich">${xs.map((x) => `<li>${linkedNote(x)}</li>`).join('')}</ol>`
   // 番号は 1 から順に続くものだけを番号と読む（「6 点ともおすすめなら」のような文の頭の数字を拾わない）。
   let next = 1
   const isNum = xs.map((x) => Number(NUM.exec(x)?.[1]) === next && ++next > 0)
   const num = xs.filter((_, i) => isNum[i])
   const rest = xs.filter((_, i) => !isNum[i])
-  return `<ol class="rich">${num.map((x) => `<li value="${NUM.exec(x)![1]}">${mono(note(x.replace(NUM, '')))}</li>`).join('')}</ol>${rest.map((x) => `<p class="mut">${mono(note(x))}</p>`).join('')}`
+  return `<ol class="rich">${num.map((x) => `<li value="${NUM.exec(x)![1]}">${linkedNote(x.replace(NUM, ''))}</li>`).join('')}</ol>${rest.map((x) => `<p class="mut">${linkedNote(x)}</p>`).join('')}`
 }
 
 /** 比べた表と図（判断では選択肢と並べて最初に見せる）。 */
@@ -252,16 +252,16 @@ function firstOfKind(r: VRow, ui: Ui, svg: Svg, list: (xs: string[] | undefined,
         way ? '' : fld(a?.ask ? '答え方' : '修正方法', esc(c.unblock ?? (c.answerable ? '答えれば進む' : ''))), optionsHtml(r, ui)].join('')
     }
     case 'consult':
-      return [fld('論点', note(c.issue)), fld('担当の今の考え', rich(c.stance, c.repo)), fld('分かっていること', list(c.known)), fld('決めかねていること', list(c.undecided))].join('')
+      return [fld('論点', linkedNote(c.issue, c.repo)), fld('担当の今の考え', rich(c.stance, c.repo)), fld('分かっていること', list(c.known)), fld('決めかねていること', list(c.undecided))].join('')
     case 'report':
       return `<ul class="done-list">${(c.done ?? []).map((d, n) =>
-        `<li><span>${esc(d.what)}</span>${r.status === 'mine' ? `<button class="btn quiet" type="button" data-act="revert" data-target="${n}" data-key="${esc(keyOf(r))}">戻させる</button>` : ''}${d.why || d.undo ? `<small>${[d.why && `理由: ${d.why}`, d.undo && `戻し方: ${d.undo}`].filter(Boolean).map((x) => esc(x)).join('　')}</small>` : ''}</li>`).join('')}</ul>`
+        `<li><span>${inlineRich(d.what, c.repo)}</span>${r.status === 'mine' ? `<button class="btn quiet" type="button" data-act="revert" data-target="${n}" data-key="${esc(keyOf(r))}">戻させる</button>` : ''}${d.why || d.undo ? `<small>${[d.why && `理由: ${d.why}`, d.undo && `戻し方: ${d.undo}`].filter(Boolean).map((x) => inlineRich(x!, c.repo)).join('　')}</small>` : ''}</li>`).join('')}</ul>`
     case 'inbox':
       return [fld('届いた連絡', esc([c.from?.who, c.from?.via, c.from?.at && fmtDate(c.from.at)].filter(Boolean).join('　'))), fld('聞かれていること', esc(c.asked)), fld('振り分け', esc(c.routed))].join('')
     case 'talk':
       if (c.id.startsWith(COWORK_ID) && r.agent?.ask)
         return [answerHtml(r, ui), c.last ? fld('直前の発言', `<div class="quote">${esc(c.last.text)}</div>`) : '', c.since ? fld('聞いた日時', esc(`${fmtDate(c.since)}（${ago(c.since, now)}前）`)) : ''].join('')
-      return [c.last ? fld('最後のやり取り', `<div class="quote">${esc(c.last.text)}</div>`) : '', fld('次', esc(c.next))].join('')
+      return [c.last ? fld('最後のやり取り', `<div class="quote">${esc(c.last.text)}</div>`) : '', fld('次', linkedNote(c.next, c.repo))].join('')
   }
 }
 
@@ -275,8 +275,8 @@ function moreView(r: VRow, svg: Svg): string {
   const parts = [
     fld('なぜ今', c.why ? rich(c.why, c.repo) : ''),
     ...ctxKeys.map((k) => fld(CTX[k]!, rich(c.context?.[k], c.repo))),
-    c.kind === 'review' && c.evidence?.length ? fld('確認した結果', `<ul class="rich">${c.evidence.map((x) => `<li>${mono(esc(x))}</li>`).join('')}</ul>`) : '',
-    fld('返事が無いとき', note(c.fallback)),
+    c.kind === 'review' && c.evidence?.length ? fld('確認した結果', `<ul class="rich">${c.evidence.map((x) => `<li>${inlineRich(x, c.repo)}</li>`).join('')}</ul>`) : '',
+    fld('返事が無いとき', linkedNote(c.fallback, c.repo)),
     ...backgroundParts({ ...r, card: { ...c, ...(c.kind === 'decide' ? { compare: undefined, figure: undefined } : {}), ...(c.kind === 'send' ? { quote: undefined } : {}) } }, svg, r.v?.figures ?? {})
   ].filter(Boolean)
   const links = [
@@ -329,11 +329,12 @@ function detail(b: Board, r: VRow, ui: Ui, now: number, svg: Svg, next?: string,
     ? `<div class="first">${fld('結果', esc(`${r.how ?? ''}　${fmtDate(r.when)}${c.resolved_at_inferred ? '（時刻は推定）' : ''}${r.pending ? '・窓口の受け取り待ち' : c.resolved_by === 'user' ? '・深田さんの回答' : ''}${c.closed_without_review ? '・確認の返答なし' : ''}`))}</div>`
     : ''
   const consult = consultHtml(b.v.consults?.find((m) => m.card === c.id), c)
-  return `<div class="wdet k-${c.kind}">
+  const purpose = c.purpose ? `<p class="purp">${linkedNote(c.purpose, c.repo)}</p>` : ''
+  return `<div class="wdet k-${c.kind}" data-card="${esc(keyOf(r))}">
     <div class="dh"><div class="crumbs">${crumbs.map((x) => `<span>${x}</span>`).join('<i>›</i>')}${nextBtn}</div>
       <div class="kl"><span class="kd">${r.agent?.ask && !closed ? (r.agent.ask.kind === 'permit' ? '許可待ち' : '返事待ち') : kindName(r)}</span>${dueHtml(c.due, now)}</div>
       <h2>${esc(c.title)}</h2><div>${r.agent?.ask?.from ? `<span class="owner">${esc(r.agent.ask.from)}</span>` : ownerHtml(r.owner, r.agent ? false : b.v.owners, s?.title)}</div></div>
-    ${c.purpose ? `<p class="purp">${note(c.purpose)}</p>` : ''}${notes}${result}${first ? `<div class="first">${first}</div>` : ''}${consult ? `<div class="first">${consult}</div>` : ''}${sent}
+    ${purpose}${loginNotice(b.v, purpose + first + more + consult + acts)}${notes}${result}${first ? `<div class="first">${first}</div>` : ''}${consult ? `<div class="first">${consult}</div>` : ''}${sent}
     ${more ? `<details class="more-d" data-fold="detail-more"${moreOpen ? ' open' : ''}><summary>${closed ? '詳細（依頼内容・判断材料・出典）' : '詳細（判断材料・出典）'}</summary><div class="slots">${more}</div></details>` : ''}
     ${closed ? '' : otherHtml(r, ui)}
     ${askOn(c) ? askBoxHtml(b, askOn(c)!, ui, now) : ''}

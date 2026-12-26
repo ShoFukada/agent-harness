@@ -34,10 +34,11 @@ test('~/orca-pages の外は扱わず（ワークスペースの中のファイ�
   assert.equal(await localPage('docs/x.html', dir), undefined)
 })
 
-test('~/orca-pages を指していても、.html 以外・.. を含む・シンボリックリンクで外を指す・フォルダ・無いファイルは断る', async () => {
+test('~/orca-pages を指していても、.html と .md 以外・.. を含む・シンボリックリンクで外を指す・フォルダ・無いファイルは断る', async () => {
   const { dir } = pages()
   const reason = async (p: string) => ((await localPage(p, dir)) as { reason: string }).reason
-  assert.match(await reason(path.join(dir, 'aoba', 'note.md')), /\.html だけ/)
+  assert.ok('file' in (await localPage('~/orca-pages/aoba/note.md', dir))!)
+  assert.match(await reason(path.join(dir, 'aoba', 'note.txt')), /\.html と .md だけ/)
   assert.match(await reason(`${dir}/aoba/../../secret.html`), /\.\. を含む/)
   assert.match(await reason(path.join(dir, 'aoba', 'leak.html')), /外を指す/)
   assert.match(await reason(path.join(dir, 'aoba', 'sub.html')), /ファイルではありません/)

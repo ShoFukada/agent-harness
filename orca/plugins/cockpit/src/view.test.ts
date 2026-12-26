@@ -353,3 +353,11 @@ test('パネルは広い幅で 2 列、狭い幅で 1 列の指定を持ち、�
   assert.equal(new Set(sizes.map((m) => m[1])).size, sizes.length)
   assert.ok(sizes.every((m) => Number(m[2]) >= 12))
 })
+
+test('文中のパスとURLを開ける。コードや相対のソースファイルはそのまま', () => {
+  const html = rich('図は「~/orca-pages/図.html」、表は /tmp/表.mdを参照。file:///a/b.ts:7 と docs/説明.md、./a.html を参照。\n' +
+    'a.ts ./b.pdf ~/other/file.html https://example.org/x.md?x=1&b=2。`cat docs/説明.md`\n```sh\ncat /a/file.md\n```')
+  assert.deepEqual([...html.matchAll(/data-file="([^"]+)"/g)].map((m) => m[1]), ['~/orca-pages/図.html', '/tmp/表.md', 'file:///a/b.ts:7', 'docs/説明.md', './a.html'])
+  assert.match(html, /data-url="https:\/\/example.org\/x.md\?x=1&#38;b=2"/)
+  assert.match(html, /<pre>cat \/a\/file.md<\/pre>/)
+})

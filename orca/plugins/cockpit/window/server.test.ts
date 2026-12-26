@@ -4,7 +4,7 @@ import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, test } from 'node:test'
-import { writeSample } from '../fixtures/demo.ts'
+import { sampleBrowser, writeSample } from '../fixtures/demo.ts'
 import { FAKE_LINT, OLD_M1 } from '../fixtures/drafts.ts'
 import { sample, sampleChain } from '../fixtures/sample.ts'
 import { draftLinter } from '../src/lint.ts'
@@ -69,7 +69,7 @@ function fakeOrca(rows: PsRow[], plugins: PluginRow[] = [{ pluginKey: 'local.coc
     switchTerminal: async (t) => void calls.push(['switch', t]),
     closeTerminal: async (t) => void calls.push(['close', t]),
     openFile: async (root, abs, line) => void calls.push(line ? ['open', root, abs, String(line)] : ['open', root, abs]),
-    openUrl: async (url) => void calls.push(['url', url]),
+    ...sampleBrowser(rows, calls),
     ...sampleChain
   }
   return { orca, calls, showCalls }
@@ -95,7 +95,7 @@ async function start(rows: PsRow[], focusPath?: string, plugins?: PluginRow[], o
   if (more.runWorkers) fake.orca.runWorkers = more.runWorkers
   if (more.runInbox) fake.orca.runInbox = more.runInbox
   if (more.mailboxFile) writeFileSync(path.join(dir, 'mailbox.json'), more.mailboxFile)
-  const s = createServer({ port: 0, dir, orca: fake.orca, consult: more.consult, ask: more.ask, tailnetHosts: more.tailnetHosts, lint: more.lint, pagesDir: more.pagesDir, openPage: async (file) => void fake.calls.push(['chrome', file]) })
+  const s = createServer({ port: 0, dir, orca: fake.orca, consult: more.consult, ask: more.ask, tailnetHosts: more.tailnetHosts, lint: more.lint, pagesDir: more.pagesDir })
   servers.push(s)
   const port = await s.listen()
   const origin = `http://127.0.0.1:${port}`
@@ -318,8 +318,8 @@ test('.orca の外へ出るパスとシンボリックリンクは読まず、�
   assert.equal((await post('open', { root: a, path: '../outside/secret.svg' })).body.opened, false)
   assert.equal((await post('open', { root: a, path: '/etc/passwd' })).body.opened, false)
   assert.deepEqual((await post('open', { root: outside, path: 'secret.svg' })).status, 409)
-  assert.deepEqual((await post('open', { root: a, path: 'docs/x.md' })).body, { opened: true })
-  assert.equal(calls.filter((x) => x[0] === 'open').length, 1)
+  assert.deepEqual((await post('open', { root: a, path: 'docs/x.md' })).body, { opened: true, how: 'Orca' })
+  assert.equal(calls.filter((x) => x[2] === 'create').length, 1)
 })
 
 test('操縦席のプラグインが承認待ちなら、Orca に合わせた切り替えが止まっていることを上の帯に出す', async () => {
@@ -1395,7 +1395,7 @@ test('Orca に無い Dispatch は null で渡して詰まりの票にし、済�
   assert.ok(board(v, a)!.cockpit!.tasks[0]!.worker)
 })
 
-test('Gemini の窓口・担当が渡す ~/orca-pages の HTML は Chrome で開き、その外と .html 以外は開かない（R252）', async () => {
+test('Gemini の窓口・担当が渡す ~/orca-pages の HTML と md を Orca で開き、Shift で Chrome に渡す（R252）', async () => {
   const { a, rows } = workspaces()
   const pages = path.join(tmp('cockpit-home-'), 'orca-pages')
   mkdirSync(path.join(pages, 'aoba'), { recursive: true })
@@ -1404,57 +1404,58 @@ test('Gemini の窓口・担当が渡す ~/orca-pages の HTML は Chrome で開
   writeFileSync(path.join(a, 'page.html'), '<h1>in worktree</h1>')
   const { s, port, post, calls } = await start(rows, a, undefined, undefined, undefined, undefined, { pagesDir: pages })
   await listen(port, s.token).until(ready)
-  const page = realpathSync(path.join(pages, 'aoba', 'plan.html'))
-  assert.deepEqual((await post('open', { root: a, path: path.join(pages, 'aoba', 'plan.html') })).body, { opened: true, how: 'Chrome' })
-  assert.deepEqual((await post('open', { root: a, path: `file://${path.join(pages, 'aoba', 'plan.html')}` })).body, { opened: true, how: 'Chrome' })
-  assert.match((await post('open', { root: a, path: path.join(pages, 'aoba', 'note.md') })).body.reason, /\.html だけ/)
+  const page = path.join(pages, 'aoba', 'plan.html')
+  const opened = { opened: true, how: 'Orca' }
+  for (const file of [page, `file://${page}`, '~/orca-pages/aoba/note.md', 'page.html'])
+    assert.deepEqual((await post('open', { root: a, path: file })).body, opened)
+  assert.deepEqual((await post('open', { root: a, path: page, external: true })).body, { opened: true, how: 'Chrome' })
   assert.match((await post('open', { root: a, path: `${pages}/aoba/../../x.html` })).body.reason, /\.\. を含む/)
-  // ワークスペースの中の HTML は今までどおり Orca のエディタで開く。
-  assert.deepEqual((await post('open', { root: a, path: 'page.html' })).body, { opened: true })
-  assert.deepEqual(calls.filter((x) => x[0] === 'chrome' || x[0] === 'open').map((x) => x[0] === 'chrome' ? x : x[0]), [['chrome', page], ['chrome', page], 'open'])
+  assert.deepEqual(calls.filter((x) => x[0] === 'chrome' || x[0] === 'open'), [['chrome', realpathSync(page)]])
+  assert.equal(calls.filter((x) => x[2] === 'media').length, 4)
 })
 
 test('開けるのは本線と、その子孫（担当とその worker）の worktree の中のファイルだけ。日本語の名前と path:行 も開く', async () => {
   const { a, child, rows } = workspaces()
-  writeFileSync(path.join(a, '一覧画面.md'), 'x')
+  writeFileSync(path.join(a, '一覧画面.ts'), 'x')
   mkdirSync(path.join(a, 'docs'))
-  writeFileSync(path.join(child, 'out.md'), 'x')
+  writeFileSync(path.join(child, 'out.ts'), 'x')
   const other = rows.find((r) => r.worktreeId === 'r::c-w1')!.path
   writeFileSync(path.join(other, 'secret.md'), 'x')
   // 担当（窓口の子）の下に立った worker（窓口の孫）の成果物も開く。
   const grand = workspace('a-w1-w')
-  writeFileSync(path.join(grand, 'diff.md'), 'x')
+  writeFileSync(path.join(grand, 'diff.ts'), 'x')
   const parent = rows.find((r) => r.path === child)!
   rows.push({ worktreeId: 'r::a-w1-w', path: grand, parentWorktreeId: parent.worktreeId, agents: [] })
   const { s, port, post, calls } = await start(rows, a)
   await listen(port, s.token).until(ready)
-  assert.deepEqual((await post('open', { root: a, path: '一覧画面.md:12' })).body, { opened: true })
-  assert.deepEqual((await post('open', { root: a, path: path.join(child, 'out.md') })).body, { opened: true })
-  assert.deepEqual((await post('open', { root: a, path: path.join(grand, 'diff.md') })).body, { opened: true })
+  assert.deepEqual((await post('open', { root: a, path: '一覧画面.ts:12' })).body, { opened: true })
+  assert.deepEqual((await post('open', { root: a, path: path.join(child, 'out.ts') })).body, { opened: true })
+  assert.deepEqual((await post('open', { root: a, path: path.join(grand, 'diff.ts') })).body, { opened: true })
   assert.equal((await post('open', { root: a, path: path.join(other, 'secret.md') })).body.opened, false, '別の本線の子は開かない')
   // 開けないときは、画面に出す理由を返す（黙って何も起きないようにしない）。
   assert.match((await post('open', { root: a, path: path.join(other, 'secret.md') })).body.reason, /外のファイルは開かない/)
   assert.deepEqual((await post('open', { root: a, path: 'nope.md' })).body, { opened: false, reason: 'ファイルが見つかりません: nope.md' })
   assert.match((await post('open', { root: a, path: 'docs' })).body.reason, /フォルダ/)
-  assert.deepEqual((await post('open', { root: a, path: `file://${path.join(a, '一覧画面.md')}` })).body, { opened: true }, 'file:// の URL もパスとして開く')
+  assert.deepEqual((await post('open', { root: a, path: `file://${path.join(a, '一覧画面.ts')}` })).body, { opened: true }, 'file:// の URL もパスとして開く')
   const real = (p: string) => realpathSync(p)
   assert.deepEqual(calls.filter((x) => x[0] === 'open'), [
-    ['open', a, real(path.join(a, '一覧画面.md')), '12'],
-    ['open', child, real(path.join(child, 'out.md'))],
-    ['open', grand, real(path.join(grand, 'diff.md'))],
-    ['open', a, real(path.join(a, '一覧画面.md'))]
+    ['open', a, real(path.join(a, '一覧画面.ts')), '12'],
+    ['open', child, real(path.join(child, 'out.ts'))],
+    ['open', grand, real(path.join(grand, 'diff.ts'))],
+    ['open', a, real(path.join(a, '一覧画面.ts'))]
   ])
 })
 
-test('URL は http と https だけを既定のブラウザで開く', async () => {
-  const { a, rows } = workspaces()
-  const { s, port, post, calls } = await start(rows, a)
+test('URL は http と https だけを前面の子の Orcaで開く', async () => {
+  const { a, child, rows } = workspaces()
+  const { s, port, post, calls, setFocus } = await start(rows, a)
   await listen(port, s.token).until(ready)
-  assert.deepEqual((await post('openurl', { url: 'https://docs.google.com/document/d/x/edit' })).body, { opened: true })
+  setFocus(a, { active: child })
+  assert.deepEqual((await post('openurl', { url: 'https://docs.google.com/document/d/x/edit' })).body, { opened: true, how: 'Orca', note: 'ログインを求められたら、そこではログインせず窓口に知らせてください' })
   for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'ftp://example.com/a', 'not a url'])
     assert.equal((await post('openurl', { url })).body.opened, false, url)
   assert.equal((await post('openurl', { url: 'https://x.example' }, { 'x-cockpit-token': 'wrong' })).status, 403)
-  assert.deepEqual(calls.filter((x) => x[0] === 'url'), [['url', 'https://docs.google.com/document/d/x/edit']])
+  assert.deepEqual(calls.filter((x) => x[2] === 'create'), [['browser', 'tab', 'create', '--url', 'https://docs.google.com/document/d/x/edit', '--split', 'right', '--focus', '--worktree', `path:${child}`]])
 })
 
 test('送る文面のコピーは本文と書式を clip-draft の呼び出しに渡し、書式の形が違えば断る', async () => {

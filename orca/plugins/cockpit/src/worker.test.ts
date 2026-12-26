@@ -345,8 +345,16 @@ test('本線はパネルから要求があるまで CLI を起動せず、続け
 })
 
 test('子のチャット・孫・端末の間を移っても案件と帯と窓は同じ。先頭の仕事は担当と今の Dispatch に従う', async () => {
-  const { roots, orca } = writeSample(workspace())
+  const { roots, orca, calls } = writeSample(workspace())
   const ps = await orca.ps()
+  const child = ps.find((r) => r.worktreeId === 'wt-aoba-aws-fig')!
+  child.repoId = 'other'
+  orca.repos = async () => [
+    { id: 'other', path: child.path, browserProfileId: 'wrong' },
+    { id: 'parent', path: roots.aoba!, browserProfileId: 'customer' }
+  ]
+  const browser = orca.browser
+  orca.browser = async (args) => args[1] === 'profile' ? { profiles: [{ id: 'customer', label: '青葉' }] } : browser(args)
   const root = roots.aoba!
   const h = host(root)
   h.respond('workspace.list', {
@@ -362,6 +370,9 @@ test('子のチャット・孫・端末の間を移っても案件と帯と窓�
   const summary = await w.request('cockpit.summary')
   assert.equal(summary.focused, root)
   assert.deepEqual((await w.request('cockpit.get')).here, ['s2'])
+  assert.equal(focus().active, child.path)
+  assert.equal((await w.request('cockpit.open', { root, url: 'https://example.com/r5', cardId: 'r5' })).opened, true)
+  assert.deepEqual(calls.find((a) => a[2] === 'create'), ['browser', 'tab', 'create', '--url', 'https://example.com/r5', '--profile', 'customer', '--split', 'right', '--focus', '--worktree', `path:${child.path}`])
   assert.deepEqual([focus().workspace_id, focus().path, focus().main_terminal], ['wt-aoba-aws-fig', root, 'term_aoba_main'])
   assert.equal(bar().text, `私の番 ${summary.boards.find((b) => b.root === root)!.total}`)
   assert.match(bar().tooltip, /青葉物流/)

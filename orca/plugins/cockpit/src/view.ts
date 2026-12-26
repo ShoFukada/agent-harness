@@ -90,7 +90,7 @@ export function boardsOf(views: CockpitView[], now: number): Board[] {
 
 /** リンクの種類の印。URL のドメインから決める。 */
 export function linkKind(href: string): string {
-  if (!/^https?:/.test(href)) return 'ファイル'
+  if (!/^https?:/i.test(href)) return 'ファイル'
   if (/github\.com\/.+\/pull\//.test(href)) return 'PR'
   if (/github\.com/.test(href)) return 'GitHub'
   if (/docs\.google|drive\.google/.test(href)) return 'Drive'
@@ -99,12 +99,28 @@ export function linkKind(href: string): string {
   if (/sharepoint\.com/.test(href)) return 'SharePoint'
   return 'ページ'
 }
-export const isWebUrl = (s: string) => /^https?:\/\//.test(s)
+const namesAdmin = (text: string) =>
+  /admin@|管理者用/i.test(text.replace(/(?:admin@[a-z0-9._-]*|管理者用)\s*[はを]?\s*(?:使わない|使用しない|利用しない)/gi, ''))
+/**
+ * 管理者のログインで開く URL か。見るのは URL の中の指定・リンクの名前・カードの題・手作業の場所だけ。
+ * 本文は見ない: 請求書の宛先や席の名前として admin@ に触れるだけのカードが多く、関係のないリンクまで開けなくなる。
+ */
+export function adminLink(href: string, card?: Card, label = ''): boolean {
+  if (!isWebUrl(href)) return false
+  let decoded = href
+  try { decoded = decodeURIComponent(href) } catch { /* 壊れたエスケープでも生の指定は確認する。 */ }
+  if (/admin@|管理者用/i.test(decoded)) return true
+  if (href.includes('?') && [...new URLSearchParams(href.slice(href.indexOf('?') + 1)).values()].some((v) => /admin@/i.test(v))) return true
+  const named = card?.links?.filter((l) => l.href === href).map((l) => l.label) ?? []
+  return [label, card?.title, card?.manual?.where, ...named].some((t) => !!t && namesAdmin(t))
+}
+
+export const isWebUrl = (s: string) => /^https?:\/\//i.test(s)
 /** 開いた知らせ。開く先は窓の外（Orca のエディタかブラウザ）で窓が変わらないので、押して開いたかを知らせる。label はボタンの語。 */
 export function openedMessage(label: string, href: string, how?: string): string {
   const name = label.trim().replace(/を?開く$/, '')
   const what = !name || name === 'リンク' ? linkKind(href) : name
-  return isWebUrl(href) ? `「${what}」をブラウザで開きました` : `「${what}」を ${how ?? 'Orca'} で開きました`
+  return isWebUrl(href) && !how ? `「${what}」をブラウザで開きました` : `「${what}」を ${how ?? 'Orca'} で開きました`
 }
 export const linkBtn = (label: string, href: string) =>
   `<button class="lk" type="button" ${isWebUrl(href) ? `data-url="${esc(href)}"` : `data-file="${esc(href)}"`}><i>${esc(linkKind(href))}</i><span>${esc(label)}</span></button>`
@@ -163,13 +179,39 @@ const RULING_HEAD = /(?<=[（(])\s*R\d+(?:\s*[・、,，]\s*R\d+)*\s*[・、,，
 export const dropRulings = (text: string) => text.replace(RULINGS, '').replace(RULING_TAIL, '').replace(RULING_HEAD, '')
 /** 説明の文を表示の形にする（判断の記録の番号を除いて esc）。 */
 export const note = (text: string | undefined) => esc(text ? dropRulings(text) : text)
+export const linkedNote = (text?: string, repo?: Repo) => text ? inlineRich(dropRulings(text), repo) : ''
 
-/** 本文の 1 行を HTML にする（esc したうえで、URL と PR の番号をボタンに、コミット・ブランチ・識別子・ID を等幅にする）。src/markdown.ts と共有する。 */
-export const inlineRich = (s: string, repo?: Repo) =>
-  esc(s)
-    .replace(/https?:\/\/[^\s<>"'）)\uE000-\uE003]+/g, (u) => `<button class="inl" type="button" data-url="${u}">${linkKind(u.replace(/&#38;/g, '&')) === 'PR' ? 'PR' : 'リンク'}</button>`)
-    .replace(/(^|[\s（(、])#(\d+)\b/g, (m, pre, n) => (typeof repo === 'string' ? `${pre}<button class="inl" type="button" data-url="https://github.com/${esc(repo)}/pull/${n}">#${n}</button>` : m))
-    .replace(CODE, monoPart)
+export function inlineLink(url: string, label: string, standalone: boolean): string {
+  if (standalone) return adminLink(url, undefined, label) ? esc(label) : `<a href="${esc(url)}" rel="noreferrer">${esc(label)}</a>`
+  return `<button class="inl" type="button" data-url="${esc(url)}">${esc(label)}</button>`
+}
+
+// タグを作る前に切り分ける。URL の中の / や Markdown の置き換えの印をファイル名に含めない。
+const TOKEN = new RegExp([
+  /`[^`\n]+`/,
+  /https?:\/\/[^\s<>"'`）)、。「」『』\uE000-\uE003]+/,
+  /(?<=^|[\s「『（(、。：:"'\uE002])#\d+\b/,
+  /(?:file:\/\/|~\/orca-pages\/|(?<=^|[\s「『（(、。：:"'\uE002])\/(?!\/))[^\s<>"'`）)、。「」『』\uE000-\uE003]+/,
+  /(?<=^|[\s「『（(、。：:"'\uE002])[^\s:~<>"'`（()）、。「」『』\uE000-\uE003]+\.(?:html|md)(?::\d+)?(?![\w./])/
+].map((re) => re.source).join('|'), 'gi')
+
+export function inlineRich(s: string, repo?: Repo, standalone = false): string {
+  let html = '', pos = 0
+  for (const m of s.matchAll(TOKEN)) {
+    // 日本語の助詞が直後に続くパスも、ファイル名の末尾までにする。
+    const part = /^(?:\/|~\/|file:\/\/)/.test(m[0]) ? m[0].replace(/(\.(?:md|html))(?=[をにはでがとへも]).*$/i, '$1') : m[0]
+    html += mono(esc(s.slice(pos, m.index)))
+    pos = m.index + part.length
+    if (part.startsWith('`')) html += mono(esc(part))
+    else if (isWebUrl(part)) html += inlineLink(part, linkKind(part) === 'PR' ? 'PR' : 'リンク', standalone)
+    else if (part.startsWith('#')) html += typeof repo === 'string' ? inlineLink(`https://github.com/${repo}/pull/${part.slice(1)}`, part, standalone) : esc(part)
+    else html += standalone ? esc(part) : `<button class="inl" type="button" data-file="${esc(part)}">${esc(part)}</button>`
+  }
+  return html + mono(esc(s.slice(pos)))
+}
+
+export const loginNotice = (v: CockpitView | undefined, html: string) =>
+  v?.noBrowserProfile && /data-url="https?:/i.test(html) ? '<p class="mut login">この案件専用のログインはまだありません</p>' : ''
 
 /** 本文。keep は対象など帳簿の値をそのまま見せる欄（判断の記録の番号を除かない）。 */
 export function rich(text: string | undefined, repo?: Repo, keep = false): string {
@@ -183,7 +225,16 @@ export function rich(text: string | undefined, repo?: Repo, keep = false): strin
     if (list.length) out.push(`<ul>${list.map((l) => `<li>${inline(l)}</li>`).join('')}</ul>`)
     list = []
   }
-  for (const l of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!
+    const fence = /^\s*(```|~~~)/.exec(l)
+    if (fence) {
+      flush()
+      const start = ++i
+      while (i < lines.length && !lines[i]!.trim().startsWith(fence[1]!)) i++
+      out.push(`<pre>${esc(lines.slice(start, i).join('\n'))}</pre>`)
+      continue
+    }
     const m = /^\s*[-・]\s+(.*)$/.exec(l)
     if (m) list.push(m[1]!)
     else {
@@ -337,7 +388,7 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
   const c = r.card
   const parts: string[] = []
   // 何のためも、ほかの欄と同じ小見出しと値の形にする（Neon 初見 2 巡目の任意）。
-  if (c.purpose) parts.push(fld('何のため', note(c.purpose)))
+  if (c.purpose) parts.push(fld('何のため', linkedNote(c.purpose, c.repo)))
   switch (c.kind) {
     case 'inbox':
       if (c.from) parts.push(fld('届いた連絡', `<span class="sp">${sp([esc(c.from.who), c.from.via && esc(c.from.via), c.from.at && esc(fmtDate(c.from.at))])}</span>`))
@@ -355,13 +406,13 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
       if (c.context?.what) parts.push(fld('これは何か', rich(c.context.what, c.repo)))
       if (c.why) parts.push(fld('なぜ今決めるか', rich(c.why, c.repo)))
       parts.push(optionsHtml(r, ui))
-      if (c.fallback) parts.push(fld('返事が無いとき', note(c.fallback)))
+      if (c.fallback) parts.push(fld('返事が無いとき', linkedNote(c.fallback, c.repo)))
       if (c.draft) parts.push(`<div class="fld"><span class="lb">送る文面</span><div class="msg-to">宛先 <b>${esc(c.draft.to)}</b></div><div class="msg">${esc(c.draft.text)}</div></div>`)
       break
     case 'review':
-      if (c.look_for?.length) parts.push(fld('確認事項', `<ul class="rich">${c.look_for.map((x) => `<li>${note(x)}</li>`).join('')}</ul>`))
+      if (c.look_for?.length) parts.push(fld('確認事項', `<ul class="rich">${c.look_for.map((x) => `<li>${linkedNote(x, c.repo)}</li>`).join('')}</ul>`))
       if (c.request) parts.push(fld('依頼の原文', `<div class="quote">${esc(c.request)}</div>`))
-      if (c.evidence?.length) parts.push(fld('確認した結果', `<ul class="rich">${c.evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`))
+      if (c.evidence?.length) parts.push(fld('確認した結果', `<ul class="rich">${c.evidence.map((x) => `<li>${inlineRich(x, c.repo)}</li>`).join('')}</ul>`))
       parts.push(sampleHtml(r))
       if (r.fix) parts.push(fld('依頼した修正', `<div class="quote">${esc(r.fix)}</div>`))
       break
@@ -381,17 +432,17 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
       parts.push(optionsHtml(r, ui))
       break
     case 'consult':
-      parts.push(fld('論点', note(c.issue)), fld('担当の今の考え', rich(c.stance, c.repo)))
-      if (c.known?.length) parts.push(fld('分かっていること', `<ul class="rich">${c.known.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`))
-      if (c.undecided?.length) parts.push(fld('決めかねていること', `<ul class="rich">${c.undecided.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`))
+      parts.push(fld('論点', linkedNote(c.issue, c.repo)), fld('担当の今の考え', rich(c.stance, c.repo)))
+      if (c.known?.length) parts.push(fld('分かっていること', `<ul class="rich">${c.known.map((x) => `<li>${inlineRich(x, c.repo)}</li>`).join('')}</ul>`))
+      if (c.undecided?.length) parts.push(fld('決めかねていること', `<ul class="rich">${c.undecided.map((x) => `<li>${inlineRich(x, c.repo)}</li>`).join('')}</ul>`))
       break
     case 'talk':
       if (c.last) parts.push(fld('最後のやり取り', `<div class="quote">${esc(c.last.text)}</div>${c.last.at ? `<span class="mut">${esc(fmtDate(c.last.at))}</span>` : ''}`))
-      parts.push(fld('次', esc(c.next)))
+      parts.push(fld('次', linkedNote(c.next, c.repo)))
       break
     case 'report':
       parts.push(`<ul class="done-list">${(c.done ?? []).map((d, n) =>
-        `<li><span>${esc(d.what)}</span><button class="btn quiet" type="button" data-act="revert" data-target="${n}" data-key="${esc(keyOf(r))}">戻して</button>${d.why || d.undo ? `<small>${[d.why && `理由: ${d.why}`, d.undo && `戻し方: ${d.undo}`].filter(Boolean).map(esc).join('　')}</small>` : ''}</li>`).join('')}</ul>`)
+        `<li><span>${inlineRich(d.what, c.repo)}</span><button class="btn quiet" type="button" data-act="revert" data-target="${n}" data-key="${esc(keyOf(r))}">戻して</button>${d.why || d.undo ? `<small>${[d.why && `理由: ${d.why}`, d.undo && `戻し方: ${d.undo}`].filter(Boolean).map((x) => inlineRich(x!, c.repo)).join('　')}</small>` : ''}</li>`).join('')}</ul>`)
       break
   }
   const links = [
@@ -403,6 +454,7 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
   ]
   if (links.length) parts.push(`<div class="links">${links.map((l) => linkBtn(l.label, l.href)).join('')}</div>`)
   parts.push(detailsHtml(r, ui, svg, figures))
+  parts.unshift(loginNotice(r.v, parts.join('')))
   parts.push(`<div>${ownerHtml(r.owner, undefined, r.stream?.title)}</div>`)
   parts.push(otherHtml(r, ui))
   return parts.filter(Boolean).join('')

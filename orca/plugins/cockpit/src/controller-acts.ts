@@ -3,7 +3,7 @@ import { copier } from './controller-copy.ts'
 import { cssEsc, type Ctx } from './controller-ctx.ts'
 import { DRAFT_FORMATS, OTHER, UNDO_GRACE_MS, type DraftFormat, type OpType } from './model.ts'
 import type { FocusResult, OpInput, TalkResult } from './protocol.ts'
-import { chosenOption, keyOf, openedMessage, preface, talkMessage, talkVia, type VRow } from './view.ts'
+import { adminLink, chosenOption, keyOf, openedMessage, preface, talkMessage, talkVia, type VRow } from './view.ts'
 
 /** 帯の印（Orca で止まった worker）を開いた結果を、担当と話すと同じ知らせにする。 */
 const focusResult = (x: FocusResult, title: string): TalkResult =>
@@ -16,10 +16,10 @@ const doneLabel = (name: 'accept' | 'sent' | 'skip' | 'delegate' | 'ack', r: VRo
 
 export type Acts = {
   /** 返答のボタン。行を持たない操作（取り消し・再読・合図・見ていない案件）は r が無くても扱う。 */
-  onAct(name: string, r: VRow | undefined, el: HTMLElement): void
+  onAct(name: string, r: VRow | undefined, el: HTMLElement, external?: boolean): void
   decide(r: VRow): Promise<void>
   talk(r: VRow): Promise<void>
-  openTarget(root: string, el: HTMLElement): void
+  openTarget(root: string, el: HTMLElement, external: boolean, r?: VRow): void
 }
 
 export function acts(c: Ctx): Acts {
@@ -112,11 +112,15 @@ export function acts(c: Ctx): Acts {
     c.draw()
   }
 
-  function openTarget(root: string, el: HTMLElement): void {
+  function openTarget(root: string, el: HTMLElement, external: boolean, r?: VRow): void {
     const label = (el.querySelector('span') ?? el).textContent ?? ''
     const { url, file } = el.dataset
-    if (url) void t.openUrl(url).then((x) => c.toast(x.opened ? openedMessage(label, url) : `開けませんでした${x.reason ? `: ${x.reason}` : ''}`), c.fail)
-    else if (file) void t.open(root, file).then((x) => c.toast(x.opened ? openedMessage(label, file, x.how) : `開けませんでした: ${x.reason ?? 'ワークスペースの中にファイルが見つかりません'}`), c.fail)
+    const href = url || file
+    if (!href) return
+    if (adminLink(href, r?.card, label)) return c.toast('管理者用のリンクは開きません')
+    const options = { external, ...(r && { cardId: r.card.id }) }
+    void (url ? t.openUrl(url, root, options) : t.open(root, href, options)).then((x) =>
+      c.toast(x.opened ? [openedMessage(label, href, x.how), x.note].filter(Boolean).join('。') : x.reason ?? '開けませんでした'), c.fail)
   }
 
   /** 行を持たない操作。 */
@@ -155,11 +159,9 @@ export function acts(c: Ctx): Acts {
   const onRow: Record<string, (r: VRow, el: HTMLElement) => void> = {
     decide: (r) => void decide(r),
     talk: (r) => void talk(r),
-    copy: (r) => void copy(r),
     copyas: (r, el) => void (DRAFT_FORMATS.includes(el.dataset.format as DraftFormat) && copy(r, el.dataset.format as DraftFormat)),
     copycmd: (r) => void navigator.clipboard.writeText(r.card.manual?.command ?? '').then(() => c.toast('コマンドをコピーしました'), c.fail),
     focus: (r) => void t.focusAgent(r.agent?.terminalId ?? null, r.agent?.worktree).then((x) => c.toast(talkMessage(focusResult(x, r.owner.title), false)), c.fail),
-    url: (r, el) => openTarget(r.root, el),
     other(r) {
       const k = keyOf(r)
       ui.otherOpen[k] = !ui.otherOpen[k]
@@ -172,7 +174,8 @@ export function acts(c: Ctx): Acts {
     ...Object.fromEntries((['accept', 'sent', 'skip', 'delegate', 'ack'] as const).map((name) => [name, (r: VRow) => void act(name, r, {}, doneLabel(name, r))]))
   }
 
-  function onAct(name: string, r: VRow | undefined, el: HTMLElement): void {
+  function onAct(name: string, r: VRow | undefined, el: HTMLElement, external = false): void {
+    if (name === 'copy' && r) return void copy(r, undefined, external)
     if (Object.hasOwn(plain, name)) return plain[name]!(el)
     if (r && Object.hasOwn(onRow, name)) onRow[name]!(r, el)
   }

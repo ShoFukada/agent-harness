@@ -1,8 +1,7 @@
 // 前面に帳簿が無いときは worktree ps で親を引く。Dispatch などの読み直しはパネルからの要求の間だけ。
-import { existsSync, promises as fsp } from 'node:fs'
+import { existsSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { clipDraft, isDraftFormat } from './clip.ts'
@@ -11,15 +10,16 @@ import type { AgentRow, CockpitView, TalkResult } from './protocol.ts'
 import { isHot } from './dates.ts'
 import { ownerName } from './names.ts'
 import { countsText, derive, ownerOf, type OrcaFacts } from './state.ts'
-import { appendOpOnce, splitLine, writeAtomic } from './store.ts'
+import { appendOpOnce, writeAtomic } from './store.ts'
 import { boardReply, cardReply, related, summaryOf, summaryReply } from './delivery.ts'
+import { openTarget } from '../window/open.ts'
 import { createBoards, type Ws } from '../window/boards.ts'
 import { workspaceStreams, type PsRow } from '../window/orca-state.ts'
 import { recordOp } from '../window/actions.ts'
 import { orcaCli, type Orca } from '../window/orca-cli.ts'
 
 export const cockpitDir = () => process.env.COCKPIT_DIR ?? path.join(os.homedir(), 'Library/Application Support/cockpit')
-export type Focus = { workspace_id?: string; path?: string; main_terminal?: string; at: string; agents_at?: number }
+export type Focus = { workspace_id?: string; path?: string; active?: string; main_terminal?: string; at: string; agents_at?: number }
 
 const bundled = '/Applications/Orca.app/Contents/Resources/bin/orca'
 const cli = (signal?: AbortSignal) => orcaCli(process.env.COCKPIT_ORCA ?? (existsSync(bundled) ? bundled : 'orca'), signal)
@@ -152,7 +152,7 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
 
   async function writeFocus() {
     const focus: Focus = {
-      workspace_id: workspaceId, path: focused, main_terminal: focused ? boards.wss.get(focused)?.files.cockpit?.main?.terminal : undefined,
+      workspace_id: workspaceId, path: focused, active, main_terminal: focused ? boards.wss.get(focused)?.files.cockpit?.main?.terminal : undefined,
       at: new Date().toISOString(), agents_at: agentsAt
     }
     try {
@@ -288,13 +288,25 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     return { view: boardReply(await view(ws.root, log)) }
   })
   orca.panels.handle('cockpit.notify', async () => ({ sent: false, reason: '窓口への合図は操縦席の窓から送ります' }))
-  orca.panels.handle('cockpit.open', async ({ root, path: href }) => {
+  orca.panels.handle('cockpit.open', async (input, { signal }) => {
     await ensure()
-    const id = ids.get(boards.knownWs(root).root)
-    const target = id && await resolveOpen(orca, root, id, href)
-    if (!target) return { opened: false, reason: `ワークスペースの中にファイルが見つかりません: ${href}` }
-    await orca.host.call('editor.open', target)
-    return { opened: true }
+    const ws = boards.knownWs(input.root)
+    return openTarget({
+      ws, active, rows: worktrees, orca: source(signal),
+      async roots(file) {
+        // 絶対パスなら同じプロジェクトの担当の worktree も許す。
+        const roots = [ws.root]
+        if (path.isAbsolute(file)) {
+          const { workspaces } = await orca.host.call('workspace.list')
+          const project = workspaces.find((w) => w.id === ids.get(ws.root))?.projectId
+          if (project) roots.push(...workspaces.filter((w) => w.kind === 'worktree' && w.projectId === project && ids.get(w.path) === w.id).map((w) => w.path))
+        }
+        return roots
+      },
+      async editor(root, path) {
+        await orca.host.call('editor.open', { workspaceId: ids.get(root)!, path })
+      }
+    }, input)
   })
 
   async function openWorkspace(root?: string) {
@@ -348,25 +360,4 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     clearTimeout(timer)
     boards.close()
   }
-}
-
-/**
- * 開いてよいファイルか確かめ、開くワークスペースを決める。相対パスは表示中のワークスペースから。絶対パスは、
- * 表示中のワークスペースか、同じリポジトリ（projectId）の worktree の中だけ（worker のブランチの成果物）。
- */
-async function resolveOpen(orca: OrcaWorkerApi, root: string, workspaceId: string, href: string): Promise<{ workspaceId: string; path: string } | undefined> {
-  const file = splitLine(href.startsWith('file://') ? fileURLToPath(href) : href).file
-  const candidates: { id: string; path: string }[] = [{ id: workspaceId, path: root }]
-  if (path.isAbsolute(file)) {
-    const { workspaces } = await orca.host.call('workspace.list')
-    const project = workspaces.find((w) => w.id === workspaceId)?.projectId
-    if (project) candidates.push(...workspaces.filter((w) => (!w.hostId || w.hostId === 'local') && w.projectId === project && w.kind === 'worktree' && w.id !== workspaceId))
-  }
-  const real = await fsp.realpath(path.resolve(root, file)).catch(() => '')
-  if (!real) return undefined
-  for (const w of candidates) {
-    const base = await fsp.realpath(w.path).catch(() => '')
-    if (base && real.startsWith(base + path.sep) && (await fsp.stat(real)).isFile()) return { workspaceId: w.id, path: real }
-  }
-  return undefined
 }

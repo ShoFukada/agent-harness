@@ -11,9 +11,10 @@ const ctl = mount(
     },
     talk: (root, item_id, item_rev) => orca.plugin.request('cockpit.talk', { root, item_id, item_rev }),
     notify: () => orca.plugin.request('cockpit.notify'),
-    open: (root, path) => orca.plugin.request('cockpit.open', { root, path }),
-    // 押した操作の中で呼ぶ（Orca はクリックやキー操作の中でしか外部のブラウザを開かせない）。初めてのホストは Orca が確かめる。
-    openUrl: async (url) => (orca.shell ? orca.shell.openExternal(url) : { opened: false, reason: 'この Orca では外部のブラウザを開けません' }),
+    open: (root, path, options) => orca.plugin.request('cockpit.open', { root, path, ...options }, { timeoutMs: 120_000 }),
+    openUrl: (url, root, options) => /^mailto:/i.test(url) && orca.shell
+      ? orca.shell.openExternal(url)
+      : orca.plugin.request('cockpit.open', { root, url, ...options }, { timeoutMs: 120_000 }),
     focusAgent: (terminalId, worktree) => orca.plugin.request('cockpit.focus', { ...(terminalId && { terminalId }), ...(worktree && { worktree }) }),
     clip: (text, format) => orca.plugin.request('cockpit.clip', { text, format })
   },

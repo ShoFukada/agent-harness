@@ -59,7 +59,7 @@ export function forBoard(v: CockpitView, now: number): CockpitView {
   const pending = new Set(openTidyOps(cockpit, log).filter(isCleanupOp))
   const ops = log.ops.filter((o, i) => i === log.ops.length - 1 || ids.has(o.item_id) || pending.has(o) || o.type === 'undo' || o.type === 'dismiss')
   return {
-    root, state, here: v.here, cockpit, archive, errors, notifiedOp, handoff, figures, drafts, log: { ops },
+    root, state, here: v.here, noBrowserProfile: v.noBrowserProfile, cockpit, archive, errors, notifiedOp, handoff, figures, drafts, log: { ops },
     ...related(cockpit, log, { workers, owners, ownersStale, current, dispatches, questions, coordinating, terminals, terminalsPartial })
   }
 }

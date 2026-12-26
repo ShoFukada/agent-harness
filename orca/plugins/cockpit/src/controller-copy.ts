@@ -2,7 +2,7 @@
 import { draftFormat, FORMAT_LABEL, type Draft, type DraftCheck, type DraftFormat } from './model.ts'
 import type { ClipResult, OpenResult } from './protocol.ts'
 import type { Ctx, Transport } from './controller-ctx.ts'
-import { keyOf, SENT_LABEL, type VRow } from './view.ts'
+import { adminLink, keyOf, SENT_LABEL, type VRow } from './view.ts'
 
 /**
  * 本文をコピーしたあとの知らせ。宛先の書式で入れたときはその書式とメールの件名を添える。スレッドを開けたら、今あるボタンの名前で次の操作を案内する。
@@ -12,7 +12,8 @@ export function copyMessage(res?: OpenResult, clip?: ClipResult & { format: Draf
   const copied = clip ? `本文を${FORMAT_LABEL[clip.format]}の書式でコピー` : '本文をコピー'
   const head = !res ? `${copied}しました` : res.opened ? `${copied}し、スレッドを開きました。送ったら「${SENT_LABEL}」を押してください`
     : `${copied}しましたが、スレッドを開けませんでした${res.reason ? `: ${res.reason}` : ''}`
-  return clip?.subject !== undefined ? `${head}。件名は「${clip.subject}」です（本文からは外しました）` : head
+  const message = clip?.subject !== undefined ? `${head}。件名は「${clip.subject}」です（本文からは外しました）` : head
+  return res?.note ? `${message}。${res.note}` : message
 }
 
 /**
@@ -21,7 +22,7 @@ export function copyMessage(res?: OpenResult, clip?: ClipResult & { format: Draf
  * LINEはclip-draftの検査後にだけ書く。ほかの宛先では、失敗時に中身が残っているか分からないので true を返し、
  * 次に押されたら plainOnly で素の文字列だけを（押した操作の中で）入れ直す。
  */
-export async function copyDraft(d: Draft | undefined, t: Pick<Transport, 'openUrl' | 'clip'>, write: (text: string) => Promise<void>, say: (text: string) => void, plainOnly = false): Promise<boolean> {
+export async function copyDraft(d: Draft | undefined, t: Pick<Transport, 'clip'> & { openUrl(url: string): Promise<OpenResult> }, write: (text: string) => Promise<void>, say: (text: string) => void, plainOnly = false): Promise<boolean> {
   const format = d && draftFormat(d)
   // 見本では別の書式の本文もLINEに指定できる。LINEの検査を通る前にMarkdownを写さない。
   const plain = format === 'line' ? undefined : write(d?.text ?? '').then(() => undefined, (e: Error) => e)
@@ -67,19 +68,22 @@ export function copyBlock(d: Draft | undefined, check: DraftCheck | undefined): 
 export const copyTarget = (d: Draft | undefined, format?: DraftFormat): Draft | undefined => (format && d ? { ...d, href: undefined, format } : d)
 
 /** 票の文面をコピーする操作。画面ごとに 1 つ作る（書式つきに直している間と、素の文字列で入れ直すカードを覚える）。 */
-export function copier(c: Ctx): (r: VRow, format?: DraftFormat) => Promise<void> {
+export function copier(c: Ctx): (r: VRow, format?: DraftFormat, external?: boolean) => Promise<void> {
   /** clip-draft で書式つきに直している間は次のコピーを受けない（遅れて終わった前のカードの本文が、あとのカードの本文を上書きするため）。 */
   let copying = false
   /** clip-draft が失敗したカード。次に押されたら素の文字列だけを入れ直す。 */
   const plainNext = new Set<string>()
-  return async (r, format) => {
+  return async (r, format, external = false) => {
     if (copying) return c.toast('前のコピーが終わるまで待ってから押してください')
     const blocked = copyBlock(r.card.draft, r.v?.drafts?.[r.card.id])
     if (blocked) return c.toast(blocked)
     copying = true
     const k = format ? `${keyOf(r)}:${format}` : keyOf(r)
     try {
-      const retry = await copyDraft(copyTarget(r.card.draft, format), c.t, (text) => navigator.clipboard.writeText(text), c.toast, plainNext.has(k))
+      const openUrl = async (url: string) => adminLink(url, r.card)
+        ? { opened: false, reason: '管理者用のリンクは開きません' }
+        : c.t.openUrl(url, r.root, { cardId: r.card.id, external })
+      const retry = await copyDraft(copyTarget(r.card.draft, format), { openUrl, clip: c.t.clip }, (text) => navigator.clipboard.writeText(text), c.toast, plainNext.has(k))
       if (retry) plainNext.add(k)
       else plainNext.delete(k)
     } finally {

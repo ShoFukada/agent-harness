@@ -277,7 +277,7 @@ body { margin:0; }
 /* 動詞と届け先は縮めず、題を先に縮める。 */
 .ck .toast .tm > .tt { flex-shrink:1000; min-width:4em; }
 .ck .toast .tm > .tv { flex:none; }
-.ck .toast .tx { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.ck .toast .tx, .ck .inl[data-file] { overflow-wrap:anywhere; white-space:normal; }
 .ck .toast .more { order:3; flex-basis:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.8; }
 .ck .toast .tm > span:last-child { flex:none; min-width:0; }
 .ck .toast button { flex:none; border:1px solid currentColor; background:none; color:inherit; border-radius:6px; padding:0 8px; font-weight:600; font-size:var(--fs-xs); }
@@ -725,6 +725,7 @@ body { margin:0; }
 .ck.win .dw .cb { width:12px; height:12px; border:1.5px solid var(--ink3); border-radius:2px; display:inline-block; position:relative; top:1px; }
 .ck.win .dw li.ok .cb { background:var(--ink2); border-color:var(--ink2); }
 .ck.win .dw li.ok .cb::after { content:""; position:absolute; left:3px; top:0; width:3px; height:7px; border:solid var(--surface); border-width:0 2px 2px 0; transform:rotate(45deg); }
+.ck.win .login { margin:8px 16px 0; font-size:var(--fs-s); }
 .ck.win .purp { margin:8px 16px 0; font-size:var(--fs-s); color:var(--ink2); line-height:1.6; }
 .ck.win .recm { display:block; min-width:0; font-size:var(--fs-xs); color:var(--ink2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ck.win details.cont summary { cursor:pointer; font-size:var(--fs-xs); color:var(--focus); padding:4px 0; }

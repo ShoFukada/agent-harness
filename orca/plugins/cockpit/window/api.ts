@@ -1,15 +1,13 @@
 // 窓の画面の操作の表（/api/<名前> の受け口）。常駐のプロセス（server.ts）が ctx を渡して作る。
-import { promises as fsp } from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { ASK_ID, askItem, escapeAskSections, overlay, textError, unanswered, type Card, type Cockpit } from '../src/model.ts'
 import { clipDraft, isDraftFormat } from '../src/clip.ts'
 import type { AskDecideResult, AskResult, ClipResult, CockpitView, FocusResult, OpenResult, OpInput, RulingHit, TalkResult } from '../src/protocol.ts'
 import { ownerName } from '../src/names.ts'
 import { matchRulings } from '../src/rulings-lookup.ts'
-import { appendOpOnce, lastAskDecide, readAsks, reserveAskId, splitLine, writeAskTab, type Files } from '../src/store.ts'
+import { appendOpOnce, lastAskDecide, readAsks, reserveAskId, writeAskTab, type Files } from '../src/store.ts'
 import type { askTabs } from './ask-tabs.ts'
-import { localPage, openInChrome } from './local-page.ts'
+import { openTarget } from './open.ts'
 import { mailboxOf, type MailOrca } from './mail.ts'
 import type { signals } from './notify.ts'
 import { agentsIn, automationFact, type OrcaSnapshot } from './orca-snapshot.ts'
@@ -20,6 +18,7 @@ import { answers, HttpError, ownerFor, recordOp, str } from './actions.ts'
 
 export type ApiCtx = {
   opts: Options
+  active: () => Promise<{ path?: string; active?: string }>
   /** 今の Orca の事実（読み終えた回）。 */
   snap: () => OrcaSnapshot
   /** 読み直しの途中か、前に読んでから間が空いた。 */
@@ -49,6 +48,18 @@ export function createApi(ctx: ApiCtx): Api {
   })
   const rowOf = (root: string) => ctx.snap().ps.find((r) => r.path === root)
   const agentsOf = (root: string, files: Files) => agentsIn(ctx.snap(), root, files)
+
+  async function open(b: Record<string, unknown>, web: boolean): Promise<OpenResult> {
+    const { active, path } = await ctx.active()
+    if (web && !str(b.url)) return { opened: false, reason: 'http と https の URL だけ開きます' }
+    const ws = knownWs(b.root ?? (web ? path : undefined))
+    const row = rowOf(ws.root)
+    return openTarget({
+      ws, orca, rows: ctx.snap().ps, active: active && rowOf(active)?.path, window: true, pagesDir: opts.pagesDir,
+      roots: async () => row ? descendants(ctx.snap().ps, row).map((r) => r.path) : [ws.root],
+      editor: orca.openFile
+    }, { root: ws.root, cardId: str(b.cardId), external: b.external === true, ...(web ? { url: str(b.url) } : { path: str(b.path) }) })
+  }
 
   type Target = { terminal: string; how: string } | { worktree: string; how: string; tab?: string } | { how: string; reason: string }
   /**
@@ -272,43 +283,11 @@ export function createApi(ctx: ApiCtx): Api {
       broadcast()
       return r
     },
-    async open(b): Promise<OpenResult> {
-      const ws = knownWs(b.root)
-      const href = str(b.path)
-      if (!href) return { opened: false, reason: '開く先がありません' }
-      const page = await localPage(href, opts.pagesDir)
-      if (page) return 'reason' in page ? { opened: false, reason: page.reason } : (await (opts.openPage ?? openInChrome)(page.file), { opened: true, how: 'Chrome' })
-      const { file, line } = splitLine(href.startsWith('file://') ? fileURLToPath(href) : href)
-      // 開けるのは、操縦席のある本線と、orca worktree ps で本線の子孫（担当とその worker）と分かる worktree の中のファイルだけ。
-      const row = rowOf(ws.root)
-      const roots = row ? descendants(ctx.snap().ps, row).map((r) => r.path) : [ws.root]
-      const real = await fsp.realpath(path.resolve(ws.root, file)).catch(() => '')
-      if (!real) return { opened: false, reason: `ファイルが見つかりません: ${file}` }
-      for (const root of roots) {
-        const base = await fsp.realpath(root).catch(() => '')
-        if (base && real.startsWith(base + path.sep)) {
-          if (!(await fsp.stat(real)).isFile()) return { opened: false, reason: `ファイルではありません（フォルダ）: ${file}` }
-          await orca.openFile(root, real, line)
-          return { opened: true }
-        }
-      }
-      return { opened: false, reason: `ワークスペースと、その担当・worker の worktree の外のファイルは開かない: ${file}` }
-    },
+    open: (b) => open(b, false),
+    openurl: (b) => open(b, true),
     async clip(b): Promise<ClipResult> {
       if (typeof b.text !== 'string' || !isDraftFormat(b.format)) throw new HttpError(400, '本文か書式の形が違います')
       return (opts.clip ?? clipDraft)(b.text, b.format)
-    },
-    async openurl(b) {
-      const url = str(b.url)
-      let u: URL | undefined
-      try {
-        u = url ? new URL(url) : undefined
-      } catch {
-        u = undefined
-      }
-      if (!u || (u.protocol !== 'http:' && u.protocol !== 'https:')) return { opened: false, reason: 'http と https の URL だけ開きます' }
-      await orca.openUrl(u.href)
-      return { opened: true }
     },
     async activate(b) {
       const root = str(b.root)

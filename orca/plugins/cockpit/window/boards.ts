@@ -14,6 +14,7 @@ import { agentsIn, automationFact, emptyCache, emptySnapshot, readSnapshot, type
 import type { AskWs } from './ask-tabs.ts'
 import type { SignalWs } from './notify.ts'
 import { compact } from '../src/delivery.ts'
+import { projectRepo } from './open.ts'
 import { HttpError } from './actions.ts'
 
 /** カードの詳細に出す、相談で決まったことの件数（window-view.ts の consultHtml と同じ）。 */
@@ -75,7 +76,9 @@ export function createBoards(opts: {
 
   function facts(ws: Ws) {
     const { root, files } = ws
+    const repo = projectRepo(snap.repos, root, snap.ps)
     return {
+      noBrowserProfile: repo && repo.browserProfileId == null,
       workers: agentsIn(snap, root, files).workers, dispatches: snap.facts.get(root), current: snap.currents.get(root),
       owners: snap.owners, ownersStale: snap.ownersStale || undefined,
       terminals: snap.at && !snap.error ? [...snap.terms.values(), ...snap.chats] : undefined, terminalsPartial: snap.terms.size >= TERMINAL_LIMIT || undefined,

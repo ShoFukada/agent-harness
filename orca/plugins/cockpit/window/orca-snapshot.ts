@@ -8,13 +8,14 @@ import {
   type Failure, type OpenQuestion, type PsRow, type TaskLink, type WorkerShow
 } from './orca-state.ts'
 import { readStuckBand } from './undelivered.ts'
-import type { AutomationRow, Orca } from './orca-cli.ts'
+import type { AutomationRow, Orca, RepoRow } from './orca-cli.ts'
 
 export type OrcaSnapshot = {
   at: number
   error?: string
   pluginNote?: string
   ps: PsRow[]
+  repos?: RepoRow[]
   terms: Map<string, string>
   /** 開いているチャットの相談の handle。 */
   chats: Set<string>
@@ -87,7 +88,7 @@ export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, pre
   const { orca, cache } = d
   const next: OrcaSnapshot = { ...prev, facts: new Map(prev.facts), currents: new Map(prev.currents), questionsBy: new Map(prev.questionsBy) }
   try {
-    const [rowsNow, tl, plugins, ags] = await Promise.all([orca.ps(), orca.terminals(), orca.plugins().catch(() => undefined), orca.agents().catch(() => undefined)])
+    const [rowsNow, tl, plugins, ags, repos] = await Promise.all([orca.ps(), orca.terminals(), orca.plugins().catch(() => undefined), orca.agents().catch(() => undefined), orca.repos().catch(() => undefined)])
     const terms = new Map(tl.map((t) => [`${t.tabId}:${t.leafId}`, t.handle]))
     const chats = new Set(await liveChats([...new Set([...prev.chats, ...chatHandles([...d.workspaces()].flatMap((ws) => ws.files.log.ops))])], orca.chatOpen, cache.closedChats))
     // 失敗の理由と答えの無い question は inbox にしかない。読めなければ前のまま（失敗の理由は文から推す）。
@@ -97,7 +98,7 @@ export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, pre
       pluginNote: plugins && pluginProblem(plugins, true),
       owners: ags ? carryLast(ags, prev.owners) : prev.owners,
       ownersStale: !ags,
-      ps: rowsNow, terms, chats,
+      ps: rowsNow, repos, terms, chats,
       ...(inbox && { failures: failuresOf(inbox), questions: openQuestions(inbox, prev.questions) }),
       screens: await readScreens(orca, rowsNow, terms, prev.screens),
       error: undefined
