@@ -20,7 +20,7 @@ export function signalText(ops: Op[]): string {
   const said = ops.filter(saidOp).at(-1)
   if (!said) return SIGNAL
   const t = (said.text ?? '').replace(/\s+/g, ' ').trim()
-  const what = said.type === 'talk' ? (t ? '直してほしい' : '担当と話す') : said.type === 'repeat' ? '前にも言った' : said.type === 'answer' ? '窓から答えた'
+  const what = said.type === 'talk' ? (t ? '直してほしい' : '担当と話す') : said.type === 'repeat' ? '記録の再読を依頼' : said.type === 'answer' ? '窓から答えた'
     : said.type === 'tidy' ? `整理・棚卸し（${TIDY_LABEL[said.option_id as TidyKind] ?? '自由な指示'}）op ${said.op_id}` : '別の答え'
   return `${SIGNAL}（${what}${said.item_id ? ` ${said.item_id}` : ''}${t ? `: ${t.length > 60 ? t.slice(0, 60) + '…' : t}` : ''}）`
 }
@@ -473,9 +473,9 @@ const CLOSING = new Set(['decide', 'accept', 'sent', 'skip', 'delegate', 'ack'])
 
 function check(cockpit: Cockpit, log: UserLog, input: Omit<OpInput, 'root'>): void {
   const invalid = (msg: string) => Object.assign(new Error(msg), { code: 'invalid_params' })
-  // 「前にも言った」はワークスペース全体への合図で、カードを持たない。
+  // 「記録の再読を依頼」はワークスペース全体への合図で、カードを持たない。
   if (input.type === 'repeat') {
-    if (input.item_id !== '') throw invalid('「前にも言った」はカードに付けません')
+    if (input.item_id !== '') throw invalid('「記録の再読を依頼」はカードに付けません')
     return
   }
   // 整理・棚卸しの指示（r132）もカードを持たない。種類は既定の 3 つか無し（自由な指示）で、文は必ず要る。

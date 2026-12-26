@@ -382,7 +382,7 @@ class HandoffToGemini(Base):
         self.assertIn("agent launch --agent antigravity --worktree path:%s --surface chat %s --prompt" % (self.root, " ".join(model_args("pmo", target="orca"))), args)
         self.assertIn("--prompt 【引き継ぎ 2026-11-21T09:00:00+09:00】", args)
         ctx = json.loads(self.hook("SessionStart", source="startup", session_id="g-2"))["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("そのターンで hook が窓口の Run を引き継ぎ", ctx)
+        self.assertIn("そのターンで hook が窓口の Run を引き継ぐ", ctx)
         self.assertNotIn("switch", ctx)
 
     def test_changing_the_pmo_slot_to_claude_never_gives_agy_a_claude_model(self):
@@ -402,7 +402,7 @@ class HandoffToGemini(Base):
         self.assertIn("agent launch --agent claude --worktree path:%s --surface chat --prompt" % self.root, args)
         self.assertNotIn("--model", args)
         ctx = json.loads(self.hook("SessionStart", source="startup", session_id="s-new"))["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("そのターンで hook が窓口の Run を引き継ぎ", ctx)
+        self.assertIn("そのターンで hook が窓口の Run を引き継ぐ", ctx)
 
 
 if __name__ == "__main__":

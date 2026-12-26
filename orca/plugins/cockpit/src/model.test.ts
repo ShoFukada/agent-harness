@@ -232,7 +232,7 @@ test('合図の対象: 「これで決める」（ask_decide）とその取り�
 test('合図の 1 行に、担当と話すと別の答えのカードと本文の頭を載せる', () => {
   assert.equal(signalText([op({ op_id: 1, item_id: 'd21', type: 'decide', option_id: 'keep' })]), SIGNAL)
   assert.equal(signalText([op({ op_id: 1, item_id: 'd21', type: 'talk' })]), `${SIGNAL}（担当と話す d21）`)
-  assert.equal(signalText([op({ op_id: 1, item_id: '', type: 'repeat' })]), `${SIGNAL}（前にも言った）`)
+  assert.equal(signalText([op({ op_id: 1, item_id: '', type: 'repeat' })]), `${SIGNAL}（記録の再読を依頼）`)
   assert.equal(signalText([op({ op_id: 1, item_id: 'd21', type: 'decide', option_id: 'other', text: '図は\n描き足す' })]), `${SIGNAL}（別の答え d21: 図は 描き足す）`)
 })
 
@@ -310,7 +310,7 @@ test('操作は押した瞬間のファイルで確かめる: 画面が古くて
   await appendOp(root, shown, { root, item_id: 'd21', item_rev: 1, type: 'decide', option_id: 'keep' })
   await assert.rejects(appendOp(root, shown, { root, item_id: 'd21', item_rev: 1, type: 'decide', option_id: 'keep' }), /もう片付いています/)
   await assert.rejects(appendOp(root, shown, { root, item_id: 'w1', item_rev: 2, type: 'sent' }), /もう片付いています/)
-  // 「前にも言った」はカードを持たない、案件全体への合図。
+  // 「記録の再読を依頼」はカードを持たない、案件全体への合図。
   assert.equal((await appendOp(root, shown, { root, item_id: '', item_rev: 0, type: 'repeat' })).ops.at(-1)!.type, 'repeat')
   await assert.rejects(appendOp(root, shown, { root, item_id: 'd21', item_rev: 1, type: 'repeat' }), /カードに付けません/)
   writeFileSync(path.join(root, '.orca', 'cockpit.json'), JSON.stringify({ workspace: { name: 'x' }, streams: [], tasks: [], items: [] }))

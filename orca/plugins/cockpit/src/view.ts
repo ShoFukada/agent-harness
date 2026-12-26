@@ -928,7 +928,7 @@ function paneSwitch(ui: Ui, total: number | undefined, n: { talking: number; wai
 
 /** パネルで、メインに合図が届いていないとき。 */
 /**
- * 「前にも言った」。前に伝えたことを窓口が落としたときに押す。案件ごとの合図なので、案件 1 つを出しているとき（パネル・絞り込み）だけ出す。
+ * 「記録の再読を依頼」。前に伝えたことを窓口が落としたときに押す。案件ごとの合図なので、案件 1 つを出しているとき（パネル・絞り込み）だけ出す。
  * 窓口の hook が押下を数え、2 回で新しいチャットへの引き継ぎに使う。
  */
 function repeatHtml(m: Model, ui: Ui, shown: Board[]): string {

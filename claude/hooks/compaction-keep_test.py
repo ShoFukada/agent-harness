@@ -802,7 +802,7 @@ class LateNotices(Base):
 
 
 class Handoff(Base):
-    """⑦ 照合が 2 回続けて合わないか「前にも言った」が 2 回押されたら、その日の最初の発言の前に新しいチャットへ引き継ぐ。"""
+    """⑦ 照合が 2 回続けて合わないか「記録の再読を依頼」が 2 回押されたら、その日の最初の発言の前に新しいチャットへ引き継ぐ。"""
 
     def fail_twice(self):
         self.hook("PostCompact", trigger="auto", compact_summary="")
@@ -946,7 +946,7 @@ class Handoff(Base):
         self.assertFalse(self.launched())
         out = json.loads(self.say("2026-11-22T09:00:00+09:00"))
         self.assertEqual(out["decision"], "block")
-        self.assertIn("前にも言った", out["reason"])
+        self.assertIn("記録の再読を依頼", out["reason"])
         # 引き継いだあとは、それより前の押下を数えない
         self.assertNotIn("引き継", self.say("2026-11-23T09:00:00+09:00", session="s-new"))
 

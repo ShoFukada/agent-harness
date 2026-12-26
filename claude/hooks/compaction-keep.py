@@ -284,7 +284,7 @@ def handoff_reason(root, keep):
     if keep.get("handoff_due"):
         return keep["handoff_due"]
     if len(repeat_presses(root, keep.get("handoff_at"))) >= 2:
-        return "窓の「前にも言った」が 2 回押された"
+        return "窓の「記録の再読を依頼」が 2 回押された"
     return None
 
 
@@ -516,7 +516,7 @@ def on_session_start(root, inp):
             keep["verify"] = {"pending": True, "since": iso(), "session": session, "failures": 0, "required_paths": []}
             save_keep(root, keep)
             text = fit(reassembly(root, "前のチャットからの引き継ぎ（%s）" % h.get("reason", "")) + [
-                ("\n## 最初のメッセージ\n最初のメッセージは、前のチャットで受けた深田さんのこの日の最初の発言（原文）。そのターンで hook が窓口の Run を引き継ぎ"
+                ("\n## 最初のメッセージ\n最初のメッセージは、前のチャットで受けた深田さんのこの日の最初の発言（原文）。そのターンで hook が窓口の Run を引き継ぐ"
                  "。窓口は再開の確かめを通ってから答える。", None, 0),
                 (resume_request(root), None, 0)])
             out({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}})
