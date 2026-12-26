@@ -3,7 +3,7 @@ consult_returns.py（カードの相談と窓からの質問）が使う。
 
   ① 判断の記録 rulings.jsonl（rule で足す・有効な判断を引く）
   ② 発言の記録 utterances.jsonl と Orca の知らせ notices.jsonl（Orca・窓・背景の作業の知らせの見分け is_relay）
-  帳簿 .orca/cockpit.json の読み取り（書かない）、keep.json とそのロック、Orca の CLI と state.ts の呼び出し
+  keep.json とそのロック、state.ts の呼び出し。帳簿の読み取りと Orca の CLI は bin の cockpit_ledger.py・orca_cli.py を使う
 """
 
 import contextlib
@@ -13,6 +13,12 @@ import json
 import os
 import re
 import subprocess
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "bin"))
+import orca_cli  # noqa: E402
+from cockpit_ledger import cockpit, cockpit_root_at, live_workers, tasks, worker_id  # noqa: E402
+from orca_cli import error as orca_error, result as orca_result  # noqa: E402
 
 
 RULING_KINDS = ("decision", "constraint", "permission", "rejection", "revoke", "none")
@@ -47,18 +53,6 @@ def ts(s):
     except ValueError:
         return None
     return (d if d.tzinfo else d.astimezone()).timestamp()
-
-
-def cockpit_root_at(start):
-    """start から親へたどった操縦席の root。読むだけの道具は、相談スレッドからも呼べるようにこちらで探す。"""
-    d = os.path.abspath(start) if start else ""
-    while d and d != "/":
-        if os.path.isfile(os.path.join(d, ".orca", "cockpit.json")):
-            return d
-        if os.path.exists(os.path.join(d, ".git")):
-            return None
-        d = os.path.dirname(d)
-    return None
 
 
 def path_of(root, name):
@@ -311,10 +305,6 @@ def append_notice(root, row):
 
 # ---------- 操縦席の読み取り（書かない） ----------
 
-def cockpit(root):
-    return read_json(os.path.join(root, ".orca", "cockpit.json"), {})
-
-
 def cards(c):
     """形の版 2 のカード。版 1（items）は読まない（窓と state.ts も版 2 だけを読む）。"""
     if not isinstance(c, dict) or c.get("version") != 2:
@@ -338,38 +328,15 @@ def open_lines(c):
         elif x.get("state") == "waiting":
             a = x.get("awaiting") if isinstance(x.get("awaiting"), dict) else {}
             lines.append("- %s %s（%sの返事待ち）: %s" % (x.get("id"), x.get("kind"), norm(a.get("who")) or "相手", norm(x.get("title"))))
-    for t in c.get("tasks") or []:
-        if isinstance(t, dict) and t.get("state") != "ok":
-            w = worker_id(t)
-            who = " worker %s" % w if w else ""
-            # 状態は state.ts が事実から決める（R204）。帳簿の生の値で書けるのは外の待ち（wait）と前提（after）だけ
-            w = t.get("wait") if isinstance(t.get("wait"), dict) else {}
-            wait = "。待ち（%s）: %s" % (w.get("kind"), norm(w.get("who") or w.get("what") or w.get("why") or w.get("on"))) if w else ""
-            after = "。前提: %s" % "・".join(t["after"]) if isinstance(t.get("after"), list) and t["after"] else ""
-            lines.append("- %s タスク: %s。次: %s%s%s%s" % (t.get("id"), norm(t.get("title")), norm(t.get("next")) or "-", wait, after, who))
-    return lines
-
-
-def worker_id(t):
-    """タスクに結んだ担当・worker の、変わらない id（最初の Orca の Task の id）。
-
-    版 3 の worker は { run_id, task_id } で、今の Dispatch は Orca からたどる。task_id の無い古い行だけ dispatch_id で指す。"""
-    w = t.get("worker") if isinstance(t, dict) else None
-    return (w.get("task_id") or w.get("dispatch_id") or None) if isinstance(w, dict) else None
-
-
-def live_workers(c):
-    """続ける worker・担当。済んでいないタスクの worker_id と、開いた担当の受け取り（owners[].worker。t159）と、答えで受ける別名（古い行の dispatch_id）。"""
-    out = {}
-    for t in c.get("tasks") or []:
+    for t in tasks(c, pending=True):
         w = worker_id(t)
-        if w and t.get("state") != "ok":
-            out[w] = {w, t["worker"].get("dispatch_id")} - {None}
-    for o in c.get("owners") or []:
-        w = worker_id(o)
-        if w and isinstance(o, dict) and o.get("state") != "done":
-            out[w] = {w}
-    return out
+        who = " worker %s" % w if w else ""
+        # 状態は state.ts が事実から決める（R204）。帳簿の生の値で書けるのは外の待ち（wait）と前提（after）だけ
+        w = t.get("wait") if isinstance(t.get("wait"), dict) else {}
+        wait = "。待ち（%s）: %s" % (w.get("kind"), norm(w.get("who") or w.get("what") or w.get("why") or w.get("on"))) if w else ""
+        after = "。前提: %s" % "・".join(t["after"]) if isinstance(t.get("after"), list) and t["after"] else ""
+        lines.append("- %s タスク: %s。次: %s%s%s%s" % (t.get("id"), norm(t.get("title")), norm(t.get("next")) or "-", wait, after, who))
+    return lines
 
 
 def done_decisions(c):
@@ -415,23 +382,12 @@ def orca_bin():
     return os.environ.get("COMPACTION_KEEP_ORCA", "orca")
 
 
-def orca_call(args, timeout=5):
-    """orca の --json を呼び、(result, None) か (None, 失敗の理由) を返す。result が辞書でなければ空の辞書にする。"""
-    try:
-        done = subprocess.run([orca_bin(), *args, "--json"], capture_output=True, text=True, timeout=timeout)
-        v = json.loads(done.stdout)
-    except (OSError, subprocess.TimeoutExpired, ValueError) as e:
-        return None, str(e) or type(e).__name__
-    if isinstance(v, dict) and v.get("ok"):
-        return (v["result"] if isinstance(v.get("result"), dict) else {}), None
-    err = v.get("error") if isinstance(v, dict) else None
-    why = err if isinstance(err, str) else (err.get("message") or err.get("code")) if isinstance(err, dict) else done.stderr
-    return None, norm(why)[:300] or "orca が失敗した"
+def orca(*args, timeout=5):
+    return orca_cli.orca(*args, executable=orca_bin(), timeout=timeout, report=False)
 
 
-def orca_result(args):
-    """orca の --json の result。失敗・時間切れ・読めない出力は空（組み直しを止めない）。"""
-    return orca_call(args)[0] or {}
+def run_orca(args, timeout):
+    return orca_cli.run(args, executable=orca_bin(), timeout=timeout)
 
 
 def out(obj):

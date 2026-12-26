@@ -71,7 +71,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from cockpit_records import (  # noqa: E402
     ASK_ID, BINDING, CARD_ID, KEEPER, RELAY_HEAD, RETURN_ID, active_rulings, add_ruling, append_jsonl, append_notice, append_utterance,
     cockpit, cockpit_root_at, cockpit_state_path, done_decisions, is_relay, iso, live_workers, load_keep, locked, mtime, norm, now,
-    open_lines, orca_bin, orca_result, out, path_of, read_json, read_jsonl, ruling_line, rulings, save_keep, state_report, ts, utterances,
+    open_lines, orca, orca_result, out, path_of, read_json, read_jsonl, ruling_line, rulings, run_orca, save_keep, state_report, ts, utterances,
     write_json
 )
 from consult_returns import (  # noqa: E402
@@ -266,10 +266,10 @@ def late_notices(root):
     check は既読にするので使わず、既読にしない inbox で読む。chat の窓口は自分の Run を run-current で引ける。"""
     said = utterances(root)
     since = ts(said[-1].get("at")) if said else None
-    run = orca_result(["orchestration", "run-current"]).get("runId") if since is not None else None
+    run = orca_result(orca("orchestration", "run-current")).get("runId") if since is not None else None
     if not isinstance(run, str) or not run:
         return [], None
-    msgs = orca_result(["orchestration", "inbox", "--terminal", "run:" + run, "--full", "--limit", "50"]).get("messages")
+    msgs = orca_result(orca("orchestration", "inbox", "--terminal", "run:" + run, "--full", "--limit", "50")).get("messages")
     late = [m for m in msgs if isinstance(m, dict) and (ts(m.get("created_at")) or 0) > since] if isinstance(msgs, list) else []
     return sorted(late, key=lambda m: ts(m.get("created_at"))), run
 
@@ -494,7 +494,7 @@ def launch_chat(root, prompt, agent, attempt):
     発言のターンとして扱い、Run を引き継ぐ（bind_main）。発言は前の窓口が記録したので記録し直さない。"""
     first = "【引き継ぎ %s】（前のチャットから引き継いだ深田さんの発言。組み直しの記録を読み、再開の確かめを通してから答える）\n\n" % attempt + prompt
     try:
-        done = subprocess.run([orca_bin()] + launch_args(agent, root, first), capture_output=True, text=True, timeout=60)
+        done = run_orca(launch_args(agent, root, first), timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
         return False, str(e)
     return done.returncode == 0, (done.stdout or done.stderr).strip()[:300]

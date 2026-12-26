@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from cockpit_records import KEEPER, append_jsonl, cockpit, iso, load_keep, locked, orca_call, orca_result, path_of, read_json, save_keep, write_json
+from cockpit_records import KEEPER, append_jsonl, cockpit, iso, load_keep, locked, orca, orca_error, orca_result, path_of, read_json, save_keep, write_json
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin"))
 from agent_models import AGY_DEFAULT  # noqa: E402
@@ -93,8 +93,8 @@ def bind_main(root, inp, user_turn, compose):
         if user_turn and os.path.exists(refused):
             os.remove(refused)
         return []
-    cur, _ = orca_call(["orchestration", "run-current"])
-    if cur is None or "runId" not in cur:
+    cur = orca_result(orca("orchestration", "run-current"))
+    if "runId" not in cur:
         return []
     mine = cur.get("runId")
     if mine == run:
@@ -193,11 +193,11 @@ def main_terminal(root, agent):
     if agent == "claude" or os.environ.get("ORCA_STRUCTURED_SESSION") == "1":
         return "", None
     retry = "自分の端末の handle を `ORCA_TERMINAL_HANDLE=term_… %s` の形で前に付けて打ち直す" % switch_command(agent, root)
-    got, err = orca_call(["terminal", "list", "--worktree", "path:" + root, "--limit", "500"], ORCA_SLOW_SEC)
-    if err:
+    reply = orca("terminal", "list", "--worktree", "path:" + root, "--limit", "500", timeout=ORCA_SLOW_SEC)
+    if err := orca_error(reply):
         return None, "窓口の端末を引けなかった（orca terminal list: %s）。何も書き換えていない。%s" % (err, retry)
     here = os.path.realpath(root)
-    rows = [t for t in got.get("terminals") or [] if isinstance(t, dict) and t.get("agentIdentity") == agent and t.get("handle")
+    rows = [t for t in orca_result(reply).get("terminals") or [] if isinstance(t, dict) and t.get("agentIdentity") == agent and t.get("handle")
             and not t.get("orphaned") and os.path.realpath(t.get("worktreePath") or "") == here]
     if len(rows) == 1:
         return rows[0]["handle"], None
@@ -209,10 +209,10 @@ def read_inbox():
     """受信箱の未読を全部読む（既読にする）。(知らせの一覧, 読み切れなかった理由)。"""
     msgs = []
     for _ in range(INBOX_BATCHES):
-        got, err = orca_call(["orchestration", "check"], ORCA_SLOW_SEC)
-        if err:
+        reply = orca("orchestration", "check", timeout=ORCA_SLOW_SEC)
+        if err := orca_error(reply):
             return msgs, err
-        batch = [m for m in (got or {}).get("messages") or [] if isinstance(m, dict)]
+        batch = [m for m in orca_result(reply).get("messages") or [] if isinstance(m, dict)]
         if not batch:
             return msgs, None
         msgs += batch
@@ -243,9 +243,9 @@ def take_over(root, keep, agent, session, transcript, terminal):
         return None, "帳簿に main.run_id が無い。先に cockpit skill の references/setup.md「最初に作るとき」で帳簿を作る"
     # 1. Run を引き継ぐ。run-use が成功を返せば結び付きは済んでいる（直後の run-current が遅れて失敗しても、記録を書かずに止めると
     #    Orca の届け先と記録が別々の会話を指したままになる）。失敗・時間切れのときだけ、実際に結び付いたかを run-current で見る
-    _, err = orca_call(["orchestration", "run-use", "--id", run], ORCA_SLOW_SEC)
-    if err:
-        bound = orca_result(["orchestration", "run-current"]).get("runId")
+    reply = orca("orchestration", "run-use", "--id", run, timeout=ORCA_SLOW_SEC)
+    if err := orca_error(reply):
+        bound = orca_result(orca("orchestration", "run-current")).get("runId")
         if bound != run:
             return None, "Run %s を引き継げなかった（run-use: %s・run-current: %s）。記録は書き換えていない" % (run, err, bound)
     # 2. 窓口の会話の記録と再開の確かめ（帳簿を書けなくても、worker への指示はここから止まる）

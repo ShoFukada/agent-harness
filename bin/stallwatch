@@ -20,6 +20,11 @@ import urllib.request
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import cockpit_ledger as ledger  # noqa: E402
+import orca_cli  # noqa: E402
+from startup_screen import SCREEN_LINES, startup_screen  # noqa: E402,F401  # account-failover もここから読む
+
 HOME = os.environ.get("STALLWATCH_HOME") or os.path.expanduser("~/Library/Application Support/stallwatch")
 COCKPIT_DIR = os.environ.get("COCKPIT_DIR") or os.path.expanduser("~/Library/Application Support/cockpit")
 UNHANDLED_MS = 10 * 60_000
@@ -71,46 +76,14 @@ def alert(aid, text, root=None, confirm=False):
 
 
 def orca(*args, timeout=30):
-    """(result, エラーの 1 行, runtimeId)。runtimeId は Orca が起動するたびに変わる。"""
-    try:
-        r = subprocess.run([os.environ.get("ORCA_CLI_COMMAND") or "orca"] + list(args) + ["--json"],
-                           capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return None, str(e), None
-    try:
-        d = json.loads(r.stdout)
-    except ValueError:
-        return None, " ".join((r.stderr or r.stdout or "出力なし").split())[:160], None
-    if not d.get("ok"):
-        return None, ((d.get("error") or {}).get("message") or "ok でない")[:160], None
-    return d.get("result") or {}, None, (d.get("_meta") or {}).get("runtimeId")
-
-
-# Claude Code が起動のときに出して入力を止める画面。上から順に当てる。
-STARTUP_SCREENS = (
-    ("ログインの画面（この席はログインし直しが要る）",
-     re.compile(r"(?i)select login method|please run /login|not logged in|invalid api key|oauth token (?:has )?(?:expired|revoked)")),
-    ("フォルダを信頼するかの確認（この席で初めて開く作業場所）", re.compile(r"(?i)do you trust|trust this folder|trust the files in this")),
-    ("auto mode を既定にするかの確認", re.compile(r"(?i)set auto mode as my default")),
-    ("bypass permissions の同意の確認", re.compile(r"(?i)yes, i accept")),
-    ("初回の設定の画面", re.compile(r"(?i)choose the text style|let's get started")),
-    # 席ごとに承認が要り、席を移した端末が止まる（2026-11-22 の切り替えで ca-test-plan の端末が止まった）。承認は席ごとに人が一度する（R205）
-    ("CLAUDE.md の外部 import の承認（External imports）", re.compile(r"(?i)external (?:claude\.md )?(?:file )?imports|imports files outside")),
-)
-# 画面の下のこの行数だけを見る。上には開き直した会話の文が残り、確認の画面の文言を含むことがある。
-SCREEN_LINES = 25
-
-
-def screen_tail(handle):
-    """端末の今の画面の、空でない最後の行（最大 SCREEN_LINES 行）。読めなければ []。"""
-    t = (orca("terminal", "read", "--terminal", handle, "--screen")[0] or {}).get("terminal") or {}
-    return [l.rstrip() for l in t.get("tail") or [] if l.strip()][-SCREEN_LINES:]
-
-
-def startup_screen(lines):
-    """画面の行から、起動時の確認の画面の名前。当たらなければ None。"""
-    text = " ".join(" ".join(lines).split())
-    return next((name for name, pat in STARTUP_SCREENS if pat.search(text)), None)
+    """account-failover と orca-watch 向けに (result, エラーの 1 行, runtimeId) を保つ。"""
+    reply = orca_cli.orca(*args, timeout=timeout, report=False)
+    if reply.get("ok"):
+        return reply.get("result") or {}, None, (reply.get("_meta") or {}).get("runtimeId")
+    err = reply.get("error")
+    if isinstance(err, str):
+        return None, reply.get("unparsed", err), None
+    return None, ((err or {}).get("message") or "ok でない")[:160], None
 
 
 def seat_screens(home):
@@ -279,7 +252,7 @@ def check_mains(now, state):
     stopped = note_stops(state, rows)
     for row in rows:
         root = row.get("path")
-        if not root or not os.path.isfile(os.path.join(root, ".orca", "cockpit.json")):
+        if not root or not os.path.isfile(ledger.cockpit_path(root)):
             continue
         name = os.path.basename(root.rstrip("/"))
         own = row.get("agents") or []
@@ -355,8 +328,7 @@ def ledger_workers(root, state):
     担当が立てた Dispatch は除く。担当の印は、帳簿の owners[] の session・terminal と、担当を立てた Task の Dispatch の受け手
     （帳簿に session が無い担当もいる。state.ts の ownerOf と同じ）。続きを send で頼んでも同じ端末・チャットに届くので、Task の Dispatch で足りる。
     Orca への問い合わせが失敗した Task は前の回の答えを使う（一回の失敗で出ている知らせを消し、次の回に同じものを知らせ直さない）。"""
-    c = load(os.path.join(root, ".orca", "cockpit.json"), {})
-    c = c if isinstance(c, dict) else {}
+    c = ledger.cockpit(root)
     known, seen = state.get("ledger", {}).get(root, {}), {}
 
     def dispatch(task):
@@ -365,23 +337,20 @@ def ledger_workers(root, state):
         seen[task] = known.get(task) if res is None else {k: d[k] for k in DISPATCH_KEYS if d.get(k)}
         return seen[task] or {}
 
-    def task_of(x):
-        w = x.get("worker") if isinstance(x, dict) else None
-        return w.get("task_id") if isinstance(w, dict) else None
-
     leads = set()
-    for o in c.get("owners") or []:
-        if isinstance(o, dict):
-            d = dispatch(task_of(o)) if task_of(o) else {}
-            leads |= {o.get("session"), o.get("terminal"), d.get("assignee_orca_session_id"), d.get("assignee_handle"), d.get("assignee_pane_key")}
+    for o in ledger.owners(c):
+        task = ledger.worker(o).get("task_id")
+        d = dispatch(task) if task else {}
+        leads |= {o.get("session"), o.get("terminal"), d.get("assignee_orca_session_id"), d.get("assignee_handle"), d.get("assignee_pane_key")}
     leads.discard(None)
     # orca agent launch のチャットの handle（orca_session_id:<id>）を terminal に書いた前の担当は、Dispatch の session と照らせるよう id も入れる（t183）。
-    leads |= {x[len("orca_session_id:"):] for x in leads if isinstance(x, str) and x.startswith("orca_session_id:")}
+    leads |= {session for x in leads if (session := ledger.chat_session(x)) is not None}
     out = {}
-    for t in c.get("tasks") or []:
-        if not task_of(t) or t.get("state") == "ok":
+    for t in ledger.tasks(c, pending=True):
+        task = ledger.worker(t).get("task_id")
+        if not task:
             continue
-        d = dispatch(task_of(t))
+        d = dispatch(task)
         pane = d.get("assignee_pane_key")
         if pane and pane not in leads and not leads & {d.get("creator_orca_session_id"), d.get("creator_handle")}:
             out[pane] = (t.get("id"), leads)
