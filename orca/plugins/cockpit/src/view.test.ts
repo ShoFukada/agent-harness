@@ -436,3 +436,10 @@ test('15 仕事を特定できない場所は作業場所名を出す', () => {
   assert.match(h, /調査用/)
   assert.doesNotMatch(h, /窓口の作業場所/)
 })
+
+test('再14 ほかの案件の長い理由は幅70%以内で折り返す', () => {
+  const rule = CSS.match(/\.ck \.project-link span \+ span \{([^}]*)\}/)?.[1] ?? ''
+  assert.match(rule, /max-width:70%/)
+  assert.match(rule, /overflow-wrap:anywhere/)
+  assert.match(rule, /white-space:normal/)
+})

@@ -45,7 +45,7 @@ export type AskCmd = (root: string, id: string, o: { card?: string; task?: strin
  * その Host と Origin（https://<Host>）も許す。待ち受けは 127.0.0.1 のまま（serve が Mac の中から繋ぐ）。
  * pagesDir（既定は ~/orca-pages）はテストで差し替える。
  */
-export type Options = { port: number; dir: string; orca: Orca; host?: string; clip?: typeof clipDraft; lint?: ReturnType<typeof draftLinter>; consult?: Consult; ask?: AskCmd; tailnetHosts?: string[]; pagesDir?: string }
+export type Options = { rpc?: Parameters<typeof arranger>[0]['rpc']; port: number; dir: string; orca: Orca; host?: string; clip?: typeof clipDraft; lint?: ReturnType<typeof draftLinter>; consult?: Consult; ask?: AskCmd; tailnetHosts?: string[]; pagesDir?: string }
 
 /** COCKPIT_TAILNET_HOSTS（カンマ区切り）を読む。ホスト名[:ポート] の形でないものは捨てて理由を出す（ワイルドカードや URL を許す一覧に入れない）。 */
 export function parseTailnetHosts(v: string | undefined): string[] {
@@ -105,13 +105,14 @@ export function createServer(opts: Options) {
   const clients = new Map<http.ServerResponse, string | null>()
   let arrangement: ReturnType<typeof setInterval> | undefined
   let warning = ''
-  let front: string | undefined
-  const visible = (at: string | null) => at === null || at === (front ?? focus.active ?? focus.path)
+  let shown: string[] | undefined
+  const visible = (at: string | null) => at === null || (shown ? shown.includes(at) : at === (focus.active ?? focus.path))
+  const watching = () => [...clients.values()].some(visible)
   const arrange = arranger({
-    dir: opts.dir, port: () => port, browser: orca.browser,
-    foreground(root) {
-      if (front === root) return
-      front = root
+    dir: opts.dir, port: () => port, browser: orca.browser, rpc: opts.rpc,
+    displayed(roots) {
+      if (JSON.stringify(shown) === JSON.stringify(roots)) return
+      shown = roots
       broadcast()
     },
     measure(root) {
@@ -149,8 +150,10 @@ export function createServer(opts: Options) {
     }
   })
   const { wss, reload, sync, cockpitView, knownWs, refreshOrca, liveTerminal, openedChat } = boards
+  const knownPath = (at: string) => boards.snap.ps.some(r => r.path === at)
+  const summaryBoards = () => [...wss.values()].filter(ws => ws.files.cockpit || ws.files.errors.length)
   const fixedRoot = (at: string) => {
-    if (!boards.snap.ps.some(r => r.path === at)) return
+    if (!knownPath(at)) return
     const root = boards.followRoot(at)
     return root && wss.get(root)?.files.cockpit ? root : undefined
   }
@@ -160,11 +163,11 @@ export function createServer(opts: Options) {
     const { ps, terms, ownerPaths, error, pluginNote } = boards.snap
     if (error) errors.push(error)
     if (pluginNote) errors.push(pluginNote)
-    if (!ps.some(r => r.path === at)) return { boards: [], unseen: [], live: 0, errors: error ? errors : ['この作業場所の操縦席が見つかりません', ...errors] }
+    if (!knownPath(at)) return { boards: [], unseen: [], live: 0, errors: error ? errors : ['この作業場所の操縦席が見つかりません', ...errors] }
     const root = boards.followRoot(at) ?? at
     const now = Date.now()
     const factsOf = (ws: Ws) => related(ws.files.cockpit, ws.files.log, boards.facts(ws))
-    const summaries = [...wss.values()].filter(ws => ws.files.cockpit || ws.files.errors.length).map(ws => summaryOf(ws, factsOf(ws), now))
+    const summaries = summaryBoards().map(ws => summaryOf(ws, factsOf(ws), now))
     const ws = wss.get(root)
     const facts = ws && factsOf(ws)
     const v = await cockpitView(root, true)
@@ -203,10 +206,10 @@ export function createServer(opts: Options) {
   const background = () => void refreshOrca().catch((e) => console.error(`refresh: ${(e as Error).message}`))
 
   function refreshSoon(): void {
-    if (!clients.size || refreshTimer) return
+    if (!watching() || refreshTimer) return
     refreshTimer = setTimeout(() => {
       refreshTimer = undefined
-      if (clients.size) background()
+      if (watching()) background()
     }, Math.max(0, boards.snap.at + REFRESH_GAP_MS - Date.now()))
   }
 
@@ -232,9 +235,7 @@ export function createServer(opts: Options) {
   }
 
   function startPolling(): void {
-    if (poll) return
-    if (Date.now() - boards.snap.at >= POLL_MS) background()
-    poll = setInterval(background, POLL_MS)
+    poll ??= setInterval(() => { if (watching()) background() }, POLL_MS)
   }
   function stopPolling(): void {
     clearInterval(poll)
@@ -344,12 +345,15 @@ export function createServer(opts: Options) {
         }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
         req.socket.setTimeout(0)
+        const openWindow = at === null && ![...clients.values()].includes(null)
         clients.set(res, at)
         req.on('close', () => {
           clients.delete(res)
           if (!clients.size) stopPolling()
         })
         res.write(`data: ${JSON.stringify(await windowView(at))}\n\n`)
+        if (stopped || res.destroyed) return
+        if (openWindow) background()
         startPolling()
         return
       }
@@ -370,6 +374,9 @@ export function createServer(opts: Options) {
         }
         const root = fixedRoot(at)
         const deny = () => json(403, { error: 'この操縦席の案件ではありません' })
+        // 帳簿がない場所からも「ほかの案件」の本線を開ける。端末やカードの操作は許さない。
+        if (name === 'focus' && b.terminalId == null && knownPath(at) && summaryBoards().some(ws => ws.root === b.worktree))
+          return json(200, await api.focus!(b))
         if (!root) return deny()
         if (name === 'focus') {
           const ws = knownWs(root)
@@ -423,7 +430,7 @@ export function createServer(opts: Options) {
       await readAlerts()
       await new Promise<void>((resolve) => server.listen(opts.port, opts.host ?? '127.0.0.1', resolve))
       port = (server.address() as { port: number }).port
-      arrangement = setInterval(() => void arrange.tick(), 1000)
+      arrangement = setInterval(arrange.tick, 1000)
       askSweep = setInterval(() => void sweepTick().catch((e) => console.error(`質問のタブ: ${(e as Error).message}`)), POLL_MS)
       return port
     },

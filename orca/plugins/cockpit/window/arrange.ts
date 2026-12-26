@@ -17,11 +17,18 @@ async function foreground(call: Rpc) {
   type Window = { focused: boolean; view?: { activeWorkspace?: { hostId: string; workspaceKey: string } } }
   const result = await call('window.list', {}) as { windows: Window[] }
   check(Array.isArray(result?.windows) && result.windows.every(w => typeof w?.focused === 'boolean'))
-  const active = result.windows.find(w => w.focused)?.view?.activeWorkspace
-  if (!active || active.hostId !== 'local') return ''
-  const match = id(active.workspaceKey) && /^[^:]+::(\/.*)$/.exec(active.workspaceKey)
-  check(match)
-  return match[1]!
+  const shown: string[] = []
+  let front = ''
+  for (const w of result.windows) {
+    const active = w.view?.activeWorkspace
+    if (!active || active.hostId !== 'local') continue
+    check(id(active.workspaceKey))
+    const root = /^[^:]+::(\/.*)$/.exec(active.workspaceKey)?.[1]
+    if (!root) continue
+    shown.push(root)
+    if (w.focused) front = root
+  }
+  return { shown, front }
 }
 
 const runtime = path.join(os.homedir(), 'Library/Application Support/orca/orca-runtime.json')
@@ -58,12 +65,12 @@ async function rpc(method: string, params: Record<string, unknown>, file = runti
   })
 }
 
-type Tab = { id: string; type: string; parentTabId?: string; url?: string; browserPageId?: string; filePath?: string; relativePath?: string; mode?: string }
+type Tab = { id: string; type: string; parentTabId?: string; url?: string; browserPageId?: string; filePath?: string; relativePath?: string; mode?: string; diffSource?: string }
 type Group = { id: string; activeTabId: string; tabOrder: string[]; recentTabIds?: string[] }
 type Layout = { type: 'leaf'; groupId: string } | { type: 'split'; direction: string; ratio?: number; first: Layout; second: Layout }
 type Snapshot = { worktree: string; activeGroupId: string; tabs: Tab[]; tabGroups: Group[]; tabGroupLayout: Layout }
 type Role = 'seat' | 'talk' | 'docs'
-type Seen = { root: string; tabs: Record<string, Role>; chat?: string }
+type Seen = { root: string; tabs: Record<string, Role>; chat?: string; seatPage?: string; fit?: string }
 const id = (s: unknown): s is string => typeof s === 'string' && !!s
 const talking = (t: Tab) => ['terminal', 'agent-session', 'chat'].includes(t.type)
 class Problem extends Error {}
@@ -74,7 +81,7 @@ function check(ok: unknown, why = shape): asserts ok {
   if (!ok) throw new Problem(why)
 }
 
-function inspect(raw: unknown, url: string, old: Seen | null | undefined) {
+function inspect(raw: unknown, url: string, seatPage?: string) {
   const s = raw as Snapshot
   check(id(s?.worktree) && Array.isArray(s.tabs) && Array.isArray(s.tabGroups))
   const tabs = new Map<string, Tab>()
@@ -111,6 +118,7 @@ function inspect(raw: unknown, url: string, old: Seen | null | undefined) {
   const expected = new URL(url)
   const seats = [...tabs].filter(([, t]) => {
     if (t.type !== 'browser') return false
+    if (seatPage && t.browserPageId === seatPage) return true
     const u = URL.parse(t.url!)
     if (!u || (u.origin !== expected.origin && u.origin !== `http://127.0.0.1:${expected.port}`) || u.pathname !== '/' || !u.searchParams.has('at')) return false
     check(u.searchParams.get('at') === expected.searchParams.get('at'), layout)
@@ -122,14 +130,16 @@ function inspect(raw: unknown, url: string, old: Seen | null | undefined) {
   const hasChat = (g: Group) => g.tabOrder.some(k => talking(tabs.get(k)!))
   const left = seat && seat === groups[0] && !hasChat(seat)
   check(seats.length <= 1, layout)
-  if (seatId && !left && old?.tabs[seatId] === 'seat') throw skip
-  const ownGroup = left || seat?.tabOrder.length === 1
-  const rest = ownGroup ? groups.filter(g => g !== seat) : groups
-  const [talk, docs] = rest
-  check(talk && rest.length <= 2 && Array.isArray(talk.recentTabIds ?? []), layout)
+  const rest = left || seat?.tabOrder.length === 1 ? groups.filter(g => g !== seat) : groups
+  const talk = rest.find(hasChat)
+  check(talk && ((seat && !left) || (rest.length <= 2 && talk === rest[0])) && Array.isArray(talk.recentTabIds ?? []), layout)
+  const docs = rest.findLast(g => g !== talk)
   const chats = talk.tabOrder.filter(k => talking(tabs.get(k)!))
-  check(chats.length && !(docs && hasChat(docs)), layout)
-  return { s, tabs, seat, seatId, talk, docs, chats, left }
+  check(chats.length && !rest.some(g => g !== talk && hasChat(g)), layout)
+  const roles: Seen['tabs'] = Object.create(null)
+  for (const g of groups) for (const key of g.tabOrder)
+    roles[key] = key === seatId || (left && g === seat) ? 'seat' : g === talk ? 'talk' : 'docs'
+  return { s, groups, tabs, seat, seatId, talk, docs, chats, left, roles }
 }
 
 // 左から (操縦席, (会話, 資料)) と ((操縦席, 会話), 資料) の両方を扱う。
@@ -151,7 +161,7 @@ async function previous(file: string, root: string): Promise<Seen | null | undef
   try {
     const v: Seen = JSON.parse(await fs.readFile(file, 'utf8'))
     if (v.root === root && v.tabs && typeof v.tabs === 'object' && !Array.isArray(v.tabs) &&
-      Object.values(v.tabs).every(x => ['talk', 'seat', 'docs'].includes(x)) && (v.chat === undefined || id(v.chat))) return v
+      Object.values(v.tabs).every(x => ['talk', 'seat', 'docs'].includes(x)) && [v.chat, v.seatPage, v.fit].every(x => x === undefined || id(x))) return v
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined
   }
@@ -161,40 +171,39 @@ async function previous(file: string, root: string): Promise<Seen | null | undef
 type Options = {
   dir: string; port(): number; browser: Orca['browser']; warn(message: string): void
   measure?(root: string): void
-  foreground?(root: string | undefined): void; rpc?: Rpc; runtimeFile?: string
+  displayed?(roots: string[] | undefined): void; rpc?: Rpc; runtimeFile?: string
 }
 export function arranger(o: Options) {
   const folder = path.join(o.dir, 'seen')
   const name = (root: string) => createHash('sha256').update(root).digest('hex') + '.json'
   const call: Rpc = o.rpc ?? ((method, params) => rpc(method, params, o.runtimeFile))
-  let last = '', warning = '', stopped = false
-  let pending: { root: string; groups: string; width?: number } | undefined
+  let last = '', warning = '', blocked = '', unavailable = false, stopped = false
+  let pending: { root: string; groups: string; width?: number; failed?: boolean } | undefined
   let running: Promise<void> | undefined
   const changed = Symbol()
-  const writeFailed = Symbol()
   function warn(message = '') {
     if (message === warning) return
     warning = message
     o.warn(message)
   }
-  let blocked = ''
   async function active() {
     if (stopped || !await arrangeEnabled(o.dir)) {
-      o.foreground?.(undefined)
+      o.displayed?.(undefined)
       return ''
     }
-    const root = await foreground(call).catch(e => { o.foreground?.(''); throw e })
-    o.foreground?.(root)
-    return root
+    const { shown, front } = await foreground(call).catch(e => { o.displayed?.(undefined); throw e })
+    o.displayed?.(shown)
+    return front
   }
   async function tickOnce() {
     const root = await active()
-    if (!root) {
-      blocked = last = ''
+    const entering = last !== root
+    if (entering) {
+      last = blocked = ''
+      unavailable = false
       pending = undefined
-      if (warning && !await arrangeEnabled(o.dir)) warn()
-      return
     }
+    if (!root) return warn()
     const guard = async () => {
       if (await active() !== root || stopped) throw changed
     }
@@ -202,49 +211,74 @@ export function arranger(o: Options) {
     const file = path.join(folder, name(root))
     const old = await previous(file, root)
     const page = await requestedPage(o.dir, root)
-    const list = async () => inspect(await call('session.tabs.list', { worktree: root }), url, old)
+    let seatPage = old?.seatPage
+    const list = async () => inspect(await call('session.tabs.list', { worktree: root }), url, seatPage)
     let view = await list()
-    const fingerprint = () => JSON.stringify([root, view.s.tabGroupLayout, view.s.tabGroups, page?.id])
-    if (blocked === fingerprint()) return
+    last = root
+    const fingerprint = () => JSON.stringify(view.groups.map(g => [g.id, g.tabOrder]))
+    if (blocked === fingerprint() || (!view.seat && unavailable)) return
     blocked = ''
     const workspace = view.s.worktree
-    const reload = async () => {
+    const signature = () => JSON.stringify(view.s.tabGroupLayout)
+    // 境界や枠が変わったら、以前の計測では幅を付けない。
+    const resized = old?.fit && old.fit !== signature()
+    let fit = resized ? undefined : old?.fit
+    let saved = JSON.stringify(old)
+    const save = async (tabs = old?.tabs ?? {}, chat = old?.chat) => {
+      const next = JSON.stringify({ root, tabs, chat, seatPage, fit })
+      if (saved !== next) await writeAtomic(file, next)
+      saved = next
+    }
+    const createSeat = !view.seat && entering
+    const reload = async (created = false) => {
       view = await list()
       check(view.s.worktree === workspace)
+      // 次の変更（前の枠の復元など）の直前に作業場所が切り替わっても、幅の未設定を残す。
+      if (created && view.seat && (createSeat || !resized)) {
+        fit = signature()
+        await save()
+      }
     }
-    const write = async (method: string, params: Record<string, unknown>) => {
+    const write = async (method: string, params: Record<string, unknown>, onError: 'stop' | 'continue' = 'stop') => {
       await guard()
-      try { await call(method, params) }
-      catch { blocked = fingerprint(); throw writeFailed }
+      try { await call(method, params); return true }
+      catch (e) {
+        if (onError === 'continue') return false
+        blocked = fingerprint()
+        throw e
+      }
     }
-    const apply = (command: Record<string, unknown>) => write('layout.apply', { command: { workspace, ...command } })
+    const apply = (command: Record<string, unknown>, onError?: 'continue') => write('layout.apply', { command: { workspace, ...command } }, onError)
     const activate = (tabId: string) => write('session.tabs.activate', { worktree: root, tabId })
-    const entering = last !== root
-    if (entering) pending = undefined
-    let created = false
-    if (!view.seat && entering) {
+
+    // 記録済みの操縦席は人が動かしたもの。一覧が壊れていた場合も今の配置から再開する。
+    const keepSeat = view.seatId && (old === null || old?.tabs[view.seatId] === 'seat')
+    if (keepSeat && !view.left) {
+      fit = undefined
+      await save(old?.tabs ?? view.roles)
+      return warn()
+    }
+    if (createSeat) {
+      unavailable = true
       const { profiles } = await o.browser(['tab', 'profile', 'list'])
       check(Array.isArray(profiles))
       const matches = profiles.filter(p => p?.label === '確認専用')
       const profile = matches[0]?.id
       check(matches.length === 1 && id(profile) && profile !== 'default', '確認専用のプロファイルを確認できません')
       await guard()
-      blocked = fingerprint()
-      await o.browser(['tab', 'create', '--worktree', 'path:' + root, '--profile', profile, '--url', url, '--split', 'left'])
-      await reload()
+      const { browserPageId } = await o.browser(['tab', 'create', '--worktree', 'path:' + root, '--profile', profile, '--url', url, '--split', 'left'])
+      seatPage = id(browserPageId) ? browserPageId : undefined
+      await reload(true)
       check(view.seat, '操縦席のタブを確認できません')
-      blocked = ''
-      created = true
+      unavailable = false
     }
-    if (!created && old === null && view.seat && !view.left) return warn()
-    if (view.seat && (!view.left || view.seat.tabOrder.length > 1) &&
-      (created || (old !== null && !old?.tabs[view.seatId!]))) {
+    if (!view.seat) seatPage = undefined
+    if (view.seat && !keepSeat && (!view.left || view.seat.tabOrder.length > 1)) {
       const restore = view.s.tabGroups.find(g => g.id === view.s.activeGroupId)!.activeTabId
       await write('session.tabs.move', { worktree: root, tabId: view.seatId, targetGroupId: view.talk.id, kind: 'split', splitDirection: 'left' })
-      await reload()
+      await reload(true)
       check(view.left && view.seat?.tabOrder.length === 1, layout)
       if (view.s.activeGroupId === view.seat.id && restore !== view.seatId && view.tabs.has(restore)) await activate(restore)
-      created = true
     }
     if (!view.docs && (entering || page)) {
       await guard()
@@ -253,40 +287,32 @@ export function arranger(o: Options) {
       await apply({ type: 'openEditorTab', tabId: randomUUID(), fileId: md, contentType: 'editor',
         file: { filePath: md, relativePath: md, language: 'markdown' }, groupId: randomUUID(),
         split: { besideGroupId: view.talk.id, direction: 'right' }, createdAt: Date.now() })
-      await reload()
+      await reload(true)
       check(view.docs, '資料の枠を確認できません')
-      created = true
     }
-    last = root
-    const { seat, talk, docs, tabs, chats, seatId } = view
-    // 待っている間に人が境界を動かしたら、その幅を残す。
-    const signature = JSON.stringify(view.s.tabGroupLayout)
-    if (created && seat && docs) {
-      pending = { root, groups: signature }
+    const { seat, talk, docs, tabs, chats, seatId, roles } = view
+    if (!fit || !seat || !docs) pending = undefined
+    else if (pending?.groups !== fit) {
+      pending = { root, groups: fit }
       o.measure?.(root)
     }
-    if (pending?.groups !== signature) pending = undefined
-    if (pending?.width) {
-      await apply({ type: 'setGroupRatios', ratios: ratios(view.s.tabGroupLayout, pending.width) })
-      pending = undefined
+    if (pending?.width && !pending.failed) {
+      const ok = await apply({ type: 'setGroupRatios', ratios: ratios(view.s.tabGroupLayout, pending.width) }, 'continue')
+      if (ok) {
+        pending = fit = undefined
+        await save()
+      } else pending.failed = true
     }
     const recent = talk.recentTabIds?.findLast(k => chats.includes(k))
     const chat = chats.includes(talk.activeTabId) ? talk.activeTabId : recent ?? (old?.chat && chats.includes(old.chat) ? old.chat : chats[0]!)
-    const roles: Record<string, Role> = Object.create(null)
     const move: string[] = []
     let show: string | undefined
-    for (const [role, g] of [['seat', seat], ['talk', talk], ['docs', docs]] as const) {
-      for (const key of g?.tabOrder ?? []) {
-        const t = tabs.get(key)!
-        // 枠を閉じている間に開いたものは、移せるようになるまで未処理のままにする。
-        const known = old && Object.hasOwn(old.tabs, key)
-        if (!docs && key !== seatId && !talking(t) && old !== null && !known) continue
-        roles[key] = role
-        if (key === seatId || talking(t) || !docs) continue
-        if (role === 'docs' || old === null || known) continue
-        move.push(key)
-        if (key === g?.activeTabId && (!show || g.id === view.s.activeGroupId)) show = key
-      }
+    for (const g of view.groups) for (const key of g.tabOrder) {
+      if (roles[key] === 'docs' || key === seatId || talking(tabs.get(key)!) || old === null || (old && Object.hasOwn(old.tabs, key))) continue
+      // 資料の枠を閉じた間の新着は、移せるようになるまで未処理にする。
+      if (!docs) { delete roles[key]; continue }
+      move.push(key)
+      if (key === g.activeTabId && (!show || g.id === view.s.activeGroupId)) show = key
     }
     const explicit = page && [...tabs].find(([, t]) => t.browserPageId === page.id)?.[0]
     if (explicit && (move.includes(explicit) || roles[explicit] === 'docs')) show = explicit
@@ -294,7 +320,7 @@ export function arranger(o: Options) {
       const t = tabs.get(key)!
       if (!['file', 'markdown', 'diff'].includes(t.type)) return
       const file = t.filePath || t.relativePath
-      if (file) return JSON.stringify([file, t.mode === 'diff' || t.type === 'diff'])
+      if (file) return JSON.stringify([file, t.mode === 'diff' || t.type === 'diff', t.mode, t.diffSource])
     }
     const files = new Map<string, string>()
     for (const key of docs?.tabOrder ?? []) {
@@ -309,12 +335,10 @@ export function arranger(o: Options) {
         if (show === tabId) show = duplicate
         continue
       }
-      try {
-        await write('session.tabs.move', { worktree: root, tabId, targetGroupId: docs!.id, kind: 'move-to-group' })
+      if (await write('session.tabs.move', { worktree: root, tabId, targetGroupId: docs!.id, kind: 'move-to-group' }, 'continue')) {
         roles[tabId] = 'docs'
         if (file) files.set(file, tabId)
-      } catch (e) {
-        if (e !== writeFailed) throw e
+      } else {
         delete roles[tabId]
         failed = true
       }
@@ -328,19 +352,16 @@ export function arranger(o: Options) {
       if (move.includes(talk.activeTabId) && roles[talk.activeTabId] && view.talk.activeTabId !== chat && view.chats.includes(chat)) await activate(chat)
     }
     if (show && view.docs?.tabOrder.includes(show) && view.docs.activeTabId !== show) await activate(show)
-    if (failed) {
-      await reload()
-      blocked = fingerprint()
-    }
+    if (failed) blocked = fingerprint()
     if (page && explicit && (await requestedPage(o.dir, root))?.id === page.id) await fs.rm(page.file, { force: true })
-    const next = JSON.stringify({ root, tabs: roles, chat })
-    if (JSON.stringify(old) !== next) await writeAtomic(file, next)
-    warn(failed ? '並びを整えられません: 資料を移せませんでした' : '')
+    await save(roles, chat)
+    warn(failed ? '並びを整えられません: 資料を移せませんでした' : pending?.failed ? '並びを整えられません: 幅を設定できませんでした' : '')
   }
   return {
     tick() {
       return running ??= tickOnce().catch(e => {
-        if (e === changed || e === skip) { blocked = last = ''; return warn() }
+        if (e === changed) blocked = last = ''
+        if (e === changed || e === skip) return warn()
         warn('並びを整えられません: ' + (e instanceof Problem ? e.message : 'Orca との通信に失敗しました'))
       }).finally(() => { running = undefined })
     },

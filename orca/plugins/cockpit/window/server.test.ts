@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, test } from 'node:test'
+import { afterEach, test, type TestContext } from 'node:test'
 import { sampleBrowser, writeSample } from '../fixtures/demo.ts'
 import { FAKE_LINT, OLD_M1 } from '../fixtures/drafts.ts'
 import { sample, sampleChain } from '../fixtures/sample.ts'
@@ -81,7 +81,7 @@ afterEach(async () => {
   for (const s of servers.splice(0)) await s.close()
 })
 
-async function start(rows: PsRow[], focusPath?: string, plugins?: PluginRow[], owners?: OwnerLive[], shows?: Record<string, WorkerShow>, showDelay?: number, more: { consult?: Consult; terms?: string[]; ask?: AskCmd; tabs?: Orca['tabs']; chatOpen?: Orca['chatOpen']; chatLast?: Orca['chatLast']; notifyRun?: Orca['notifyRun']; mailbox?: Orca['mailbox']; mailboxFile?: string; tailnetHosts?: string[]; lint?: Options['lint']; runs?: Orca['runs']; runWorkers?: Orca['runWorkers']; pagesDir?: string; runInbox?: Orca['runInbox'] } = {}) {
+async function start(rows: PsRow[], focusPath?: string, plugins?: PluginRow[], owners?: OwnerLive[], shows?: Record<string, WorkerShow>, showDelay?: number, more: { rpc?: Options['rpc']; consult?: Consult; terms?: string[]; ask?: AskCmd; tabs?: Orca['tabs']; chatOpen?: Orca['chatOpen']; chatLast?: Orca['chatLast']; notifyRun?: Orca['notifyRun']; mailbox?: Orca['mailbox']; mailboxFile?: string; tailnetHosts?: string[]; lint?: Options['lint']; runs?: Orca['runs']; runWorkers?: Orca['runWorkers']; pagesDir?: string; runInbox?: Orca['runInbox'] } = {}) {
   const dir = tmp('cockpit-dir-')
   const setFocus = (p: string, extra: Record<string, unknown> = {}) =>
     writeFileSync(path.join(dir, 'focus.json'), JSON.stringify({ path: p, at: new Date().toISOString(), ...extra }))
@@ -96,7 +96,7 @@ async function start(rows: PsRow[], focusPath?: string, plugins?: PluginRow[], o
   if (more.runWorkers) fake.orca.runWorkers = more.runWorkers
   if (more.runInbox) fake.orca.runInbox = more.runInbox
   if (more.mailboxFile) writeFileSync(path.join(dir, 'mailbox.json'), more.mailboxFile)
-  const s = createServer({ port: 0, dir, orca: fake.orca, consult: more.consult, ask: more.ask, tailnetHosts: more.tailnetHosts, lint: more.lint, pagesDir: more.pagesDir })
+  const s = createServer({ port: 0, dir, orca: fake.orca, rpc: more.rpc, consult: more.consult, ask: more.ask, tailnetHosts: more.tailnetHosts, lint: more.lint, pagesDir: more.pagesDir })
   servers.push(s)
   const port = await s.listen()
   const origin = `http://127.0.0.1:${port}`
@@ -136,7 +136,7 @@ function listen(port: number, token: string) {
     }
     throw new Error(`届きませんでした: ${JSON.stringify(got.at(-1)?.boards.map((b) => b.root))}`)
   }
-  return { got, until }
+  return { got, until, disconnect: () => req.destroy() }
 }
 const board = (v: WindowView, root: string) => v.boards.find((b) => b.root === root)
 
@@ -1851,7 +1851,7 @@ test('10 帳簿なしも missing の骨組みを返す', async () => {
 })
 
 test('11 親子でない担当の会話と端末を開き、別の作業場所は断る', async () => {
-  const { a, b, c, rows } = workspaces()
+  const { a, b, bare, rows } = workspaces()
   writeFileSync(path.join(a, '.orca/cockpit.json'), cockpit('案件A', { owners: [
     { id: 'one', title: '担当', session: 'one' }, { id: 'two', title: '端末', terminal: 'term_w1' }
   ] }))
@@ -1863,7 +1863,7 @@ test('11 親子でない担当の会話と端末を開き、別の作業場所�
   const focus = (worktree?: string, terminalId?: string) => post('focus' + query, { worktree, terminalId }, { 'x-cockpit-token': token })
   assert.equal((await focus(b)).body.focused, true)
   assert.equal((await focus(b, 'term_w1')).body.focused, true)
-  assert.equal((await focus(c)).status, 403)
+  assert.equal((await focus(bare)).status, 403)
   assert.equal((await focus(b, 'term_other')).status, 403)
 })
 
@@ -1899,4 +1899,101 @@ test('13 60秒以内の再接続で一覧を読み直さず、古ければ同時
   t.mock.method(Date, 'now', () => later)
   await Promise.all([read(), read()])
   assert.equal(reads, 2)
+})
+
+// 実機の口は使わず、1秒の配置と60秒の読み直しだけ任意の時点で走らせる。
+async function arrangedServer(t: TestContext) {
+  const { rows, a, b, c } = workspaces()
+  const timers: { ms: number; tick: () => void }[] = []
+  const schedule = setInterval
+  t.mock.method(globalThis, 'setInterval', (tick: () => void, ms: number) => {
+    timers.push({ ms, tick })
+    return schedule(tick, 600_000)
+  })
+  const state = { shown: [a, b], offline: false, reads: 0 }
+  const methods: string[] = []
+  const srv = await start(rows, c, undefined, undefined, undefined, undefined, {
+    rpc: async method => {
+      methods.push(method)
+      if (state.offline) throw Error('offline')
+      return { windows: state.shown.map(p => ({ focused: false, view: { activeWorkspace: { hostId: 'local', workspaceKey: 'r::' + p } } })) }
+    }
+  })
+  writeFileSync(path.join(srv.dir, 'arrange.json'), '{"enabled":true}')
+  const terminals = srv.orca.terminals
+  srv.orca.terminals = async () => { state.reads++; return terminals() }
+  const tick = async (ms = 1000) => {
+    for (const timer of timers) if (timer.ms === ms) await timer.tick()
+  }
+  const stream = async (at: string) => {
+    const { query, token } = await pinned(srv.origin, at)
+    const s = listen(srv.port, token + '&' + query.slice(1))
+    await s.until(v => !!board(v, at))
+    return s
+  }
+  return { ...srv, a, b, c, state, methods, stream, tick }
+}
+
+test('再1 別アプリの背後の2窓へ配信し、配置は書き換えない', async t => {
+  const { a, b, stream, tick, methods } = await arrangedServer(t)
+  const x = await stream(a), y = await stream(b)
+  await tick()
+  writeFileSync(path.join(a, '.orca/cockpit.json'), cockpit('更新した案件'))
+  await x.until(v => board(v, a)?.cockpit?.workspace.name === '更新した案件')
+  await y.until(v => !!v.summaries?.some(s => s.root === a && s.name === '更新した案件'))
+  assert.deepEqual(methods, ['window.list'])
+})
+
+test('再1 window.list が落ちても focus の案件に理由が届く', async t => {
+  const { c, stream, tick, state } = await arrangedServer(t)
+  const x = await stream(c)
+  await tick()
+  state.offline = true
+  await tick()
+  const failed = await x.until(v => v.errors.some(e => e.includes('並びを整えられません')))
+  state.shown = [c]
+  state.offline = false
+  await tick()
+  await x.until(v => x.got.indexOf(v) > x.got.indexOf(failed) && !v.errors.length)
+})
+
+test('再2 ほかの案件の行は本線だけ開け、端末と操作は断る', async () => {
+  const { rows, a, b, child, bare } = workspaces()
+  const { origin, post, calls } = await start(rows, b)
+  for (const at of [b, bare]) {
+    const { read, query, token } = await pinned(origin, at)
+    const v = await read()
+    const worktree = v.summaries!.find(x => x.root === a)!.root
+    const send = (body: unknown, name = 'focus') => post(name + query, body, { 'x-cockpit-token': token })
+    assert.equal((await send({ terminalId: null, worktree })).status, 200)
+    assert.deepEqual(calls.at(-1), ['activate', a])
+    assert.equal((await send({ worktree: child })).status, 403)
+    assert.equal((await send({ worktree, terminalId: 'term_w1' })).status, 403)
+    assert.equal((await send({ root: a, item_id: 'r5' }, 'op')).status, 403)
+  }
+})
+
+test('再4 停止中の窓は60秒以内に戻しても1回読み直す', async () => {
+  const { rows, a } = workspaces()
+  const { orca, port, s } = await start(rows, a)
+  let reads = 0
+  orca.ps = async () => { reads++; return rows }
+  const first = listen(port, s.token)
+  await first.until(ready)
+  first.disconnect()
+  await new Promise(r => setTimeout(r, 60))
+  await listen(port, s.token).until(ready)
+  assert.equal(reads, 2)
+})
+
+test('再13 裏の接続だけなら60秒の読み直しを止め、表示で再開', async t => {
+  const { c, state, stream, tick } = await arrangedServer(t)
+  await stream(c)
+  await tick()
+  await tick(60_000)
+  assert.equal(state.reads, 1)
+  state.shown = [c]
+  await tick()
+  await tick(60_000)
+  assert.equal(state.reads, 2)
 })

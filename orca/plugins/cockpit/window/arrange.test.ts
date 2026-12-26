@@ -15,7 +15,9 @@ function setup(left = false, right = false) {
   const writes: string[] = [], logs: string[] = []
   const groups = new Map([['mid', ['term', 'chat']]])
   const types: Record<string, string> = { term: 'terminal', chat: 'agent-session', seat: 'browser', md: 'markdown', web: 'browser', diff: 'file', file: 'file', copy: 'file' }
-  const state = { front: true, root: '/a', hostId: 'local', activeGroup: 'mid', failMove: '', afterMove: '', recent: ['term', 'chat'], url: '', ratio: .5, direction: 'horizontal', active: 'chat', fail: false, wrong: false, switch: false, profile: 'low', activeDocs: 'md' }
+  const state = {
+    key: '', missingId: false, blank: false, profileReads: 0, failWidth: false, afterDocs: '', modes: {} as Record<string, string>, sources: {} as Record<string, string>,
+    front: true, root: '/a', hostId: 'local', activeGroup: 'mid', failMove: '', afterMove: '', recent: ['term', 'chat'], url: '', ratio: .5, direction: 'horizontal', active: 'chat', fail: false, wrong: false, switch: false, profile: 'low', activeDocs: 'md' }
   if (left) groups.set('left', ['seat'])
   if (right) groups.set('docs', ['md'])
   const leaf = (groupId: string) => ({ type: 'leaf', groupId })
@@ -28,35 +30,43 @@ function setup(left = false, right = false) {
     return { worktree: 'id', activeGroupId: state.activeGroup, tabGroupLayout: groups.has('left') ? split(leaf('left'), layout) : layout,
       tabGroups: [...groups].map(([id, tabOrder]) => ({ id, recentTabIds: id === 'mid' ? state.recent : [], tabOrder: [...tabOrder], activeTabId: id === 'mid' ? state.active : id === 'docs' ? state.activeDocs : tabOrder[0] })),
       tabs: state.wrong ? null : [...groups.values()].flat().map(id => ({ id: id === 'term' ? 'pane' : id, parentTabId: id === 'term' ? id : undefined, type: types[id],
-        filePath: ['file', 'copy'].includes(id) ? '/same' : undefined, browserPageId: 'page-' + id, mode: id === 'diff' ? 'diff' : undefined, url: id === 'seat' ? state.url || 'http://127.0.0.1:47231/?at=' + encodeURIComponent(worktree) : 'https://example.org' })) }
+        filePath: ['file', 'copy'].includes(id) ? '/same' : undefined, browserPageId: 'page-' + id, mode: state.modes[id] ?? (id === 'diff' ? 'diff' : undefined), diffSource: state.sources[id], url: id === 'seat' ? state.url || 'http://127.0.0.1:47231/?at=' + encodeURIComponent(worktree) : 'https://example.org' })) }
   }
   const make = () => arranger({ dir, port: () => 47231, warn: message => logs.push(message),
     browser: async args => {
-      if (args[1] === 'profile') return { profiles: [{ label: '確認専用', id: state.profile }] }
+      if (args[1] === 'profile') {
+        state.profileReads++
+        return { profiles: state.profile ? [{ label: '確認専用', id: state.profile }] : [] }
+      }
       assert.ok(args.includes('low') && args.includes('left'))
       writes.push('seat')
-      state.url = args[args.indexOf('--url') + 1]!
+      state.url = state.blank ? 'about:blank' : args[args.indexOf('--url') + 1]!
       if (groups.get('docs')?.includes('web')) groups.get('docs')!.push('seat')
       else groups.set(groups.has('docs') ? 'between' : 'left', ['seat'])
-      return { browserPageId: 'page-seat' }
+      return { browserPageId: state.missingId ? 'other' : 'page-seat' }
     },
     rpc: async (method, p) => {
       if (method === 'window.list') {
         assert.deepEqual(p, {})
-        return { windows: [{ focused: state.front, view: { activeWorkspace: { hostId: state.hostId, workspaceKey: 'repo::' + state.root } } }] }
+        return { windows: [{ focused: state.front, view: { activeWorkspace: { hostId: state.hostId, workspaceKey: state.key || 'repo::' + state.root } } }] }
       }
       if (method === 'session.tabs.list') return list(String(p.worktree))
       if (method === 'layout.apply') {
         const cmd = p.command as { type: string; ratios: { ratio: number }[] }
         writes.push(cmd.type)
-        if (cmd.type === 'openEditorTab') groups.set('docs', ['md'])
-        else state.ratio = cmd.ratios[0]!.ratio
+        if (cmd.type === 'openEditorTab') {
+          groups.set('docs', ['md'])
+          if (state.afterDocs) focus(state.afterDocs)
+        } else {
+          if (state.failWidth) throw Error('width')
+          state.ratio = cmd.ratios[0]!.ratio
+        }
       } else {
         const id = String(p.tabId)
         if (method === 'session.tabs.move') {
           writes.push(id)
           if (state.failMove === id) throw Error('denied')
-          if (id === 'file' && groups.get('docs')?.includes('copy')) throw Error('tab_exists')
+          if (id === 'file' && groups.get('docs')?.includes('copy') && state.modes.file === state.modes.copy && state.sources.file === state.sources.copy) throw Error('tab_exists')
           for (const group of groups.values()) if (group.includes(id)) group.splice(group.indexOf(id), 1)
           if (id === 'seat') {
             assert.deepEqual([p.kind, p.targetGroupId, p.splitDirection], ['split', 'mid', 'left'])
@@ -344,4 +354,177 @@ test('5 左分割に失敗したら同じ並びでは再送しない', async () 
   state.failMove = ''
   await a.tick()
   assert.deepEqual(writes, ['seat', 'seat', 'seat', 'activate chat'])
+})
+
+test('再3 作成直後の about:blank はページIDで見分け、再作成しない', async () => {
+  const { a, make, state, writes } = setup()
+  state.blank = true
+  await a.tick()
+  await a.tick()
+  assert.deepEqual(writes, ['seat', 'openEditorTab'])
+  await make().tick()
+  assert.deepEqual(writes, ['seat', 'openEditorTab'])
+})
+
+test('再5 壊れた一覧を資料に同居した操縦席ごと復旧する', async () => {
+  const { dir, a, make, groups, writes } = setup(true, true)
+  await a.tick()
+  const file = path.join(dir, 'seen', readdirSync(path.join(dir, 'seen'))[0]!)
+  writeFileSync(file, '{')
+  groups.delete('left')
+  groups.get('docs')!.push('seat')
+  groups.get('mid')!.push('file')
+  await make().tick()
+  const seen = JSON.parse(readFileSync(file, 'utf8'))
+  assert.deepEqual([seen.tabs.file, seen.tabs.md, seen.tabs.seat], ['talk', 'docs', 'seat'])
+  await make().tick()
+  assert.deepEqual(writes, [])
+})
+
+test('再6 手で移した操縦席を閉じても入り直すまでは開かない', async () => {
+  const { a, groups, state, writes } = setup(true, true)
+  await a.tick()
+  groups.delete('left')
+  groups.get('docs')!.push('seat')
+  await a.tick()
+  groups.get('docs')!.pop()
+  await a.tick()
+  assert.deepEqual(writes, [])
+  state.front = false
+  await a.tick()
+  state.front = true
+  await a.tick()
+  assert.ok(groups.has('left'))
+})
+
+test('再7 幅が失敗しても資料を移し、並びが変わっても幅を再送しない', async () => {
+  const { a, groups, state, writes } = setup()
+  await a.tick()
+  state.failWidth = true
+  a.width('/a', 975)
+  groups.get('mid')!.push('file')
+  await a.tick()
+  assert.ok(groups.get('docs')!.includes('file'))
+  groups.get('mid')!.push('web')
+  await a.tick()
+  assert.deepEqual(writes.slice(2), ['setGroupRatios', 'file', 'web'])
+})
+
+test('再8 確認専用が無いときは再入場まで調べ直さない', async () => {
+  const { a, state, groups, writes } = setup(false, true)
+  state.profile = ''
+  await a.tick()
+  groups.get('mid')!.push('file')
+  await a.tick()
+  assert.equal(state.profileReads, 1)
+  state.front = false
+  await a.tick()
+  state.front = true
+  state.profile = 'low'
+  await a.tick()
+  assert.equal(state.profileReads, 2)
+  assert.ok(writes.includes('seat'))
+})
+
+for (const resized of [false, true]) test('再9 左分割直後に切り替え、再起動後に幅を復元 手動変更=' + resized, async () => {
+  const { a, make, state, writes, focus, dir } = setup(false, true)
+  state.afterMove = '/b'
+  await a.tick()
+  assert.equal(state.root, '/b')
+  assert.ok(readdirSync(dir).includes('seen'))
+  focus()
+  if (resized) state.ratio = .32
+  const b = make()
+  await b.tick()
+  b.width('/a', 975)
+  await b.tick()
+  const c = make()
+  await c.tick()
+  c.width('/a', 975)
+  await c.tick()
+  assert.equal(writes.filter(w => w === 'setGroupRatios').length, resized ? 0 : 1)
+  assert.equal(state.ratio, resized ? .32 : .2)
+})
+
+test('再9 資料の作成直後に背面に移っても、復帰時に幅を一度付ける', async () => {
+  const { a, state, writes, focus } = setup()
+  state.afterDocs = '/b'
+  await a.tick()
+  state.front = false
+  await a.tick()
+  focus()
+  state.front = true
+  await a.tick()
+  a.width('/a', 975)
+  await a.tick()
+  await a.tick()
+  assert.deepEqual(writes, ['seat', 'openEditorTab', 'setGroupRatios'])
+})
+
+for (const diff of [false, true]) test('再10 同じパスの別表示は移す diff=' + diff, async () => {
+  const { a, groups, state, writes } = setup(true, true)
+  state.modes = diff ? { file: 'diff', copy: 'diff' } : { file: 'edit', copy: 'preview' }
+  if (diff) state.sources = { file: 'staged', copy: 'unstaged' }
+  groups.get('mid')!.push('file')
+  groups.get('docs')!.push('copy')
+  await a.tick()
+  assert.deepEqual(writes, ['file'])
+})
+
+test('再11 フォルダの作業場所は黙って除外', async () => {
+  const { a, state, writes, logs } = setup()
+  state.key = 'folder:xyz'
+  await a.tick()
+  assert.deepEqual([...writes, ...logs], [])
+})
+
+test('再12 タブの選び直しや幅変更だけでは失敗を再送しない', async () => {
+  const { a, groups, state, writes } = setup(true, true)
+  groups.get('mid')!.push('file')
+  state.failMove = 'file'
+  await a.tick()
+  state.active = 'term'
+  state.recent.reverse()
+  await a.tick()
+  state.ratio = .3
+  await a.tick()
+  assert.deepEqual(writes, ['file'])
+})
+
+test('再3 作成後に URL もページIDも一致しなくても同じ前面で再作成しない', async () => {
+  const { a, state, writes, groups } = setup(false, true)
+  groups.get('docs')!.push('web')
+  state.blank = true
+  state.missingId = true
+  await a.tick()
+  await a.tick()
+  await a.tick()
+  assert.deepEqual(writes, ['seat'])
+})
+
+test('再7 幅の失敗後に入り直したら未設定の幅だけ付け直す', async () => {
+  const { a, state, writes } = setup()
+  await a.tick()
+  state.failWidth = true
+  a.width('/a', 975)
+  await a.tick()
+  state.front = false
+  await a.tick()
+  state.front = true
+  state.failWidth = false
+  await a.tick()
+  a.width('/a', 975)
+  await a.tick()
+  assert.deepEqual(writes.slice(2), ['setGroupRatios', 'setGroupRatios'])
+})
+
+test('再9 幅の報告直後に操縦席が閉じたら計測を取り消し、資料は移す', async () => {
+  const { a, groups, writes, logs } = setup()
+  await a.tick()
+  a.width('/a', 975)
+  groups.delete('left')
+  groups.get('mid')!.push('file')
+  await a.tick()
+  assert.deepEqual(writes, ['seat', 'openEditorTab', 'file'])
+  assert.deepEqual(logs, [])
 })
