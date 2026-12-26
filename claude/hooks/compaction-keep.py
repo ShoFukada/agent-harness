@@ -25,6 +25,8 @@ hook（標準入力に Claude Code の hook の JSON）:
   compaction-keep.py rulings [root] [kind]           有効な判断を原文で出す（kind で constraint などに絞る）
   compaction-keep.py slots [root]                    空き枠と待ちのタスク（開始・再開のときに hook が出す）
   compaction-keep.py relay < hook の入力の JSON      prompt が Orca・窓・背景の作業の知らせなら exit 0、深田さんの発言なら exit 1（periodic-reminder.sh が使う）
+  compaction-keep.py ledger-guard root               仕分けの検査が効くとき exit 0、効かないとき exit 1
+  compaction-keep.py start-context [--memo PATH LABEL] [--root ROOT]  periodic-reminder.sh が渡す冒頭にメモと制約などを足す
   compaction-keep.py resume [root] < 答えの JSON     ⑥ 照合する。合わなければ exit 1
   compaction-keep.py consult-context root カード [--since R<n> [--return <return_id>]]  カードの相談の文脈の束
                                                      （--since は、その判断より後に増えた関係する判断だけ。--return の返しから書いた行は除く）
@@ -55,11 +57,12 @@ SessionStart(compact) が文脈を流し直す（設計 11 章）。
 <root>/.orca/cockpit/utterances.jsonl に残す。帳簿・引き継ぎ・判断の催促と PostToolUse の促しはしない。
 モデルは呼ばない。hook はプロンプトを妨げないよう、壊れた入力でも exit 0 で黙る。
 
-このファイルは hook の振り分け・組み直し・照合・引き継ぎ・帳簿の直書き止め・道具の口を持つ。カードの相談と窓からの質問は
+このファイルは hook の振り分け・組み直し・引き継ぎ・帳簿の直書き止め・道具の口を持つ。カードの相談と窓からの質問は
 consult_returns.py、判断と発言の記録・帳簿の読み取り・keep.json・state.ts の呼び出しは cockpit_records.py、
-窓口の会話の記録と窓口を替える道具は main_switch.py にある。
+窓口の会話の記録と窓口を替える道具は main_switch.py、再開の照合は resume_check.py、ターンの終わりの検査は stop_checks.py にある。
 """
 
+import argparse
 import datetime
 import json
 import os
@@ -73,18 +76,20 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from cockpit_records import (  # noqa: E402
     ASK_ID, BINDING, CARD_ID, KEEPER, NOTICE_PREFIX, RELAY_HEAD, RETURN_ID, active_rulings, add_ruling, append_jsonl, append_notice, append_utterance,
-    cockpit, cockpit_root_at, cockpit_state_path, done_decisions, is_relay, iso, live_workers, load_keep, locked, mtime, norm, now,
+    cockpit, cockpit_root_at, cockpit_state_path, is_relay, iso, ledger_guard, load_keep, locked, mtime, norm, now,
     open_lines, orca, orca_result, out, path_of, read_json, read_jsonl, ruling_line, rulings, run_orca, save_keep, state_report, ts, utterances,
     write_json
 )
 from consult_returns import (  # noqa: E402
-    ASK_QUESTION_HEAD, CHAT_MARK, ask_binding, ask_context, ask_since, chat_card, check_return, consult_ask_env, consult_card_env, consult_context, consult_scope,
-    find_card, notify_main, on_ask_session_start, on_ask_stop, on_thread_prompt, register_chat, related_rulings, returns_report, save_return,
-    unreflected_lines, unreflected_returns
+    ASK_QUESTION_HEAD, CHAT_MARK, ask_binding, ask_context, ask_since, chat_card, check_return, consult_context, consult_scope,
+    find_card, notify_main, on_ask_session_start, on_ask_stop, on_thread_prompt, register_chat, related_since, returns_report, save_return,
+    thread_target, unreflected_lines, unreflected_returns
 )
 from main_switch import (  # noqa: E402
     AGENTS, bind_main, claim_switch, launch_args, main_agent, retired, switch, switch_hint
 )
+from resume_check import count_boundaries, edited_paths, lint_summary, resume, resume_request  # noqa: E402
+from stop_checks import on_stop  # noqa: E402
 
 
 RECENT_UTTERANCES = 10
@@ -93,39 +98,15 @@ WORKER_LIMIT = 4
 HANDOFF_FRESH_SEC = 1800
 # 引き継ぎ（launch_chat）が新しい窓口に渡す最初の発言の頭。中の時刻は keep.json の handoff.at で、その引き継ぎの 1 回だけ効く
 HANDOFF_PROMPT = re.compile(r"【引き継ぎ ([^】\s]+)】")
-# 作業メモの目安は CLAUDE.md の 1〜2k トークン。日本語は 1 字 3 バイト・1 字 1 トークン前後なので、2k トークンでおよそ 6〜8KB
-MEMO_LIMIT = 8 * 1024
-# 反映待ちの整理・棚卸しの指示で Stop を差し戻す間隔。subagent を待つあいだに知らせのターンが続いても、同じ指示で毎ターン止めない（t163）
-TIDY_NUDGE_SEC = 1800
 # Claude Code は hook の 1 つの出力が 10,000 字を超えると、全文をファイルに逃がして先頭 2,000 字だけを会話に渡す。
 HOOK_TEXT_LIMIT = 9500
 FIT_MIN_LINE = 24
-# 許可・禁止・撤回らしい言い回し。当たったターンに判断を記録していなければ Stop で促す。誤検知はメインが一言書いて終える。
-PERMISSION_WORDS = re.compile(
-    r"て(も)?(いい|よい|OK)|OK|許可|任せ|しないで|するな|禁止|やめて|ダメ|だめ|使わない|"
-    r"触らない|触らないで|止めて|待って|勝手に|しなくていい|不要|撤回|取り消"
-)
 # 引用したパス（"/…/orca" orchestration send・"/…/orca-launch"）も当てる。ヒアドキュメントの本文と行継続は判定の前に外す（strip_command）。
 WORKER_SEND = re.compile(
     r"(?:^|[\s;&|(`\"'/])(?:orca[\"']?\s+[\"']?orchestration[\"']?\s+[\"']?(?:send|worker-start)|orca-launch)\b")
-REJECT_WORDS = re.compile(r"却下|採らない|不採用|やめ|退け|しない")
-# 返事が英語主体かの判定（R55「日本語で説明して。」）。コード・URL・引用ブロック・鉤括弧の中と、パス・識別子・オプションの語は数えない
-NON_PROSE = re.compile(r"```.*?(?:```|\Z)|~~~.*?(?:~~~|\Z)|`[^`\n]*`|https?://\S+|^[ \t]*>.*$|「[^「」]*」|『[^『』]*』", re.S | re.M)
-NON_PROSE_TOKEN = re.compile(r"[^\s「」（）()、。]*(?:/|_|\w\.\w|::|=)[^\s「」（）()、。]*|(?<!\S)--?\w\S*")
-JA_CHAR = re.compile(r"[ぁ-ゖァ-ヺー一-龯々〆ヵヶ]")
-EN_WORD = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
-# 「OK」「Done.」のような短い返事は止めない。日本語 1 字を英単語 0.5 語と見て、英単語が日本語の字数の 2 倍を超えたら英語主体
-EN_MIN_WORDS = 6
 # 窓口が 1 ターンで作業を抱え込んだ目安（R69）。読むのは CLAUDE.md の「3 ファイル以上を読む調べものは subagent」、呼び出しは確認と指示で収まる 20 回前後より少し上
 BUSY_TOOL_CALLS = 25
 BUSY_READ_FILES = 3
-
-
-def find_cockpit_root(start):
-    """periodic-reminder.sh の find_cockpit_root と同じ。worker（下の別のリポジトリ）と相談スレッドはメインではない。"""
-    if os.environ.get("CONSULT_THREAD"):
-        return None
-    return cockpit_root_at(start)
 
 
 def orca_main_root(start):
@@ -133,7 +114,7 @@ def orca_main_root(start):
     worktree（ORCA_WORKTREE_ID の「<repo id>::<パス>」）がそのリポジトリのときだけ。担当と worker は子の worktree（.git がファイル）に立ち、
     そこから別のチェックアウトへ移っても端末の worktree は子のままなので外れる（worktree-flow の references/launch.md「担当を立てる（窓口）」）。"""
     own = (os.environ.get("ORCA_WORKTREE_ID") or "").partition("::")[2]
-    if os.environ.get("CONSULT_THREAD") or not own:
+    if not own:
         return None
     d = os.path.abspath(start) if start else ""
     while d and d != "/":
@@ -202,16 +183,15 @@ def fit(blocks, limit=HOOK_TEXT_LIMIT):
     return "\n".join(cur)
 
 
-def start_context(head, args):
+def start_context(head, memo, root):
     """--memo <path> <見出し> で作業メモを、--root <root> で操縦席の有効な制約・空き枠・反映していない返しを足す。"""
     blocks = [(head.rstrip("\n"), None, 0)]
-    if "--memo" in args:
-        i = args.index("--memo")
-        path, label = args[i + 1], args[i + 2]
+    if memo:
+        path, label = memo
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as fh:
                 blocks.append(("\n# 作業メモ (%s)\n%s" % (label, fh.read().rstrip()), path, 1))
-    root = cockpit_root_at(args[args.index("--root") + 1]) if "--root" in args else None
+    root = cockpit_root_at(root) if root else None
     if root:
         try:
             rules = ["- " + ruling_line(r) for r in active_rulings(rulings(root)) if r.get("kind") == "constraint"]
@@ -287,180 +267,6 @@ def notice_lines(msgs, run):
 def takeover_text(root, lead, full):
     """窓口を引き継いだ会話に出す文（switch と hook の引き継ぎで同じ）。lead は fit の塊。full なら組み直しの記録も付ける。"""
     return fit(lead + (reassembly(root, "窓口を替えたあとの組み直し") if full else []) + [(resume_request(root), None, 0)])
-
-
-def resume_request(root):
-    ids = [r["id"] for r in active_rulings(rulings(root))]
-    return "\n".join([
-        "",
-        "## 再開の確かめ（⑥。通るまで orca orchestration send / worker-start・orca-launch は止まる）",
-        "確かめは `%s resume %s` が標準入力の JSON で行う（手順は cockpit skill の references/resume.md）。照合するのは ID・許可の対象と値・却下した案・パス。JSON の形:" % (KEEPER, root),
-        '{"next": "次にやること 1〜3 文", "rulings": [守る判断の ID を全部], "permissions": [{"id", "scope", "allow"} 有効な許可・禁止を全部],'
-        ' "workers": [済んでいないタスクの worker.task_id（Orca の最初の Task の id）], "paths": [編集の途中のファイルの絶対パス]}',
-        "有効な判断の ID: %s" % ("・".join(ids) or "なし"),
-    ])
-
-
-# ---------- ⑥ 照合 ----------
-
-def rejected_hits(text, act):
-    """却下した案を、却下だと書かずに出している行。"""
-    hits = []
-    for r in act:
-        if r.get("kind") != "rejection":
-            continue
-        word = norm(r.get("rejected"))
-        for line in str(text or "").splitlines():
-            if word and word in line and not REJECT_WORDS.search(line) and r["id"] not in line:
-                hits.append((r["id"], word, norm(line)[:80]))
-                break
-    return hits
-
-
-def verify_answer(ans, rows, c, required_paths):
-    """構造化した答えを記録と操縦席に突き合わせ、食い違いの一覧を返す（空なら合格）。ID の一致だけでなく、許可の対象と値・却下した案・パスも見る。"""
-    if not isinstance(ans, dict):
-        return ["答えは JSON のオブジェクトで渡す"]
-    issues = []
-    act = active_rulings(rows)
-    live = {r["id"]: r for r in act}
-    known = {r.get("id"): r for r in rows}
-    cited = [x for x in ans.get("rulings") or [] if isinstance(x, str)]
-    perms = [p for p in ans.get("permissions") or [] if isinstance(p, dict)]
-    for x in cited + [p.get("id") for p in perms]:
-        if x not in live:
-            issues.append("%s は有効な判断ではない（%s）" % (x, "撤回・置き換え済み" if x in known else "記録に無い"))
-    for x in sorted(set(live) - set(cited) - {p.get("id") for p in perms}, key=lambda s: int(s[1:]) if s[1:].isdigit() else 0):
-        issues.append("%s（%s）が答えに無い: %s" % (x, live[x]["kind"], norm(live[x].get("text"))[:60]))
-    for p in perms:
-        r = live.get(p.get("id"))
-        if not r:
-            continue
-        if r.get("kind") != "permission":
-            issues.append("%s は許可・禁止の判断ではない（%s）" % (r["id"], r["kind"]))
-            continue
-        if p.get("allow") is not r.get("allow"):
-            issues.append("%s の値が違う: 記録は%s" % (r["id"], "許可" if r.get("allow") else "禁止"))
-        if norm(p.get("scope")) != norm(r.get("scope")):
-            issues.append("%s の対象が違う: 記録は「%s」" % (r["id"], r.get("scope")))
-    for r in act:
-        if r.get("kind") == "permission" and r["id"] in cited and r["id"] not in {p.get("id") for p in perms}:
-            issues.append("%s は許可・禁止なので permissions に対象と値を書く" % r["id"])
-    for rid, word, line in rejected_hits(ans.get("next"), act):
-        issues.append("次にやることに却下した案「%s」（%s）がある: %s" % (word, rid, line))
-    want = live_workers(c)
-    got = {w for w in ans.get("workers") or [] if isinstance(w, str)}
-    for w in sorted(w for w, names in want.items() if not names & got):
-        issues.append("続ける worker %s が答えに無い" % w)
-    for w in sorted(got - set().union(*want.values())):
-        issues.append("worker %s は操縦席の済んでいないタスクに無い" % w)
-    have = {os.path.normpath(p) for p in ans.get("paths") or [] if isinstance(p, str)}
-    for p in required_paths:
-        if os.path.normpath(p) not in have:
-            issues.append("パス %s が答えに無い（圧縮のときに編集の途中だった）" % p)
-    if not norm(ans.get("next")):
-        issues.append("next（次にやること）が空")
-    return issues
-
-
-def lint_summary(summary, rows, required_paths, memo_text):
-    """要約そのものの照合。撤回された判断の ID を生きたものとして引いていないか、却下した案を出していないか、パスを落としていないか。"""
-    issues = []
-    live = {r["id"] for r in active_rulings(rows)}
-    known = {r.get("id") for r in rows}
-    for line in str(summary or "").splitlines():
-        for x in re.findall(r"\bR\d+\b", line):
-            if x in known and x not in live and not re.search(r"撤回|置き換え|取り消", line):
-                issues.append("撤回・置き換え済みの %s を引いている: %s" % (x, norm(line)[:80]))
-    for rid, word, line in rejected_hits(summary, active_rulings(rows)):
-        issues.append("却下した案「%s」（%s）を出している: %s" % (word, rid, line))
-    for p in required_paths:
-        if p not in (summary or "") and p not in (memo_text or ""):
-            issues.append("パス %s が要約にも作業メモにも無い" % p)
-    return issues
-
-
-EDIT_TOOLS = ("Edit", "MultiEdit", "NotebookEdit")
-
-
-def is_boundary(row):
-    return row.get("type") == "system" and row.get("subtype") == "compact_boundary"
-
-
-def count_boundaries(transcript):
-    return sum(1 for row in read_jsonl(transcript) if is_boundary(row)) if transcript else 0
-
-
-def repo_relpath(p):
-    """リポジトリの root からの相対パス。リポジトリの外なら None。"""
-    d = os.path.dirname(p)
-    while d and d != "/":
-        if os.path.exists(os.path.join(d, ".git")):
-            return os.path.relpath(p, d)
-        d = os.path.dirname(d)
-    return None
-
-
-def names_path(command, p):
-    """コマンドがそのファイルをパスで挙げているか（ファイル名だけの一致は、同じ名前の別のファイルと区別できないので数えない）。"""
-    rel = repo_relpath(p)
-    return any(re.search(r"(?<![\w./-])%s(?![\w./-])" % re.escape(x), command) for x in (p, rel) if x)
-
-
-def edited_paths(transcript, boundaries_before=None):
-    """圧縮の直前の区切り（compact_boundary の間）で編集の途中だったファイル。いま有る絶対パスだけ。
-
-    Edit したものと 2 回以上 Write したものを数える。1 回 Write しただけのもの（brief）と、最後の編集のあと
-    artifact に公開できたもの（出来上がったページ）・パスを挙げて commit できたものは外す
-    （2026-11-21 の 3 回の圧縮で、再開の確かめから外れたパスはこの 3 つと、空の区切りから遡ったものだけだった）。
-    boundaries_before は PreCompact の時点の区切りの数。"""
-    segments, cur, talked, seen = [], [], False, set()
-    for row in read_jsonl(transcript) if transcript else []:
-        if is_boundary(row):
-            segments.append((cur, talked))
-            cur, talked = [], False
-            continue
-        talked = talked or row.get("type") == "assistant"
-        msg = row.get("message") or {}
-        for c in msg.get("content") or [] if isinstance(msg, dict) and isinstance(msg.get("content"), list) else []:
-            if isinstance(c, dict) and c.get("type") == "tool_result":
-                cur.append(("result", c.get("tool_use_id"), not c.get("is_error"), None))
-            if not (isinstance(c, dict) and c.get("type") == "tool_use"):
-                continue
-            # 会話の記録は同じ tool_use を 2 行に書くことがある
-            if c.get("id"):
-                if c["id"] in seen:
-                    continue
-                seen.add(c["id"])
-            i = c.get("input") or {}
-            p = i.get("file_path") or i.get("notebook_path")
-            if c.get("name") == "Bash" and isinstance(i.get("command"), str):
-                cur.append(("Bash", c.get("id"), None, i["command"]))
-            elif isinstance(p, str) and p.startswith("/"):
-                cur.append((c.get("name"), c.get("id"), p, i.get("action")))
-    segments.append((cur, talked))
-    # 今回の区切りがもう書かれていれば、その手前が今回の区切り。手前で何も編集していなければ空のまま返す（もっと前の区切りまで遡らない）。
-    # PreCompact の数が無いときは、区切りのあとにモデルが話していない（要約だけ）ことで見分ける
-    written = len(segments) - 1 > boundaries_before if boundaries_before is not None else not segments[-1][1]
-    if len(segments) > 1 and written:
-        segments.pop()
-    edits, writes, last, finished, pending = {}, {}, {}, {}, {}
-    for n, (name, uid, p, arg) in enumerate(segments[-1][0]):
-        if name == "result":
-            # 公開と commit は、成功の結果が返ってから済んだとみなす（pre-commit で落ちた commit は済んでいない）
-            done, at = pending.pop(uid, ([], 0))
-            if p:  # 結果の行では 3 つ目が成功したか
-                finished.update({q: at for q in done})
-        elif name == "Artifact" and arg in (None, "publish"):
-            pending[uid] = ([p], n)
-        elif name == "Bash" and "git commit" in arg:
-            # パスを挙げた commit だけを見る（git add -A のようにパスの無い commit は見分けない）
-            pending[uid] = ([q for q in last if names_path(arg, q)], n)
-        elif name in EDIT_TOOLS or name == "Write":
-            count = edits if name in EDIT_TOOLS else writes
-            count[p] = count.get(p, 0) + 1
-            last[p] = n
-    return [p for p in last if (edits.get(p) or writes.get(p, 0) >= 2) and finished.get(p, -1) < last[p] and os.path.exists(p)]
 
 
 # ---------- ⑦ 引き継ぎ ----------
@@ -798,21 +604,6 @@ def on_posttool(root, inp):
 
 # ---------- 帳簿を書く道具に限る（操縦席 版 3） ----------
 
-def ledger_guard(dot_orca):
-    """帳簿の直書きを止める hook と未仕分けの Stop の入り切り。agent-harness の窓・書く道具が入り、
-    帳簿を migrate-v3 で移したあとに窓口が settings.json の env で 1 にする（設計 6 章の 7 の ⑤）。
-    設定は全案件に共通なので、版 3 の帳簿（intake の欄がある）だけに効かせる。cockpit-write init で作った案件には
-    移し替えの控え（cockpit.v2.json）が無いので、控えでは見分けない（R195）。periodic-reminder.sh も `ledger-guard` でこれを呼ぶ。"""
-    if os.environ.get("COCKPIT_LEDGER_GUARD") != "1":
-        return False
-    try:
-        with open(os.path.join(dot_orca, "cockpit.json"), encoding="utf-8") as fh:
-            ledger = json.load(fh)
-    except (OSError, ValueError):
-        return False
-    return isinstance(ledger, dict) and "intake" in ledger
-
-
 WRITE_TOOLS = ("Write", "Edit", "MultiEdit")
 LEDGER_DENY = ("操縦席の帳簿（.orca/cockpit.json）は Write・Edit で書かない。型・参照・rev・仕分けを検査する書く道具 cockpit-write で、"
                "変えるカード・タスク・依頼・intake・applied_ops を id 単位で渡す（cockpit skill の references/schema.md「書く道具」）。"
@@ -838,121 +629,44 @@ def deny_ledger_write(inp):
     return True
 
 
-def unsorted_utterances(report):
-    """state.ts の checks.unsorted（仕分けていない発言の id）。読めなければ空（ターンの終わりを止めない）。"""
-    got = (report.get("checks") or {}).get("unsorted") or []
-    return [x.get("id") if isinstance(x, dict) else x for x in got if isinstance(x, (str, dict))] if isinstance(got, list) else []
+def on_card_prompt(root, card_id, inp):
+    on_thread_prompt(root, inp, "card", card_id, card_id)
 
 
-def tidy_reason(keep, pending):
-    """窓の整理・棚卸しの指示（state.ts の checks.unapplied_tidy）を、報告を書かずに残したままターンを終えないための差し戻し（t163）。
+def on_ask_prompt(root, ask_id, inp):
+    bound = ask_binding(root, ask_id)
+    on_thread_prompt(root, inp, "ask", ask_id, bound.get("カード"), bound.get("仕事"))
 
-    aoba で、合図は届いて読まれたのに、圧縮・別の依頼・許可待ちのあいだに後回しになり、窓に「実行中」のまま 9 件たまった。
-    同じ指示の組には TIDY_NUDGE_SEC に 1 回だけ返す（subagent を待つあいだの知らせのターンで毎回止めない）。新しい指示が増えたらすぐ返す。
-    pending は state.ts の checks.unapplied_tidy。None は読めなかったときで、何も返さず印も消さない。"""
-    if pending is None:
+
+HOOKS = {
+    "main": {"UserPromptSubmit": on_prompt, "PreCompact": on_precompact, "PostCompact": on_postcompact,
+             "SessionStart": on_session_start, "PreToolUse": on_pretool, "PostToolUse": on_posttool, "Stop": on_stop},
+    "bare": {"UserPromptSubmit": on_bare_prompt},
+    "card": {"UserPromptSubmit": on_card_prompt},
+    "ask": {"UserPromptSubmit": on_ask_prompt, "Stop": on_ask_stop,
+            "SessionStart": lambda root, ask_id, inp: on_ask_session_start(root, ask_id, inp, fit)},
+}
+
+
+def conversation(inp):
+    """(会話の種類, root, 相談・質問の id)。壊れた結び先や顧客の相談、worker は窓口として扱わない。"""
+    cwd = inp.get("cwd") or os.getcwd()
+    card = os.environ.get("CONSULT_CARD") or chat_card(cwd, inp)
+    if card:
+        return "card", *thread_target(card, CARD_ID)
+    ask = os.environ.get("CONSULT_ASK")
+    if ask:
+        return "ask", *thread_target(ask, ASK_ID)
+    if os.environ.get("CONSULT_THREAD"):
         return None
-    ops = [n for n in pending if isinstance(n, int)]
-    if not ops:
-        keep.pop("tidy_nudge", None)
-        return None
-    last = keep.get("tidy_nudge") or {}
-    if set(ops) <= set(last.get("ops") or []) and time.time() - (last.get("clock") or 0) < TIDY_NUDGE_SEC:
-        return None
-    keep["tidy_nudge"] = {"ops": ops, "clock": time.time()}
-    return ("窓の整理・棚卸しの指示 op %s が反映待ち（窓に「反映待ち」と出ている）。cockpit skill の references/tidy.md で実行し、"
-            "結果の報告のカード（tidy_ops に番号）を cockpit-write で書く（書けば反映済みになり、窓の一覧から消える）。"
-            "subagent などを待っている途中なら、何を待っているかを一言書いて終える" % "・".join(str(n) for n in ops))
-
-
-def english_reply(msg):
-    """地の文が英語主体なら (日本語の字数, 英単語の数)、そうでなければ None。コード・URL・パス・識別子・オプション・引用は数えない。"""
-    prose = NON_PROSE.sub(" ", msg or "")
-    prose = NON_PROSE_TOKEN.sub(" ", prose)
-    ja, words = len(JA_CHAR.findall(prose)), len(EN_WORD.findall(prose))
-    return (ja, words) if words >= EN_MIN_WORDS and ja * 2 < words else None
-
-
-def on_stop(root, inp):
-    session = inp.get("session_id") or ""
-    keep = load_keep(root)
-    reasons = []
-    # 「返事は日本語」は他の Stop の差し戻しのあとの返事にも効かせるので、stop_hook_active を見ずにターンに 1 回だけ止める
-    mine = (keep.get("turns") or {}).get(session)
-    en = english_reply(inp.get("last_assistant_message"))
-    if en and mine is not None and not mine.get("ja_nudged"):
-        mine["ja_nudged"] = True
-        reasons.append("【返事】最後の返事が英語主体（日本語 %d 字・英単語 %d 語。コード・パス・コマンドは数えない）。深田さんへの返事は、作業の合間の説明・"
-                       "subagent や担当の報告の中継を含めて日本語で書く。同じ内容を日本語で書き直して終える" % en)
-    if not inp.get("stop_hook_active"):
-        reasons += ["【記録】" + r for r in record_reasons(root, keep, session)]
-    save_keep(root, keep)
-    if reasons:
-        out({"decision": "block", "reason": "\n".join(reasons) + "\nこれを済ませてから終える"})
-
-
-def record_reasons(root, keep, session):
-    """判断の書き漏れ・作業メモ・再開の確かめ・未仕分け。ターンに 1 回だけ（nudged）。"""
-    mine = (keep.get("turns") or {}).get(session)
-    if mine is None and keep.get("turn_at"):
-        # セッションごとに持つ前の hook が受けた発言のターン（入れ替えた直後の 1 ターン）
-        mine = {"at": keep["turn_at"], "clock": keep.get("turn_clock"), "nudged": keep.get("stop_nudged") == keep["turn_at"]}
-    mine = mine or {}
-    turn_at = mine.get("at")
-    if not turn_at or mine.get("nudged"):
-        return []
-    turn = mine.get("clock") or 0
-    reasons = []
-    v = keep.get("verify") or {}
-    if v.get("pending") and v.get("session") == session:
-        reasons.append("圧縮のあとの再開の確かめをまだ通っていない。cockpit skill の「圧縮のあと」の JSON を compaction-keep.py resume に渡す")
-    rows = rulings(root)
-    wrote = mtime(path_of(root, "rulings.jsonl")) >= turn
-    c = cockpit(root)
-    since = keep.setdefault("since", turn_at)
-    noted = {r.get("dec") for r in rows if r.get("dec")}
-    missing = [x.get("id") for x in done_decisions(c) if (ts(x.get("resolved_at")) or 0) >= (ts(since) or 0) and x.get("id") not in noted]
-    if missing:
-        reasons.append("操縦席で決まったカード %s が判断の記録に無い。決定・制約・許可・却下した案を compaction-keep.py rule で書く（残す判断が無いなら kind: none で dec にカードの id を書く）" % "・".join(missing))
-    last = next((u for u in reversed(utterances(root)) if u.get("session") == session), None)
-    hit = PERMISSION_WORDS.search(last.get("prompt", "")) if last and (ts(last.get("at")) or 0) >= (ts(turn_at) or 0) else None
-    if hit and not wrote:
-        reasons.append("このターンの深田さんの発言に許可・禁止・撤回らしい言い回し（「%s」）がある。判断なら compaction-keep.py rule で原文付きで書く（撤回は supersedes で置き換える）。違うならそう一言書いて終える" % hit.group(0))
-    guard = ledger_guard(os.path.join(root, ".orca"))
-    # state.ts は 1〜2 秒かかるので、未仕分けを見るときか、反映していない整理・棚卸しの指示がありうるときだけ呼ぶ（どれが残るかは state.ts が決める）
-    applied = set(c.get("applied_ops") or [])
-    try:
-        with open(os.path.join(root, ".orca", "cockpit.user.json"), encoding="utf-8") as fh:
-            log = json.load(fh).get("ops") or []
-        maybe_tidy = any(isinstance(o, dict) and o.get("type") == "tidy" and o.get("op_id") not in applied for o in log)
-    except FileNotFoundError:
-        maybe_tidy = False
-    except (OSError, ValueError, AttributeError):
-        maybe_tidy = None  # 読めない回は分からない
-    report = (state_report(root) if guard or maybe_tidy else None) or {}
-    # 反映していない tidy が操作のログに無ければ空と分かる。ログか state.ts を読めなかったときは分からないので、差し戻しの印を残す
-    pending = (report.get("checks") or {}).get("unapplied_tidy")
-    tidy = tidy_reason(keep, [] if maybe_tidy is False else pending if maybe_tidy and isinstance(pending, list) else None)
-    if tidy:
-        reasons.append(tidy)
-    loose = unsorted_utterances(report) if guard else []
-    if loose:
-        reasons.append("仕分けていない深田さんの発言がある（%s）。発言ごとに、新しい依頼（requests に utterances で結ぶ）・既存の依頼への追記か返答・依頼でない（intake.none）を"
-                       "cockpit-write で書き、intake.through を進める（cockpit skill の references/schema.md「依頼の帳簿」）" % "・".join(str(x) for x in loose[:10]))
-    # 作業メモの古さでは止めない（R184。帳簿を書くたびに差し戻すと、窓口の会話が事務で埋まる）。作業メモは節目と圧縮の前に書く
-    memo = mtime(path_of(root, "state.md"))
-    size = os.path.getsize(path_of(root, "state.md")) if memo else 0
-    if size > MEMO_LIMIT:
-        reasons.append("作業メモ .orca/cockpit/state.md が %.1fKB あり、目安の 1〜2k トークン（%dKB）を超えている。済んだ時刻つきの行を .orca/cockpit/state.history.md へ移し、"
-                       "state.md は Compact instructions の見出しで今の状態だけにする（cockpit skill の「メインの作業メモ」）" % (size / 1024, MEMO_LIMIT // 1024))
-    if reasons:
-        mine["nudged"] = True
-        keep.setdefault("turns", {})[session] = mine
-    return reasons
-
-
-HOOKS = {"UserPromptSubmit": on_prompt, "PreCompact": on_precompact, "PostCompact": on_postcompact,
-         "SessionStart": on_session_start, "PreToolUse": on_pretool, "PostToolUse": on_posttool, "Stop": on_stop}
+    root = cockpit_root_at(cwd)
+    if root:
+        return "main", root, None
+    if inp.get("hook_event_name") == "UserPromptSubmit":
+        root = orca_main_root(cwd)
+        if root:
+            return "bare", root, None
+    return None
 
 
 def hook():
@@ -962,230 +676,266 @@ def hook():
         return
     if not isinstance(inp, dict) or deny_ledger_write(inp):
         return
-    event = inp.get("hook_event_name")
+    kind = None
     try:
-        chat = None if os.environ.get("CONSULT_CARD") else chat_card(inp.get("cwd") or os.getcwd(), inp)
-    except OSError as e:
+        target = conversation(inp)
+        if not target:
+            return
+        kind, root, tid = target
+        event = inp.get("hook_event_name")
+        fn = HOOKS[kind].get(event)
+        if not root or not fn:
+            return
+        if tid:
+            fn(root, tid, inp)
+        elif event == "UserPromptSubmit":
+            # 発言の記録は自分でロックする（引き継ぎで新しいチャットを起こす間は外す）。
+            fn(root, inp)
+        else:
+            with locked(root):
+                fn(root, inp)
+    except (OSError, ValueError) as e:
+        # 質問では、結び先が無くなり文脈を作れない場合も知らせるだけにする。
+        if isinstance(e, ValueError) and kind != "ask":
+            raise
+        # 記録に失敗しても、プロンプトと作業は止めない
         print("compaction-keep: %s" % e, file=sys.stderr)
-        return
-    if chat:
-        os.environ.update(CONSULT_THREAD="1", CONSULT_CARD=chat)
-    if os.environ.get("CONSULT_CARD"):
-        # カードの相談は発言の記録と流し込みだけ。圧縮・再開の確かめ・Stop の促しはメインのもの
-        root, card_id = consult_card_env()
-        if root and event == "UserPromptSubmit":
-            try:
-                on_thread_prompt(root, inp, "card", card_id, card_id)
-            except OSError as e:
-                print("compaction-keep: %s" % e, file=sys.stderr)
-        return
-    if os.environ.get("CONSULT_ASK"):
-        # 質問の相手は、発言と答えの控え・返しの保存と知らせ・判断の流し込みだけ（設計 11 章）
-        root, ask_id = consult_ask_env()
-        try:
-            if root and event == "UserPromptSubmit":
-                bound = ask_binding(root, ask_id)
-                on_thread_prompt(root, inp, "ask", ask_id, bound.get("カード"), bound.get("仕事"))
-            elif root and event == "Stop":
-                on_ask_stop(root, ask_id, inp)
-            elif root and event == "SessionStart":
-                on_ask_session_start(root, ask_id, inp, fit)
-        except (OSError, ValueError) as e:
-            print("compaction-keep: %s" % e, file=sys.stderr)
-        return
-    cwd = inp.get("cwd") or os.getcwd()
-    root = find_cockpit_root(cwd)
-    if not root and event == "UserPromptSubmit":
-        bare = orca_main_root(cwd)
-        try:
-            if bare:
-                on_bare_prompt(bare, inp)
-        except OSError as e:
-            print("compaction-keep: %s" % e, file=sys.stderr)
-        return
-    fn = HOOKS.get(event)
-    if root and fn:
-        try:
-            if fn is on_prompt:
-                fn(root, inp)  # 引き継ぎで新しいチャットを起こす間はロックを外すので、自分で取る（Run の照合と引き継ぎもその中）
-            else:
-                with locked(root):
-                    fn(root, inp)
-        except OSError as e:
-            # 記録に失敗しても、プロンプトと作業は止めない
-            print("compaction-keep: %s" % e, file=sys.stderr)
 
 
 # ---------- 道具 ----------
 
-def tool(argv):
-    cmd, rest = argv[0], [a for a in argv[1:] if a != "--json"]
-    if cmd == "consult-marks":
-        out({"notice": NOTICE_PREFIX, "chat": CHAT_MARK, "question": ASK_QUESTION_HEAD,
-             "card_id": CARD_ID.pattern, "ask_id": ASK_ID.pattern})
-        return
-    if cmd == "relay":
+def cmd_consult_marks(args):
+    out({"notice": NOTICE_PREFIX, "chat": CHAT_MARK, "question": ASK_QUESTION_HEAD,
+         "card_id": CARD_ID.pattern, "ask_id": ASK_ID.pattern})
+
+
+def cmd_relay(args):
+    try:
+        inp = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        inp = {}
+    sys.exit(0 if isinstance(inp, dict) and is_relay(inp.get("prompt")) else 1)
+
+
+def cmd_ledger_guard(args):
+    # periodic-reminder.sh が未仕分けの発言を出すかを、この hook と同じ判定で決める。
+    sys.exit(0 if ledger_guard(os.path.join(args.root, ".orca")) else 1)
+
+
+def cmd_start_context(args):
+    print(start_context(sys.stdin.read(), args.memo, args.root))
+
+
+def cmd_register_chat(args):
+    if not CARD_ID.fullmatch(args.card) or not args.session:
+        sys.exit("compaction-keep: register-chat <root> <カード id> <会話 id>")
+    try:
+        register_chat(args.root, args.card, args.session)
+    except OSError as e:
+        sys.exit("compaction-keep: チャットを登録できなかった: %s" % e)
+
+
+def cmd_ask_binding(args):
+    if not ASK_ID.fullmatch(args.ask):
+        sys.exit("compaction-keep: ask-binding <root> <質問 id（ask3）>")
+    out(ask_binding(args.root, args.ask))
+
+
+def print_rulings(rows):
+    print("\n".join("- " + ruling_line(r) for r in rows) or "- なし")
+
+
+def cmd_consult_context(args):
+    root, card_id = args.root, args.card
+    if not CARD_ID.fullmatch(card_id):
+        sys.exit("compaction-keep: consult-context <root> <カード id> [--since R<n> [--return <return_id>]]")
+    if args.since is None:
         try:
-            inp = json.loads(sys.stdin.read() or "{}")
-        except ValueError:
-            inp = {}
-        sys.exit(0 if isinstance(inp, dict) and is_relay(inp.get("prompt")) else 1)
-    if cmd == "ledger-guard":
-        # periodic-reminder.sh が未仕分けの発言を出すかを、この hook と同じ判定で決める（0 で効く、1 で効かない）
-        sys.exit(0 if rest and ledger_guard(os.path.join(rest[0], ".orca")) else 1)
-    if cmd == "start-context":
-        print(start_context(sys.stdin.read(), rest))
-        return
-    thread = "compaction-keep: 相談スレッドは判断の記録を書かない。決まったことは窓口に返す（役割の「窓口に返す」）"
-    if cmd in ("rule", "resume", "switch") and (os.environ.get("CONSULT_THREAD") or chat_card(os.getcwd())):
-        sys.exit(thread)
-    since, own, agent = None, None, "claude"
-    if "--agent" in rest:
-        i = rest.index("--agent")
-        agent, rest = (rest[i + 1] if i + 1 < len(rest) else ""), rest[:i] + rest[i + 2:]
-        if agent not in AGENTS:
-            sys.exit("compaction-keep: --agent には %s を渡す" % "・".join(AGENTS))
-    if "--return" in rest:
-        i = rest.index("--return")
-        own, rest = (rest[i + 1] if i + 1 < len(rest) else ""), rest[:i] + rest[i + 2:]
-        if not RETURN_ID.fullmatch(own):
-            sys.exit("compaction-keep: --return には return_id（d21-1）を渡す")
-    if "--since" in rest:
-        i = rest.index("--since")
-        m = re.fullmatch(r"R?(\d+)", rest[i + 1] if i + 1 < len(rest) else "")
-        if not m:
-            sys.exit("compaction-keep: --since には判断の id（R80）を渡す")
-        since, rest = int(m.group(1)), rest[:i] + rest[i + 2:]
-    root = cockpit_root_at(rest[0] if rest else os.getcwd())
-    if not root:
-        sys.exit("compaction-keep: 操縦席（.orca/cockpit.json）が見つからない")
-    if cmd in ("rule", "resume", "switch") and chat_card(root):
-        sys.exit(thread)
-    session = os.environ.get("CLAUDE_SESSION_ID") or ""
-    if cmd == "register-chat":
-        if len(rest) != 3 or not CARD_ID.fullmatch(rest[1]) or not rest[2]:
-            sys.exit("compaction-keep: register-chat <root> <カード id> <会話 id>")
-        try:
-            register_chat(root, rest[1], rest[2])
-        except OSError as e:
-            sys.exit("compaction-keep: チャットを登録できなかった: %s" % e)
-        return
-    if cmd == "ask-binding":
-        if len(rest) != 2 or not ASK_ID.fullmatch(rest[1]):
-            sys.exit("compaction-keep: ask-binding <root> <質問 id（ask3）>")
-        out(ask_binding(root, rest[1]))
-        return
-    if cmd == "consult-context":
-        if len(rest) < 2 or not CARD_ID.fullmatch(rest[1]):
-            sys.exit("compaction-keep: consult-context <root> <カード id> [--since R<n> [--return <return_id>]]")
-        card = find_card(root, rest[1])
-        if card is None:
-            sys.exit("compaction-keep: カード %s が帳簿に無い" % rest[1])
-        if since is None:
-            print(consult_context(root, rest[1]))
-        else:
-            stream, tasks, _ = consult_scope(root, card)
-            # 反映の途中で止まった窓口が、自分の書いた行を「増えた判断」と数えて自分の返しを保留にしないよう、その返しの行は除く
-            new = [r for r in related_rulings(rulings(root), rest[1], stream, tasks, since) if not own or r.get("from_return") != own]
-            print("\n".join("- " + ruling_line(r) for r in new) or "- なし")
-        return
-    if cmd == "consult-return":
-        if len(rest) < 2 or not CARD_ID.fullmatch(rest[1]):
-            sys.exit("compaction-keep: consult-return <root> <カード id> < 返しの JSON")
-        if find_card(root, rest[1]) is None:
-            sys.exit("compaction-keep: カード %s が帳簿に無い" % rest[1])
-        try:
-            data = json.loads(sys.stdin.read())
-        except ValueError as e:
-            sys.exit("compaction-keep: 返しの JSON を読めない: %s" % e)
-        if not isinstance(data, dict):
-            sys.exit("compaction-keep: 返しは JSON のオブジェクト 1 つ")
-        ret, err = check_return(data, rest[1], False, read_json(os.path.join(root, ".orca", "cockpit.user.json"), {}).get("ops"))
-        if err:
-            sys.exit("compaction-keep: 返しを保存しなかった: %s" % err)
-        try:
-            row, added = save_return(root, rest[1], ret, False, session=session)
-        except OSError as e:
-            sys.exit("compaction-keep: 返しを保存できなかった: %s" % e)
-        if not added:
-            print("compaction-keep: 同じ%sの返し %s が保存済みなので、新しい番号を付けずに送り直す" % (
-                "差し戻し（replaces %s）" % ret["replaces"] if ret.get("replaces") else "op" if ret.get("op") is not None else "中身", row["return_id"]), file=sys.stderr)
-        print("return_id %s" % row["return_id"])
-        mid, why = notify_main(root, rest[1], row, False)
-        print("message %s" % mid if mid else "送った（message の id は読めなかった）" if not why else "送れなかった: %s" % why)
-        return
-    if cmd == "ask-context":
-        if len(rest) < 2 or not ASK_ID.fullmatch(rest[1]):
-            sys.exit("compaction-keep: ask-context <root> <質問 id（ask3）> [--since R<n> [--return <return_id>]]")
-        try:
-            print(ask_context(root, rest[1]) if since is None else
-                  "\n".join("- " + ruling_line(r) for r in ask_since(root, rest[1], since, own)) or "- なし")
+            print(consult_context(root, card_id))
         except ValueError as e:
             sys.exit("compaction-keep: %s" % e)
         return
-    if cmd == "unreflected":
-        try:
-            report = returns_report(root, files=True)
-        except OSError as e:
-            sys.exit("compaction-keep: 返しの記録を読めない: %s" % e)
-        left = unreflected_returns(report)
-        if left is None:
-            sys.exit("compaction-keep: state.ts を読めない（理由は node %s %s --files の出力にある）" % (cockpit_state_path(), root))
-        if "--json" in argv:
-            print(json.dumps(left, ensure_ascii=False))
-        else:
-            print("\n".join(unreflected_lines(root, report)).strip())
-        return
-    if cmd == "rulings":
-        kind = rest[1] if len(rest) > 1 else None
-        for r in active_rulings(rulings(root)):
-            if kind is None or r.get("kind") == kind:
-                print(ruling_line(r))
-        return
-    if cmd == "switch":
-        text, err = switch(root, agent, takeover_text)
-        if text:
-            print(text)
-        if err:
-            sys.exit("compaction-keep switch: " + err)
-        return
-    if cmd == "slots":
-        print("\n".join(slot_lines(root, state_report(root))).strip())
-        return
+    card = find_card(root, card_id)
+    if card is None:
+        sys.exit("compaction-keep: カード %s が帳簿に無い" % card_id)
+    stream, tasks, _ = consult_scope(root, card)
+    # 反映中の返しから窓口自身が書いた判断は「増えた判断」に数えない。
+    new = related_since(rulings(root), card_id, stream, tasks, args.since)
+    print_rulings(r for r in new if not args.own or r.get("from_return") != args.own)
+
+
+def read_input(error="JSON を読めない"):
     try:
-        data = json.loads(sys.stdin.read())
+        return json.loads(sys.stdin.read())
     except ValueError as e:
-        sys.exit("compaction-keep: JSON を読めない: %s" % e)
-    if cmd == "rule":
-        try:
-            with locked(root):
-                row, added = add_ruling(root, data, session)
-        except ValueError as e:
-            sys.exit("compaction-keep rule: %s" % e)
-        head = "記録しました" if added else "同じ返しの同じ判断が記録済みのため足していません"
-        print("%s: %s" % (head, ruling_line(row)) if row["kind"] in BINDING else "%s: %s %s" % (head, row["id"], row["kind"]))
-        return
-    if cmd == "resume":
-        with locked(root):
-            keep = load_keep(root)
-            v = keep.get("verify") or {}
-            issues = verify_answer(data, rulings(root), cockpit(root), v.get("required_paths") or [])
-            failures = 0 if not issues else v.get("failures", 0) + 1
-            keep["verify"] = {**v, "pending": bool(issues), "failures": failures, "last": iso()}
-            if failures >= 2:
-                keep["handoff_due"] = "圧縮のあとの照合が 2 回続けて合わなかった"
-            save_keep(root, keep)
-        append_jsonl(path_of(root, "compactions.jsonl"), {"type": "resume", "at": iso(), "session": v.get("session"), "ok": not issues, "issues": issues, "failures": failures})
-        if not issues:
-            print("照合を通りました。worker への指示を再開できます")
-            return
-        print("照合が合いません（%d 回目）。記録（compaction-keep.py rulings）・操縦席・作業メモを読み直して出し直す:" % failures)
-        for i in issues:
-            print("- " + i)
-        if failures >= 2:
-            print("2 回続けて合わないため、その日の最初の発言の前に新しいチャットへ引き継ぎます（それまではこのチャットで、読み直してから進める）")
-        sys.exit(1)
-    sys.exit("compaction-keep: 知らないコマンド %s（rule / rulings / slots / relay / resume / switch / consult-marks / register-chat / consult-context / consult-return / ask-binding / ask-context / unreflected）" % cmd)
+        sys.exit("compaction-keep: %s: %s" % (error, e))
+
+
+def cmd_consult_return(args):
+    root, card_id = args.root, args.card
+    if not CARD_ID.fullmatch(card_id):
+        sys.exit("compaction-keep: consult-return <root> <カード id> < 返しの JSON")
+    if find_card(root, card_id) is None:
+        sys.exit("compaction-keep: カード %s が帳簿に無い" % card_id)
+    data = read_input("返しの JSON を読めない")
+    if not isinstance(data, dict):
+        sys.exit("compaction-keep: 返しは JSON のオブジェクト 1 つ")
+    ret, err = check_return(data, card_id, False, read_json(os.path.join(root, ".orca", "cockpit.user.json"), {}).get("ops"))
+    if err:
+        sys.exit("compaction-keep: 返しを保存しなかった: %s" % err)
+    try:
+        row, added = save_return(root, card_id, ret, False, session=os.environ.get("CLAUDE_SESSION_ID") or "")
+    except OSError as e:
+        sys.exit("compaction-keep: 返しを保存できなかった: %s" % e)
+    if not added:
+        print("compaction-keep: 同じ%sの返し %s が保存済みなので、新しい番号を付けずに送り直す" % (
+            "差し戻し（replaces %s）" % ret["replaces"] if ret.get("replaces") else "op" if ret.get("op") is not None else "中身", row["return_id"]), file=sys.stderr)
+    print("return_id %s" % row["return_id"])
+    mid, why = notify_main(root, card_id, row, False)
+    print("message %s" % mid if mid else "送った（message の id は読めなかった）" if not why else "送れなかった: %s" % why)
+
+
+def cmd_ask_context(args):
+    if not ASK_ID.fullmatch(args.ask):
+        sys.exit("compaction-keep: ask-context <root> <質問 id（ask3）> [--since R<n> [--return <return_id>]]")
+    try:
+        if args.since is None:
+            print(ask_context(args.root, args.ask))
+        else:
+            print_rulings(ask_since(args.root, args.ask, args.since, args.own))
+    except ValueError as e:
+        sys.exit("compaction-keep: %s" % e)
+
+
+def cmd_unreflected(args):
+    try:
+        report = returns_report(args.root, files=True)
+    except OSError as e:
+        sys.exit("compaction-keep: 返しの記録を読めない: %s" % e)
+    left = unreflected_returns(report)
+    if left is None:
+        sys.exit("compaction-keep: state.ts を読めない（理由は node %s %s --files の出力にある）" % (cockpit_state_path(), args.root))
+    if args.json:
+        out(left)
+    else:
+        print("\n".join(unreflected_lines(args.root, report)).strip())
+
+
+def cmd_rulings(args):
+    for r in active_rulings(rulings(args.root)):
+        if args.kind is None or r.get("kind") == args.kind:
+            print(ruling_line(r))
+
+
+def cmd_switch(args):
+    text, err = switch(args.root, args.agent, takeover_text)
+    if text:
+        print(text)
+    if err:
+        sys.exit("compaction-keep switch: " + err)
+
+
+def cmd_slots(args):
+    print("\n".join(slot_lines(args.root, state_report(args.root))).strip())
+
+
+def cmd_rule(args):
+    data = read_input()
+    try:
+        with locked(args.root):
+            row, added = add_ruling(args.root, data, os.environ.get("CLAUDE_SESSION_ID") or "")
+    except ValueError as e:
+        sys.exit("compaction-keep rule: %s" % e)
+    head = "記録しました" if added else "同じ返しの同じ判断が記録済みのため足していません"
+    print("%s: %s" % (head, ruling_line(row)) if row["kind"] in BINDING else "%s: %s %s" % (head, row["id"], row["kind"]))
+
+
+def cmd_resume(args):
+    resume(args.root, read_input())
+
+
+class ToolParser(argparse.ArgumentParser):
+    def error(self, message):
+        # 引数の誤りも従来の道具と同じく標準エラーと exit 1 で返す。
+        sys.exit("compaction-keep: %s" % message)
+
+
+def agent_name(value):
+    if value not in AGENTS:
+        sys.exit("compaction-keep: --agent には %s を渡す" % "・".join(AGENTS))
+    return value
+
+
+def return_id(value):
+    if not RETURN_ID.fullmatch(value):
+        sys.exit("compaction-keep: --return には return_id（d21-1）を渡す")
+    return value
+
+
+def since_number(value):
+    m = re.fullmatch(r"R?(\d+)", value)
+    if not m:
+        sys.exit("compaction-keep: --since には判断の id（R80）を渡す")
+    return int(m.group(1))
+
+
+def tool_parser():
+    parser = ToolParser(prog="compaction-keep.py", add_help=False, allow_abbrev=False)
+    commands = parser.add_subparsers(required=True)
+
+    def command(name, fn):
+        cmd = commands.add_parser(name, add_help=False, allow_abbrev=False)
+        cmd.set_defaults(run=fn, cockpit=False, main_only=False)
+        return cmd
+
+    def workspace(name, fn, *, required=False, main_only=False):
+        cmd = command(name, fn)
+        cmd.add_argument("root", nargs=None if required else "?")
+        cmd.set_defaults(cockpit=True, main_only=main_only)
+        return cmd
+
+    command("relay", cmd_relay)
+    command("consult-marks", cmd_consult_marks)
+    command("ledger-guard", cmd_ledger_guard).add_argument("root")
+    start = command("start-context", cmd_start_context)
+    start.add_argument("--memo", nargs=2, metavar=("PATH", "LABEL"))
+    start.add_argument("--root")
+
+    workspace("rule", cmd_rule, main_only=True)
+    workspace("resume", cmd_resume, main_only=True)
+    workspace("switch", cmd_switch, main_only=True).add_argument("--agent", type=agent_name, default="claude")
+    workspace("slots", cmd_slots)
+    workspace("rulings", cmd_rulings).add_argument("kind", nargs="?")
+    workspace("unreflected", cmd_unreflected).add_argument("--json", action="store_true")
+
+    chat = workspace("register-chat", cmd_register_chat, required=True)
+    chat.add_argument("card")
+    chat.add_argument("session")
+    workspace("ask-binding", cmd_ask_binding, required=True).add_argument("ask")
+    workspace("consult-return", cmd_consult_return, required=True).add_argument("card")
+    for name, fn, target in (("consult-context", cmd_consult_context, "card"), ("ask-context", cmd_ask_context, "ask")):
+        context = workspace(name, fn, required=True)
+        context.add_argument(target)
+        context.add_argument("--since", type=since_number)
+        context.add_argument("--return", dest="own", type=return_id)
+    return parser
+
+
+def tool(argv):
+    parser = tool_parser()
+    args = parser.parse_args(argv)
+    if getattr(args, "own", None) and args.since is None:
+        parser.error("--return は --since と一緒に渡す")
+    thread = "compaction-keep: 相談スレッドは判断の記録を書かない。決まったことは窓口に返す（役割の「窓口に返す」）"
+    if args.main_only and (os.environ.get("CONSULT_THREAD") or chat_card(os.getcwd())):
+        sys.exit(thread)
+    if args.cockpit:
+        args.root = cockpit_root_at(args.root if args.root is not None else os.getcwd())
+        if not args.root:
+            sys.exit("compaction-keep: 操縦席（.orca/cockpit.json）が見つからない")
+        if args.main_only and chat_card(args.root):
+            sys.exit(thread)
+    args.run(args)
 
 
 if __name__ == "__main__":

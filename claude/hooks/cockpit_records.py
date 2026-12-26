@@ -306,6 +306,21 @@ def append_notice(root, row):
 
 # ---------- 操縦席の読み取り（書かない） ----------
 
+def ledger_guard(dot_orca):
+    """帳簿の直書きを止める hook と未仕分けの Stop の入り切り。agent-harness の窓・書く道具が入り、
+    帳簿を migrate-v3 で移したあとに窓口が settings.json の env で 1 にする（設計 6 章の 7 の ⑤）。
+    設定は全案件に共通なので、版 3 の帳簿（intake の欄がある）だけに効かせる。cockpit-write init で作った案件には
+    移し替えの控え（cockpit.v2.json）が無いので、控えでは見分けない（R195）。periodic-reminder.sh も `ledger-guard` でこれを呼ぶ。"""
+    if os.environ.get("COCKPIT_LEDGER_GUARD") != "1":
+        return False
+    try:
+        with open(os.path.join(dot_orca, "cockpit.json"), encoding="utf-8") as fh:
+            ledger = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    return isinstance(ledger, dict) and "intake" in ledger
+
+
 def cards(c):
     """形の版 2 のカード。版 1（items）は読まない（窓と state.ts も版 2 だけを読む）。"""
     if not isinstance(c, dict) or c.get("version") != 2:

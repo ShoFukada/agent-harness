@@ -62,11 +62,8 @@ def touches_card(card_id, stream, tasks):
                           or (named and named.search("%s %s" % (r.get("text") or "", r.get("dec") or ""))))
 
 
-def related_rulings(rows, card_id, stream, tasks, since=None):
-    """カードの相談に関係する判断。相談を立てるとき・毎回の発言の前・窓口が返しを反映する直前で、この 1 つを使う（設計 10.7 の 3）。
-
-    ① 全体の制約（constraint）② カード id か仕事の id を本文か dec に含む行 ③ 結ばれたタスクを affects に持つ行と、
-    それらを置き換え・撤回した行。since が無ければ今も有効なものだけ、あれば R<since> より後に足された行を撤回も含めて全部。"""
+def related_ids(rows, card_id, stream, tasks):
+    """カード・仕事・タスクを挙げる判断の id と、全体の制約も含む id。どちらも置き換え・撤回の連鎖をたどる。"""
     touches = touches_card(card_id, stream, tasks)
     specific, hit = set(), set()
     for r in rows:  # 置き換えは前の行を指すので、前から 1 回たどれば連鎖も拾える
@@ -75,12 +72,18 @@ def related_rulings(rows, card_id, stream, tasks, since=None):
             specific.add(r.get("id"))
         if r.get("kind") == "constraint" or r.get("id") in specific or replaced & hit:
             hit.add(r.get("id"))
-    if since is None:
-        live = [r for r in active_rulings(rows) if r["id"] in hit]
-        if not card_id and stream:
-            # 仕事の質問は、仕事の判断（名指しのない置き換え先も含む）を全体の制約より先に詰める。
-            live.sort(key=lambda r: (r["id"] not in specific, -ruling_num(r)))
-        return live
+    return specific, hit
+
+
+def related_rulings(rows, card_id, stream, tasks):
+    """起動時の有効な判断と、全体の制約より優先する判断の id。"""
+    specific, hit = related_ids(rows, card_id, stream, tasks)
+    return [r for r in active_rulings(rows) if r["id"] in hit], specific
+
+
+def related_since(rows, card_id, stream, tasks, since):
+    """発言の前と返しの反映直前は、R<since> のあとに増えた判断を撤回も含めて記録順に出す。"""
+    _, hit = related_ids(rows, card_id, stream, tasks)
     return [r for r in rows if r.get("id") in hit and ruling_num(r) > since]
 
 
@@ -127,7 +130,7 @@ def consult_context(root, card_id):
     if stream:
         s = next((x for x in c.get("streams") or [] if isinstance(x, dict) and x.get("id") == stream), {})
         out += ["", "## 仕事 %s: %s（形 %s）" % (stream, norm(s.get("title")) or "帳簿に無い", s.get("form") or "未記入")]
-    related = related_rulings(rows, card_id, stream, tasks)
+    related, _ = related_rulings(rows, card_id, stream, tasks)
     # 上限で切るときは、このカード・仕事・タスクを挙げる判断を全体の制約より先に残す
     touches = touches_card(card_id, stream, tasks)
     related.sort(key=lambda r: not touches(r))
@@ -149,12 +152,12 @@ def consult_context(root, card_id):
     return "\n".join(out)
 
 
-def consult_card_env():
-    """CONSULT_CARD=<root>#<カード id>。形が違うか root に操縦席が無ければ (None, None)。"""
-    root, sep, card = (os.environ.get("CONSULT_CARD") or "").rpartition("#")
-    if not (sep and root and CARD_ID.fullmatch(card) and os.path.isfile(os.path.join(root, ".orca", "cockpit.json"))):
+def thread_target(value, pattern):
+    """相談・質問の <root>#<id> を、環境変数とチャットの登録で同じように確かめる。"""
+    root, sep, tid = value.rpartition("#")
+    if not (sep and root and pattern.fullmatch(tid) and os.path.isfile(os.path.join(root, ".orca", "cockpit.json"))):
         return None, None
-    return root, card
+    return root, tid
 
 
 # consult-marks が起動側に渡す書式から、受け取る側の正規表現も作る。
@@ -234,7 +237,7 @@ def on_thread_prompt(root, inp, kind, tid, card_id, stream_id=None):
     （10.3 の 4・11.6 の 6）。メインの役割は流さない。
 
     起点は keep.json の consults[カード id] か asks[質問 id]。起動の指示（知らせの印つき）が持つ rulings_seen と rev から始める。
-    増えた判断は、カードか仕事（stream_id。仕事に結んだ質問）があればそれに関係するものだけ（related_rulings）、
+    増えた判断は、カードか仕事（stream_id。仕事に結んだ質問）があればそれに関係するものだけ（related_since）、
     どちらにも結ばれていない質問は対象で絞らずに全部流す。"""
     prompt = inp.get("prompt") or ""
     tag = "相談" if kind == "card" else "質問"
@@ -553,8 +556,8 @@ def ask_related(root, rows, card_id, stream_id, since):
     """結んだ質問に関係する、R<since> より後の判断。カードはカードの相談と同じ、仕事は仕事の id とその下のタスクで引く。"""
     if card_id:
         stream, tasks, _ = consult_scope(root, find_card(root, card_id) or {})
-        return related_rulings(rows, card_id, stream, tasks, since)
-    return related_rulings(rows, None, stream_id, [t["id"] for t in stream_tasks(cockpit(root), stream_id)], since)
+        return related_since(rows, card_id, stream, tasks, since)
+    return related_since(rows, None, stream_id, [t["id"] for t in stream_tasks(cockpit(root), stream_id)], since)
 
 
 def git_log(root):
@@ -596,13 +599,11 @@ def ask_context(root, ask_id, *, fit=None):
             tasks = stream_tasks(c, stream_id)
             details = stream_context(root, c, stream_id, tasks)
             task_ids = [t["id"] for t in tasks]
-            act = related_rulings(rows, None, stream_id, task_ids)
+            act, specific = related_rulings(rows, None, stream_id, task_ids)
+            act.sort(key=lambda r: (r["id"] not in specific, -ruling_num(r)))
             if fit is None:
-                # 起動時は仕事の判断を必ず載せ、残りの枠だけを全体の制約に使う。置き換え元も含めて前からたどる。
-                touches = touches_card(None, stream_id, task_ids)
-                for row in rows:
-                    if touches(row) or required.intersection(row.get("supersedes") or []):
-                        required.add(row.get("id"))
+                # 起動時は仕事の判断を必ず載せ、残りの枠だけを全体の制約に使う。
+                required = specific
             heading = "仕事に関係する有効な判断（仕事の判断、全体の制約の順に、それぞれ新しい順。原文つき）"
         else:
             act = sorted(active_rulings(rows), key=ruling_num, reverse=True)
@@ -646,14 +647,6 @@ def ask_since(root, ask_id, since, own=None):
     else:
         new = [r for r in rows if ruling_num(r) > since and r.get("kind") in BINDING + ("revoke",)]
     return [r for r in new if not own or r.get("from_return") != own]
-
-
-def consult_ask_env():
-    """CONSULT_ASK=<root>#<質問 id>。形が違うか root に操縦席が無ければ (None, None)。"""
-    root, sep, ask_id = (os.environ.get("CONSULT_ASK") or "").rpartition("#")
-    if not (sep and root and ASK_ID.fullmatch(ask_id) and os.path.isfile(os.path.join(root, ".orca", "cockpit.json"))):
-        return None, None
-    return root, ask_id
 
 
 def text_of(msg):
