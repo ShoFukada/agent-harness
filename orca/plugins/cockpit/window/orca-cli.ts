@@ -63,11 +63,12 @@ export type Orca = {
   openUrl(url: string): Promise<void>
 }
 
-export function orcaCli(bin = 'orca'): Orca {
+export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
   // input は標準入力に渡す（深田さんの書いた文を引数にせず --body-file - で渡し、引用符・改行・「--」で始まる文でも壊さない）。
-  const run = (args: string[], input?: string) =>
+  const spawn = (args: string[], input?: string) =>
     new Promise<Record<string, unknown>>((resolve, reject) => {
-      const child = execFile(bin, [...args, '--json'], { timeout: 15_000, maxBuffer: 64 << 20 }, (err, out) => {
+      signal?.throwIfAborted()
+      const child = execFile(bin, [...args, '--json'], { signal, timeout: 15_000, maxBuffer: 64 << 20 }, (err, out) => {
         let json: { ok?: boolean; result?: Record<string, unknown>; error?: { message?: string; code?: string } } | undefined
         try {
           json = JSON.parse(out)
@@ -83,6 +84,22 @@ export function orcaCli(bin = 'orca'): Orca {
         child.stdin?.end(input)
       }
     })
+  // パネルが初回に Run の続きをまとめて引くと、同時に数百個の子プロセスが立ち得る。
+  // 開いている間の要求には signal が付く。閉じた後は待っていた分も spawn の前で止める。
+  const waiting: (() => void)[] = []
+  let active = 0
+  async function run(args: string[], input?: string) {
+    if (!signal) return spawn(args, input)
+    if (active >= 4) await new Promise<void>((resolve) => waiting.push(resolve))
+    else active++
+    try {
+      return await spawn(args, input)
+    } finally {
+      const next = waiting.shift()
+      if (next) next()
+      else active--
+    }
+  }
   return {
     ps: async () =>
       ((await run(['worktree', 'ps', '--limit', '500'])).worktrees as PsRow[]).map((r) => ({

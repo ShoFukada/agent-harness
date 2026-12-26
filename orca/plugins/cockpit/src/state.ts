@@ -384,7 +384,7 @@ function dispatchStuck(c: Cockpit, root: string, tasks: Map<string, TaskView>, w
     })
 }
 
-const CLOSED_DAYS = 14
+export const CLOSED_DAYS = 14
 
 export function derive(c: Cockpit, log: UserLog, archive: Card[], root: string, facts: OrcaFacts | undefined, now: number, opts: DeriveOpts = {}): Derived {
   const terms = facts?.terminals && new Set(facts.terminals)
@@ -444,6 +444,8 @@ export function derive(c: Cockpit, log: UserLog, archive: Card[], root: string, 
 /** 移し替え（intake のある帳簿）の前は、どの依頼も古い行として扱う（読み手を入れてから移すまでの間に、25 件を不備と出さないため）。 */
 const isLegacy = (c: Cockpit, r: Request) => r.legacy === true || !c.intake
 
+export const requestMissing = (r: Request) => [!r.utterances?.length && !r.source && '発言（utterances）か出典（source）', !r.done_when?.length && '済の条件（done_when）', !r.kind && '種類（kind）'].filter((x): x is string => !!x)
+
 /**
  * 依頼の今。済は証拠から決める（R33）: 済の条件ごとに証拠が 1 つ以上あり、check なら、今の版のカードに押した取り消されていない
  * 「これでよい」の操作が証拠にあるときだけ済。question は回答（answer）の証拠も要る。古い行は書かれた state のまま。
@@ -472,7 +474,7 @@ export function requestViews(c: Cockpit, log: UserLog, archive: Card[], tasks: M
     if (legacy) {
       return { req: r, legacy, tasks: ts, cards, streams, missing: [], covered, state: r.state === 'done' ? '済' : ts.length ? '進行中' : '受付' }
     }
-    const missing = [!r.utterances?.length && !r.source && '発言（utterances）か出典（source）', !r.done_when?.length && '済の条件（done_when）', !r.kind && '種類（kind）'].filter((x): x is string => !!x)
+    const missing = requestMissing(r)
     const accepted = ev.some((e) => e.kind === 'op' && liveOp(e.ref)?.type === 'accept')
     const all = covered.length > 0 && covered.every(Boolean) && (r.kind !== 'question' || ev.some((e) => e.kind === 'answer'))
     const reviewing = cards.some((x) => x.kind === 'review' && x.state === 'open')

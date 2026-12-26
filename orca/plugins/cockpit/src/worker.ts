@@ -1,214 +1,311 @@
-// 開いているワークスペースの .orca/cockpit*.json を読んで見張り、パネルに送る。
-// パネルからの操作は cockpit.user.json に追記し、合図は常駐のプロセスに任せる。
-// 前面のワークスペースが変わるたびに focus.json を書き、窓の常駐のプロセス（window/server.ts）に知らせる。
-import { promises as fsp } from 'node:fs'
+// 前面の案件は Host API と帳簿だけでも表示する。Orca の CLI を読むのはパネルからの要求の間だけ。
+import { existsSync, promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { clipDraft, isDraftFormat } from './clip.ts'
-import { draftLinter } from './lint.ts'
-import { COUNTED, overlay } from './model.ts'
+import { COUNTED, overlay, type UserLog } from './model.ts'
 import type { AgentRow, CockpitView, TalkResult } from './protocol.ts'
 import { isHot } from './dates.ts'
 import { ownerName } from './names.ts'
-import { countsText, derive, ownerOf } from './state.ts'
-import { appendOp, emptyFiles, readNotified, splitLine, writeAtomic } from './store.ts'
-import { createBoards } from '../window/boards.ts'
+import { countsText, derive, ownerOf, type OrcaFacts } from './state.ts'
+import { appendOpOnce, splitLine, writeAtomic } from './store.ts'
+import { boardReply, cardReply, related, summaryOf, summaryReply } from './delivery.ts'
+import { createBoards, type Ws } from '../window/boards.ts'
 import { recordOp } from '../window/actions.ts'
-import { orcaCli } from '../window/orca-cli.ts'
+import { orcaCli, type Orca } from '../window/orca-cli.ts'
 
-/** 窓の常駐のプロセスと共有する場所。テストでは COCKPIT_DIR で差し替える。 */
 export const cockpitDir = () => process.env.COCKPIT_DIR ?? path.join(os.homedir(), 'Library/Application Support/cockpit')
-
-/** focus.json の形。window/server.ts が読む。 */
 export type Focus = { workspace_id?: string; path?: string; main_terminal?: string; at: string; agents_at?: number }
 
-let orca: OrcaWorkerApi
-let boards: ReturnType<typeof createBoards>
-let s: { root?: string; workspaceId?: string; agents: AgentRow[] }
+const bundled = '/Applications/Orca.app/Contents/Resources/bin/orca'
+const cli = (signal?: AbortSignal) => orcaCli(process.env.COCKPIT_ORCA ?? (existsSync(bundled) ? bundled : 'orca'), signal)
+let close: (() => void) | undefined
 
-const lint = draftLinter()
+export default function activate(orca: OrcaWorkerApi): void {
+  close = startWorker(orca, cli)
+}
 
-async function view(): Promise<CockpitView> {
-  // 表示する帳簿と検査する文面を同じ時点のものにする（await の間に監視が帳簿を差し替えても、古い本文に新しい本文の結果を付けない）。
-  const files = s.root ? boards.knownWs(s.root).files : emptyFiles()
-  const cockpit = files.cockpit
-  const drafts = lint(cockpit?.cards ?? [])
-  const main = cockpit?.main?.terminal
-  // Orca は undefined を含む値を JSON として受け付けないので、JSON にしたときの形に揃える。
-  return structuredJson({
-    state: !s.root ? 'no-workspace' : files.missing ? 'missing' : 'ok',
-    root: s.root,
-    cockpit,
-    log: files.log,
-    archive: files.archive,
-    figures: files.figures,
-    errors: files.errors,
-    workers: s.agents.filter((a) => a.terminalId !== main),
-    notifiedOp: s.root ? await readNotified(cockpitDir(), s.root) : 0,
-    handoff: files.handoff,
-    drafts: await drafts
+export function deactivate(): void {
+  close?.()
+  close = undefined
+}
+
+export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) => Orca) {
+  let workspaceId: string | undefined
+  let focused: string | undefined
+  let agentsAt: number | undefined
+  let truncated = false
+  let disposed = false
+  const agentVersion = new Map<string, number>()
+  const ids = new Map<string, string>()
+  const hostAgents = new Map<string, AgentRow[]>()
+  const roots = () => new Set([...ids.keys()].filter((root) => root === focused || existsSync(path.join(root, '.orca/cockpit.json'))))
+  const boards = createBoards({
+    dir: cockpitDir(), orca: source(), roots,
+    async changed(ws) {
+      announce(ws.root)
+      if (ws.root === focused) await status()
+    }
   })
-}
 
-const structuredJson = <T>(x: T): T => JSON.parse(JSON.stringify(x))
-
-async function publish(): Promise<void> {
-  const v = await view()
-  orca.panels.post('cockpit.changed', v)
-  await status(v)
-}
-
-/** Orca の下の帯に、前面の案件の私の番を出す。パネルを開いていなくても、急ぐものがあると分かるように。 */
-async function status(v: CockpitView): Promise<void> {
-  try {
-    if (!v.cockpit || !v.root) return void (await orca.host.call('statusBar.update', { id: 'mine', visible: false }))
-    const now = Date.now()
-    const d = derive(v.cockpit, v.log, v.archive, v.root, { workers: v.workers }, now)
-    const hot = d.queue.some((r) => COUNTED.includes(r.card.kind) && isHot(r.card.due, now))
-    await orca.host.call('statusBar.update', {
-      id: 'mine', visible: true, text: d.total ? `私の番 ${d.total}` : '私の番なし',
-      tone: hot ? 'danger' : d.total ? 'warning' : 'neutral', tooltip: `${v.cockpit.workspace.name}: ${countsText(d.counts, d.total)}`
-    })
-  } catch (e) {
-    orca.log(`statusBar.update failed: ${(e as Error).message}`)
+  // 連続した変更を 100 ms ごとにまとめる。中身は送らず、要求中の変更も後で取り直せるよう案件を知らせる。
+  const pending = new Set<string>()
+  let moved = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function announce(root?: string, focus = false) {
+    if (disposed) return
+    if (root) pending.add(root)
+    moved ||= focus
+    if (timer) return
+    timer = setTimeout(() => {
+      timer = undefined
+      // 長いパスが重なっても投稿の上限（256 KiB）を越えないよう、残りは次の回に回す。
+      const roots: string[] = []
+      let size = 0
+      for (const path of pending) {
+        size += Buffer.byteLength(JSON.stringify(path)) + 1
+        if (size > 240 * 1024) break
+        pending.delete(path)
+        roots.push(path)
+      }
+      orca.panels.post('cockpit.changed', { roots, ...(moved && { focused: focused ?? null }) })
+      moved = false
+      if (pending.size) announce()
+    }, 100)
   }
-}
 
-let agentsAt: number | undefined
-async function writeFocus(): Promise<void> {
-  const focus: Focus = { workspace_id: s.workspaceId, path: s.root, main_terminal: s.root ? boards.knownWs(s.root).files.cockpit?.main?.terminal : undefined, at: new Date().toISOString(), agents_at: agentsAt }
-  try {
-    await writeAtomic(path.join(cockpitDir(), 'focus.json'), JSON.stringify(focus) + '\n')
-  } catch (e) {
-    orca.log(`focus.json を書けません: ${(e as Error).message}`)
+  function facts(ws: Ws): OrcaFacts {
+    const { root, files } = ws
+    const workers = hostAgents.get(root)?.filter((a) => a.terminalId !== files.cockpit?.main?.terminal)
+    if (!boards.snap.at) return { workers: workers ?? [], owners: undefined }
+    const f = boards.facts(ws)
+    // 直近の Host の知らせは、次の CLI の読み直しよりも新しい。子の worktree の行は残す。
+    if (workers) f.workers = [...workers, ...f.workers.filter((a) => a.worktree && a.worktree !== root)]
+    return related(files.cockpit, files.log, f)
   }
-}
 
-async function refreshAgents(): Promise<void> {
-  try {
-    const { agents } = await orca.host.call('agents.list')
-    s.agents = agents.map((a) => ({
-      terminalId: a.terminalId, title: a.title, agent: a.agent, state: a.state, since: a.stateStartedAt,
-      stop: a.state === 'blocked' || a.state === 'waiting' ? a.state : undefined
-    }))
-  } catch (e) {
-    orca.log(`agents.list failed: ${(e as Error).message}`)
+  async function view(root: string | undefined, log?: UserLog): Promise<CockpitView> {
+    if (!root) return boards.cockpitView(undefined)
+    const ws = boards.knownWs(root)
+    const f = facts(ws)
+    const v = await boards.cockpitView(root)
+    return { ...v, ...f, log: log ?? v.log }
   }
-}
 
-async function focus(workspaceId: string | undefined): Promise<void> {
-  if (workspaceId === s.workspaceId && s.root) return
-  const st: typeof s = { workspaceId, agents: [] }
-  s = st
-  if (workspaceId) {
-    const { workspaces } = await orca.host.call('workspace.list')
-    st.root = workspaces.find((w) => w.id === workspaceId)?.path
-    if (!st.root) orca.log(`workspace ${workspaceId} が workspace.list にありません`)
+  async function status() {
+    try {
+      const ws = focused && boards.wss.get(focused)
+      if (!ws || !ws.files.cockpit) return void (await orca.host.call('statusBar.update', { id: 'mine', visible: false }))
+      const now = Date.now()
+      const { cockpit, log, archive } = ws.files
+      const d = derive(cockpit, log, archive, ws.root, facts(ws), now)
+      const hot = d.queue.some((r) => COUNTED.includes(r.card.kind) && isHot(r.card.due, now))
+      await orca.host.call('statusBar.update', {
+        id: 'mine', visible: true, text: d.total ? `私の番 ${d.total}` : '私の番なし',
+        tone: hot ? 'danger' : d.total ? 'warning' : 'neutral', tooltip: `${cockpit.workspace.name}: ${countsText(d.counts, d.total)}`
+      })
+    } catch (e) {
+      orca.log(`statusBar.update failed: ${(e as Error).message}`)
+    }
   }
-  if (s !== st) return
-  await Promise.all([boards.syncRoots(new Set(st.root ? [st.root] : [])), refreshAgents()])
-  // 待つ間に別のワークスペースへ切り替わっていたら、その切り替えに任せる。
-  if (s === st) {
-    await writeFocus()
-  }
-}
 
-export default function activate(api: OrcaWorkerApi): void {
-  orca = api
-  s = { agents: [] }
-  boards = createBoards({ dir: cockpitDir(), orca: orcaCli(), changed: publish, refreshed: () => void publish() })
+  async function writeFocus() {
+    const focus: Focus = {
+      workspace_id: workspaceId, path: focused, main_terminal: focused ? boards.wss.get(focused)?.files.cockpit?.main?.terminal : undefined,
+      at: new Date().toISOString(), agents_at: agentsAt
+    }
+    try {
+      await writeAtomic(path.join(cockpitDir(), 'focus.json'), JSON.stringify(focus) + '\n')
+    } catch (e) {
+      orca.log(`focus.json を書けません: ${(e as Error).message}`)
+    }
+  }
+
+  async function refreshAgents(root: string) {
+    const id = ids.get(root)
+    if (!id) return
+    try {
+      const version = (agentVersion.get(root) ?? 0) + 1
+      agentVersion.set(root, version)
+      const { agents } = await orca.host.call('agents.list', { workspaceId: id })
+      if (ids.get(root) !== id || agentVersion.get(root) !== version) return
+      hostAgents.set(root, agents.map((a) => ({
+        terminalId: a.terminalId, title: a.title, agent: a.agent, state: a.state, since: a.stateStartedAt,
+        stop: a.state === 'blocked' || a.state === 'waiting' ? a.state : undefined
+      })))
+    } catch (e) {
+      orca.log(`agents.list failed: ${(e as Error).message}`)
+    }
+  }
+
+  // 操作の root はパネルから受け取ったパスで新設しない。Orca が列挙したローカルの案件だけを受け付ける。
+  async function sync(id: string | undefined) {
+    const list = await orca.host.call('workspace.list')
+    if (disposed) return
+    truncated = list.truncated
+    ids.clear()
+    for (const w of list.workspaces) if (w.path && (!w.hostId || w.hostId === 'local')) ids.set(w.path, w.id)
+    workspaceId = id
+    focused = [...ids].find(([, key]) => key === id)?.[0]
+    const want = roots()
+    const added = [...want].filter((r) => !boards.wss.has(r))
+    for (const root of hostAgents.keys()) if (!want.has(root)) hostAgents.delete(root)
+    await boards.syncRoots(want)
+    for (const root of new Set([...added, ...(focused ? [focused] : [])])) await refreshAgents(root)
+  }
+
   let ready: Promise<void> | undefined
-  const ensure = () =>
-    (ready ??= orca.host.call('workspace.readContext').then((ctx) => focus(ctx?.workspaceId)))
+  function focus(id: Promise<string | undefined> | string | undefined) {
+    const run = async () => {
+      await sync(await id)
+      if (!disposed) await writeFocus()
+    }
+    ready = (ready ?? Promise.resolve()).then(run, run)
+    return ready
+  }
+  const ensure = () => ready ?? focus(orca.host.call('workspace.readContext').then((ctx) => ctx?.workspaceId))
 
   orca.events.on('workspace.changed', async ({ context }) => {
-    ready = focus(context?.workspaceId)
-    await ready
-    await publish()
+    await focus(context?.workspaceId)
+    announce(undefined, true)
+    await status()
   })
-  orca.events.on('agent.status.changed', async () => {
+  orca.events.on('agent.status.changed', async (event) => {
     await ensure()
-    await refreshAgents()
-    await publish()
-    // 窓は agents_at の変化を見て、全ワークスペースのエージェントを読み直す。
+    const root = [...ids].find(([, id]) => id === event.workspaceId)?.[0]
+    if (root && boards.wss.has(root)) {
+      await refreshAgents(root)
+      announce(root)
+      if (root === focused) await status()
+    }
     agentsAt = Date.now()
     await writeFocus()
   })
 
-  orca.panels.handle('cockpit.get', async () => {
+  orca.panels.handle('cockpit.summary', async () => {
     await ensure()
-    return view()
+    const now = Date.now()
+    return summaryReply({
+      focused, boards: [...boards.wss.values()].filter((ws) => ws.files.cockpit || ws.files.errors.length).map((ws) => summaryOf(ws, facts(ws), now)),
+      errors: truncated ? ['Orca の案件一覧が上限で切れています'] : []
+    })
+  })
+
+  let last = -Infinity
+  orca.panels.handle('cockpit.refresh', async (_, { signal }) => {
+    await ensure()
+    if (!boards.refreshing && Date.now() - last >= 60_000) {
+      last = Date.now()
+      const prev = new Map([...boards.wss].map(([root, ws]) => [root, facts(ws)]))
+      const versions = new Map(agentVersion)
+      const cli = source(signal)
+      // 窓だけが使う承認の案内・Bot の出力・未配達の帯のための問い合わせを省く。
+      await boards.refreshOrca({ ...cli, plugins: async () => [], runInbox: undefined, automations: undefined })
+      if (!disposed && !signal.aborted) {
+        // CLI の応答を待つ間に Host から届いた新しい状態は消さない。
+        if (!boards.snap.error) {
+          for (const root of hostAgents.keys()) if (versions.get(root) === agentVersion.get(root)) hostAgents.delete(root)
+        }
+        for (const [root, ws] of boards.wss) if (!isDeepStrictEqual(prev.get(root), facts(ws))) announce(root)
+        await status()
+      }
+    } else await boards.refreshing
+    return { errors: boards.snap.error ? [boards.snap.error] : [] }
+  })
+
+  orca.panels.handle('cockpit.get', async (input) => {
+    await ensure()
+    return boardReply(await view(input?.root ?? focused))
+  })
+  orca.panels.handle('cockpit.card', async ({ root, id }) => {
+    await ensure()
+    return cardReply(await view(root), id)
   })
   orca.panels.handle('cockpit.op', async (input) => {
     await ensure()
-    const st = s
-    if (!st.root) throw Object.assign(new Error('表示中のワークスペースが変わりました。もう一度押してください'), { code: 'conflict' })
-    await recordOp(boards.knownWs(input.root), input)
-    const v = await view()
-    orca.panels.post('cockpit.changed', v)
-    return { view: v }
+    const ws = boards.knownWs(input.root)
+    const log = await recordOp(ws, input)
+    announce(ws.root)
+    if (ws.root === focused) await status()
+    return { view: boardReply(await view(ws.root, log)) }
   })
-  // 窓口への合図は窓の常駐のプロセスが郵便受けから Run に送る（R191）。パネルは host API しか持たず Run に送れない。
   orca.panels.handle('cockpit.notify', async () => ({ sent: false, reason: '窓口への合図は操縦席の窓から送ります' }))
-  orca.panels.handle('cockpit.open', async ({ path: href }) => {
+  orca.panels.handle('cockpit.open', async ({ root, path: href }) => {
     await ensure()
-    if (!s.workspaceId || !s.root) return { opened: false, reason: '表示中のワークスペースが分かりません' }
-    // パネルの editor.open は行を受けないので、path:行 の行は捨ててファイルだけ開く。
-    const target = await resolveOpen(s.root, s.workspaceId, href)
+    const id = ids.get(boards.knownWs(root).root)
+    const target = id && await resolveOpen(orca, root, id, href)
     if (!target) return { opened: false, reason: `ワークスペースの中にファイルが見つかりません: ${href}` }
     await orca.host.call('editor.open', target)
     return { opened: true }
   })
+
+  async function openWorkspace(root?: string) {
+    const id = root && ids.get(root)
+    return !!id && await orca.host.call('workspace.open', { workspaceId: id }).then((x) => x.opened, () => false)
+  }
   orca.panels.handle('cockpit.talk', async ({ root, item_id, item_rev }) => {
     await ensure()
-    const st = s
-    const conflict = (msg: string) => Object.assign(new Error(msg), { code: 'conflict' })
-    if (st.root !== root) throw conflict('表示中のワークスペースが変わりました。もう一度押してください')
     const ws = boards.knownWs(root)
-    const card = ws.files.cockpit?.cards.find((c) => c.id === item_id)
-    if (!st.root || !ws.files.cockpit || !card) throw conflict('カードが見つかりません')
+    const c = ws.files.cockpit
+    const card = c?.cards.find((x) => x.id === item_id)
+    const conflict = (msg: string) => Object.assign(new Error(msg), { code: 'conflict' })
+    if (!c || !card) throw conflict('カードが見つかりません')
     if (card.rev !== item_rev) throw conflict(`「${card.title}」は担当が書き換えました。読み直してからもう一度押してください`)
-    const o = ownerOf(ws.files.cockpit, card, { workers: st.agents })
+    const o = ownerOf(c, card, facts(ws))
     const name = o.how === 'main' ? '窓口' : o.title
     let res: TalkResult
     if (o.terminal) {
       const { focused } = await orca.host.call('terminal.focus', { terminalId: o.terminal }).catch(() => ({ focused: false }))
-      // パネルは Dispatch を読まないので、チャットの担当の handle（structworker_…）は端末として前に出せない。
       res = focused ? { opened: true, how: `${name}の端末` }
         : { opened: false, how: `${name}の端末`, reason: `${o.how === 'main' ? '窓口' : `担当「${name}」`}の端末を Orca が前に出せませんでした。窓の「担当と話す」か、Orca のサイドバーから開いてください` }
     } else {
-      // Orca にはチャットを前に出す手段が無い。パネルは前面のワークスペースにいるので、チャットはそのタブにある。
-      res = { opened: false, how: 'このワークスペース', tab: o.how === 'main' ? '窓口' : o.owner ? ownerName(ws.files.cockpit, o.owner) : o.title }
+      const chat = o.session && boards.snap.owners.find((x) => x.session === o.session)
+      const target = chat && chat.worktree || root
+      const tab = (chat && chat.title) || (o.how === 'main' ? '窓口' : o.owner ? ownerName(c, o.owner) : o.title)
+      res = target === focused ? { opened: false, how: 'このワークスペース', tab }
+        : await openWorkspace(target) ? { opened: true, how: '作業場所', tab }
+        : { opened: false, how: '作業場所', reason: 'チャットの作業場所を開けませんでした' }
     }
-    // 開けないのに話し中の印を付けると、誰とも話していないのに話し中に見える。
-    const now = overlay(ws.files.cockpit, ws.files.log).find((v) => v.card.id === card.id)
+    const now = overlay(c, ws.files.log).find((v) => v.card.id === card.id)
     if (!res.reason && now?.status === 'mine' && !now.talking && card.kind !== 'report') {
-      ws.files.log = await appendOp(st.root, ws.files.cockpit, { root: st.root, item_id: card.id, item_rev: card.rev, type: 'talk' })
-      await publish()
+      const { log } = await appendOpOnce(root, c, { root, item_id: card.id, item_rev: card.rev, type: 'talk' })
+      ws.files = { ...ws.files, log }
+      announce(root)
     }
     return res
   })
-  orca.panels.handle('cockpit.focus', async ({ terminalId }) => {
-    const { focused } = await orca.host.call('terminal.focus', { terminalId }).catch(() => ({ focused: false }))
-    return { focused, how: '端末' }
+  orca.panels.handle('cockpit.focus', async ({ terminalId, worktree }) => {
+    await ensure()
+    if (terminalId) {
+      const { focused } = await orca.host.call('terminal.focus', { terminalId }).catch(() => ({ focused: false }))
+      if (focused) return { focused: true, how: '端末' }
+    }
+    return { focused: await openWorkspace(worktree), how: '作業場所' }
   })
   orca.panels.handle('cockpit.clip', async ({ text, format }) =>
     typeof text === 'string' && isDraftFormat(format) ? clipDraft(text, format) : { copied: false, reason: '本文か書式の形が違います' })
+
+  return () => {
+    disposed = true
+    clearTimeout(timer)
+    boards.close()
+  }
 }
 
 /**
  * 開いてよいファイルか確かめ、開くワークスペースを決める。相対パスは表示中のワークスペースから。絶対パスは、
  * 表示中のワークスペースか、同じリポジトリ（projectId）の worktree の中だけ（worker のブランチの成果物）。
  */
-async function resolveOpen(root: string, workspaceId: string, href: string): Promise<{ workspaceId: string; path: string } | undefined> {
+async function resolveOpen(orca: OrcaWorkerApi, root: string, workspaceId: string, href: string): Promise<{ workspaceId: string; path: string } | undefined> {
   const file = splitLine(href.startsWith('file://') ? fileURLToPath(href) : href).file
   const candidates: { id: string; path: string }[] = [{ id: workspaceId, path: root }]
   if (path.isAbsolute(file)) {
     const { workspaces } = await orca.host.call('workspace.list')
     const project = workspaces.find((w) => w.id === workspaceId)?.projectId
-    if (project) candidates.push(...workspaces.filter((w) => w.projectId === project && w.kind === 'worktree' && w.id !== workspaceId))
+    if (project) candidates.push(...workspaces.filter((w) => (!w.hostId || w.hostId === 'local') && w.projectId === project && w.kind === 'worktree' && w.id !== workspaceId))
   }
   const real = await fsp.realpath(path.resolve(root, file)).catch(() => '')
   if (!real) return undefined
@@ -217,9 +314,4 @@ async function resolveOpen(root: string, workspaceId: string, href: string): Pro
     if (base && real.startsWith(base + path.sep) && (await fsp.stat(real)).isFile()) return { workspaceId: w.id, path: real }
   }
   return undefined
-}
-
-
-export function deactivate(): void {
-  boards.close()
 }

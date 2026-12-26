@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { sample } from '../fixtures/sample.ts'
 import * as main from './worker.ts'
+import type { Changed } from './protocol.ts'
+import { writeSample } from '../fixtures/demo.ts'
+import { signals } from '../window/notify.ts'
+import { emptyFiles, loadFiles } from './store.ts'
 
 // focus.json を本物の ~/Library に書かない。
 const FOCUS_DIR = mkdtempSync(path.join(tmpdir(), 'cockpit-focus-'))
@@ -84,9 +88,12 @@ test('壊れた JSON に書き換わったら、前回の中身を保ってエ�
   const w = await mountWorker(main, { host: host(root) })
   await w.request('cockpit.get')
   writeFileSync(path.join(root, '.orca/cockpit.json'), '{ "workspace": ')
-  const post = await waitFor(() => w.posts.at(-1)?.payload as { errors: string[]; cockpit?: unknown } | undefined, (p) => !!p?.errors.some((e) => e.startsWith('cockpit.json')))
-  assert.ok(post!.errors.some((e) => /cockpit.json を読めません（前回の表示のまま）/.test(e)))
-  assert.ok(post!.cockpit)
+  const change = await waitFor(() => w.posts.at(-1)?.payload as Changed | undefined, (post) => !!post?.roots.includes(root))
+  assert.deepEqual(change?.roots, [root])
+  assert.equal('cockpit' in change!, false)
+  const next = await w.request('cockpit.get', { root })
+  assert.ok(next.errors.some((e) => /cockpit.json を読めません（前回の表示のまま）/.test(e)))
+  assert.ok(next.cockpit)
 })
 
 test('決定は版と連番つきで追記し、端末には何も送らない', async () => {
@@ -187,9 +194,9 @@ test('ワークスペースが切り替わったら、そのワークスペー�
   const w = await mountWorker(main, { host: h })
   assert.equal((await w.request('cockpit.get')).state, 'ok')
   await w.emit('workspace.changed', { context: { workspaceId: 'w2', branch: 'b', displayName: 'b', terminals: [] } })
-  const last = w.posts.at(-1)?.payload as { state: string; root: string }
-  assert.equal(last.state, 'missing')
-  assert.equal(last.root, b)
+  const last = await waitFor(() => w.posts.at(-1)?.payload as Changed | undefined, (post) => post?.focused === b)
+  assert.deepEqual(last, { roots: [], focused: b })
+  assert.equal((await w.request('cockpit.get', { root: b })).state, 'missing')
 })
 
 test('前面のワークスペースが変わったら、パスとメインの端末を focus.json に書く', async () => {
@@ -270,4 +277,64 @@ test('パネルは窓口に合図を送らない（R191。猶予の過ぎた未�
   await w.emit('agent.status.changed', { workspaceId: 'w1', paneKey: 'p', terminalId: 'term_main', state: 'done', receivedAt: 2 })
   assert.equal((await w.request('cockpit.get')).signal, undefined)
   assert.deepEqual(h.callsOf('terminal.sendText'), [])
+})
+
+test('11 案件の集計と詳細を分け、読めない案件が混ざっても前面以外の操作をその案件の窓口に 1 度だけ届ける', async () => {
+  const roots = Array.from({ length: 11 }, (_, i) => workspace({
+    '.orca/cockpit.json': i === 10 ? '{' : JSON.stringify({ ...AOBA.cockpit, applied_ops: [], main: { run_id: 'run_' + i }, workspace: { name: '案件' + i } })
+  }))
+  const h = host(roots[0]!)
+  h.respond('workspace.list', { workspaces: roots.map((path, i) => ({ path, name: '案件' + i, branch: 'b', id: 'w' + (i + 1), hostId: 'local', kind: 'worktree' })), truncated: false })
+  const w = await mountWorker(main, { host: h })
+  const summary = await w.request('cockpit.summary')
+  assert.equal(summary.focused, roots[0])
+  assert.equal(summary.boards.length, 11)
+  assert.ok(summary.boards[0]!.total > 0)
+  assert.equal(summary.boards[10]!.errors.length, 1)
+  assert.equal('cockpit' in summary.boards[0]!, false)
+  const root = roots[3]!
+  assert.equal((await w.request('cockpit.card', { root, id: 'r5' })).card?.id, 'r5')
+  assert.equal((await w.request('cockpit.get', { root })).cockpit?.workspace.name, '案件3')
+  const res = await w.request('cockpit.op', { root, item_id: 'r5', item_rev: 1, type: 'accept' })
+  assert.equal(res.view.root, root)
+  assert.equal(existsSync(path.join(roots[0]!, '.orca/cockpit.user.json')), false)
+  for (const file of ['firstseen.json', 'taskseen.json']) assert.equal(existsSync(path.join(root, '.orca/cockpit', file)), false)
+  assert.deepEqual(h.callsOf('terminal.sendText'), [])
+  const ws = { root, files: await loadFiles(root, emptyFiles()) }
+  assert.equal(ws.files.log.ops.length, 1)
+  const dir = workspace()
+  const { orca } = writeSample(dir)
+  const sent: string[] = []
+  orca.notifyRun = async (_, run) => { sent.push(run); return [] }
+  const sig = signals({ dir, orca, broadcast() {} })
+  const at = Date.parse(ws.files.log.ops[0]!.at)
+  await sig.notify(ws, at)
+  assert.deepEqual(sent, [])
+  await Promise.all([sig.notify(ws, at + 11_000), sig.notify(ws, at + 11_000)])
+  assert.deepEqual(sent, ['run_3'])
+})
+
+test('パネルから要求があるまで CLI を起動せず、続けて要求されても同じ読み直しを使う', async () => {
+  const { roots, orca } = writeSample(workspace())
+  const root = roots.aoba!
+  let calls = 0
+  const ps = orca.ps
+  orca.ps = () => { calls++; return ps() }
+  let close!: () => void
+  const w = await mountWorker({
+    default(api) { close = main.startWorker(api, () => orca) },
+    deactivate() { close() }
+  }, { host: host(root) })
+  await w.request('cockpit.summary')
+  await w.request('cockpit.get', { root })
+  assert.equal(calls, 0)
+  await Promise.all([w.request('cockpit.refresh'), w.request('cockpit.refresh')])
+  await w.request('cockpit.refresh')
+  assert.equal(calls, 1)
+  const v = await w.request('cockpit.get', { root })
+  assert.ok(v.questions?.length)
+  assert.ok(v.current?.t5)
+  assert.equal(v.asks, undefined)
+  assert.equal(v.utterances, undefined)
+  assert.equal(v.cockpit?.tasks.some((t) => 'done' in t || 'sources' in t), false)
 })

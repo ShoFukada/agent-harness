@@ -11,6 +11,7 @@ import { TERMINAL_LIMIT, type Orca } from './orca-cli.ts'
 import { agentsIn, automationFact, emptyCache, emptySnapshot, readSnapshot, type OrcaSnapshot } from './orca-snapshot.ts'
 import type { AskWs } from './ask-tabs.ts'
 import type { SignalWs } from './notify.ts'
+import { compact } from '../src/delivery.ts'
 import { HttpError } from './actions.ts'
 
 /** カードの詳細に出す、相談で決まったことの件数（window-view.ts の consultHtml と同じ）。 */
@@ -19,8 +20,6 @@ const SHOWN_DECISIONS = 3
 const ASK_ENTRIES = 6
 const ASK_TEXT = 6000
 const ASK_FIRST = 200
-/** 窓に送る片付いたカードの日数。古いものは cockpit.archive.json に移っている。 */
-const CLOSED_DAYS = 14
 
 /** 案件ごとの見張り（watcher・timer）と、合図（notify.ts）・質問のタブ（ask-tabs.ts）が案件に持つ様子。 */
 export type Ws = SignalWs & AskWs & { loading?: Promise<void>; watcher?: FSWatcher; timer?: ReturnType<typeof setTimeout> }
@@ -45,7 +44,9 @@ export function createBoards(opts: {
   loaded?: (ws: Ws) => Promise<void>
   added?: (ws: Ws) => void
   changed: (ws: Ws) => Promise<void>
-  refreshed: () => void
+  refreshed?: () => void
+  /** パネルの案件一覧はローカルの workspace.list が持つ。 */
+  roots?: () => Set<string>
 }) {
   const { orca } = opts
   let stopped = false
@@ -71,36 +72,42 @@ export function createBoards(opts: {
     return ids.map((id) => automationFact(id, autos.find((x) => x.id === id), snap.autoRuns.get(id)))
   }
 
-  const workersOf = (root: string, files: Files) => agentsIn(snap, root, files).workers
+  function facts(ws: Ws) {
+    const { root, files } = ws
+    return {
+      workers: agentsIn(snap, root, files).workers, dispatches: snap.facts.get(root), current: snap.currents.get(root),
+      owners: snap.owners, ownersStale: snap.ownersStale || undefined,
+      terminals: snap.at && !snap.error ? [...snap.terms.values(), ...snap.chats] : undefined, terminalsPartial: snap.terms.size >= TERMINAL_LIMIT || undefined,
+      questions: snap.questionsBy.get(root), coordinating: snap.coordinatingBy.get(root)
+    }
+  }
 
   const lint = opts.lint ?? draftLinter()
+  /** lint とファイルの読み込みを待つ間に別の版の中身を混ぜない。 */
+  async function board(root: string | undefined, ws: Ws | undefined, files: Files): Promise<CockpitView> {
+    const drafts = lint(files.cockpit?.cards ?? [])
+    return {
+      state: !root ? 'no-workspace' : files.missing ? 'missing' : 'ok',
+      root, cockpit: files.cockpit, log: files.log, figures: files.figures, errors: files.errors,
+      archive: files.archive, ...(ws ? facts(ws) : { workers: [] }),
+      notifiedOp: root ? await readNotified(opts.dir, root) : 0, signal: ws?.signal, handoff: files.handoff, drafts: await drafts
+    }
+  }
+
   async function cockpitView(root: string | undefined, slim = false): Promise<CockpitView> {
     const ws = root ? wss.get(root) : undefined
     const files = ws?.files ?? emptyFiles()
-    // 検査する文面は、送る帳簿と同じ時点のもの（lint は呼んだその場で文面を取り出す）。
-    const drafts = lint(files.cockpit?.cards ?? [])
-    const since = Date.now() - CLOSED_DAYS * 86_400_000
-    // 依頼の今は証拠の「これでよい」が指すカードの版と、依頼に結ばれたカードで決めるので、表示の期間を過ぎても送る（CLI と窓で食い違わないように）。
+    const base = board(root, ws, files)
+    if (!slim) return base
     const proof = files.cockpit ? requestCards(files.cockpit, files.log) : new Set<string>()
-    const recent = (x: Card) => x.state !== 'done' || !x.resolved_at || Date.parse(x.resolved_at) > since || proof.has(x.id)
-    // 済んでいないタスクに結ばれたカードは、期間を過ぎても送る（タスクの詳細から開くため）。
-    const live = new Set(files.cockpit?.tasks.filter((t) => t.state !== 'ok').map((t) => t.id))
-    const tied = (x: Card) => !!x.tasks?.some((t) => live.has(t))
-    const keep = (x: Card) => recent(x) || tied(x)
-    const cockpit = slim && files.cockpit ? slimmed(files.cockpit, keep) : files.cockpit
-    const archive = slim ? files.archive.filter((c) => Date.parse(c.resolved_at ?? '') > since || proof.has(c.id) || tied(c)) : files.archive
+    const { cockpit, archive } = compact(files.cockpit, files.archive, Date.now(), proof)
+    const askSent = root ? await readAskSent(opts.dir).then((v) => v[root] ?? [], () => undefined) : undefined
     return {
-      state: !root ? 'no-workspace' : files.missing ? 'missing' : 'ok',
-      root, cockpit, log: files.log, figures: files.figures, errors: files.errors,
-      archive,
-      workers: root ? workersOf(root, files) : [], dispatches: root ? snap.facts.get(root) : undefined, current: root ? snap.currents.get(root) : undefined, owners: snap.owners, ownersStale: snap.ownersStale || undefined,
-      notifiedOp: root ? await readNotified(opts.dir, root) : 0, askSent: root ? await readAskSent(opts.dir).then((v) => v[root] ?? [], () => undefined) : undefined, signal: ws?.signal, handoff: files.handoff,
+      ...await base, cockpit, archive, askSent,
       // 仕分けの検査は intake の位置より後と結ばれていない行だけを見るので、本文は頭だけ送る。
       utterances: files.utterances.map((u) => ({ ...u, prompt: u.prompt?.slice(0, 80) })), firstSeen: files.firstSeen, taskSeen: files.taskSeen,
       returned: files.cockpit ? returnedUtterances(files.cockpit, files.rulings, files.consults, files.asks) : undefined,
-      terminals: snap.at && !snap.error ? [...snap.terms.values(), ...snap.chats] : undefined, terminalsPartial: snap.terms.size >= TERMINAL_LIMIT || undefined,
-      consults: consultsFor(files.consults, cockpit, archive), questions: root ? snap.questionsBy.get(root) : undefined, coordinating: root ? snap.coordinatingBy.get(root) : undefined, automations: autoFacts(files.cockpit),
-      asks: slimAsks(files.asks), drafts: await drafts
+      consults: consultsFor(files.consults, cockpit, archive), automations: autoFacts(files.cockpit), asks: slimAsks(files.asks)
     }
   }
 
@@ -123,11 +130,6 @@ export function createBoards(opts: {
       }
       return { ...m, returns: out }
     })
-  }
-
-  /** 窓に送る量を減らす。片付いて日のたったカードと、タスクの済んだ作業の記録は画面に出さない。 */
-  function slimmed(c: NonNullable<Files['cockpit']>, keep: (x: Card) => boolean): NonNullable<Files['cockpit']> {
-    return { ...c, cards: c.cards.filter(keep), tasks: c.tasks.map(({ done: _d, sources: _s, ...t }) => t) }
   }
 
   async function windowView(focused: string | undefined, alerts: string[]): Promise<WindowView> {
@@ -188,7 +190,7 @@ export function createBoards(opts: {
 
   /** 見張る案件を Orca の本線の行に合わせる。 */
   async function sync(ps: PsRow[]): Promise<void> {
-    return syncRoots(new Set(ps.filter((r) => !r.parentWorktreeId && hasCockpit(r.path)).map((r) => r.path)))
+    return syncRoots(opts.roots?.() ?? new Set(ps.filter((r) => !r.parentWorktreeId && hasCockpit(r.path)).map((r) => r.path)))
   }
 
   async function syncRoots(want: Set<string>): Promise<void> {
@@ -202,28 +204,31 @@ export function createBoards(opts: {
       }
     await Promise.all([...want].map(async (root) => {
       let ws = wss.get(root)
-      if (ws?.watcher) return ws.loading
-      ws ??= { root, files: emptyFiles() }
+      if (ws) {
+        if (!ws.watcher) watchWs(ws)
+        return ws.loading
+      }
+      ws = { root, files: emptyFiles() }
       wss.set(root, ws)
       watchWs(ws)
       await reload(ws)
       // 見張り始めた案件にも、猶予の過ぎた未送の操作があれば合図を送る（起動し直したときに取りこぼさない）。
-      opts.added?.(ws)
+      if (wss.get(root) === ws) opts.added?.(ws)
     }))
   }
 
   /**
    * Orca を読み直す（readSnapshot が、そろった値を 2 度に分けて公開する）。読んでいるあいだに開いたチャットの相談（talk）は、公開したあとも残す。
    */
-  function refreshOrca(): Promise<void> {
+  function refreshOrca(source: Orca = orca): Promise<void> {
     return (refreshing ??= (async () => {
       const base = snap
       const publish = (next: OrcaSnapshot) => {
         const opened = [...snap.chats].filter((h) => !base.chats.has(h))
         snap = opened.length ? { ...next, chats: new Set([...next.chats, ...opened]) } : next
       }
-      publish(await readSnapshot({ orca, cache, publish, sync, workspaces: () => wss.values() }, base))
-      opts.refreshed()
+      publish(await readSnapshot({ orca: source, cache, publish, sync, workspaces: () => wss.values() }, base))
+      opts.refreshed?.()
     })().finally(() => {
       refreshing = undefined
     }))
@@ -238,7 +243,7 @@ export function createBoards(opts: {
   const liveTerminal = (t: string | null | undefined): t is string => !!t && (t.startsWith(CHAT_HANDLE) ? snap.chats.has(t) : [...snap.terms.values()].includes(t))
 
   return {
-    wss, knownWs, reload, sync, syncRoots, cockpitView, windowView, refreshOrca, liveTerminal, followRoot,
+    wss, knownWs, reload, sync, syncRoots, facts, cockpitView, windowView, refreshOrca, liveTerminal, followRoot,
     get snap() { return snap },
     get refreshing() { return refreshing },
     replacePs(ps: PsRow[]) { snap = { ...snap, ps } },
