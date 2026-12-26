@@ -1,11 +1,12 @@
 // 操縦席の判定済みの状態を JSON で出す入口。hook（periodic-reminder.sh）とメインが、窓と同じ判定（src/state.ts）で状態を読む。
 // 使い方: node <このファイル> <ワークスペースの root> [--files]（--files は Orca を読まない）
+import os from 'node:os'
 import path from 'node:path'
 import type { Cockpit } from '../src/model.ts'
 import type { OwnerLive } from '../src/protocol.ts'
 import { report, type StateReport } from '../src/report.ts'
 import { coworkIdle, type OrcaFacts } from '../src/state.ts'
-import { emptyFiles, loadFiles, type Files } from '../src/store.ts'
+import { emptyFiles, leadTimes, loadFiles, readReceipts, type Files } from '../src/store.ts'
 import { CHAT_HANDLE, chatHandles, coordinating, currentDispatches, readRuns, failuresOf, liveChats, orcaAgents, orcaDispatches, pluginProblem, type Chain, type Failure, type PluginRow, type PsRow, type RunPage, type RunWorker, type WorkerShow } from './orca-state.ts'
 import { orcaCli, TERMINAL_LIMIT } from './orca-cli.ts'
 
@@ -56,7 +57,7 @@ export async function stateOf(root: string, orca = orcaCli(process.env.COCKPIT_O
   // 見張る仕事の automation が Orca にあるか（checks.watch_unknown）。読めなければ確かめない。
   if (facts && orca.automations && files.cockpit.streams.some((x) => x.form === 'watch' && x.watch))
     facts.automations = await orca.automations().then((xs) => xs.map(({ id, name }) => ({ id, name })), () => undefined)
-  return report(files.cockpit, files.log, files.archive, facts, state, now, plugins && pluginProblem(plugins), fileOpts(files, root))
+  return report(files.cockpit, files.log, files.archive, { workers: [], ...facts, live: files.live }, state, now, plugins && pluginProblem(plugins), await fileOpts(files, root))
 }
 
 /**
@@ -66,10 +67,11 @@ export async function stateOf(root: string, orca = orcaCli(process.env.COCKPIT_O
 export async function filesStateOf(root: string, now = Date.now()): Promise<StateReport> {
   const files = await loadFiles(root, emptyFiles())
   if (!files.cockpit) throw new Error(files.errors[0] ?? `${root}/.orca/cockpit.json がありません`)
-  return report(files.cockpit, files.log, files.archive, undefined, 'skipped', now, undefined, fileOpts(files, root))
+  return report(files.cockpit, files.log, files.archive, { workers: [], live: files.live }, 'skipped', now, undefined, await fileOpts(files, root))
 }
 
-const fileOpts = (files: Files, root: string) => ({ utterances: files.utterances, notices: files.notices, firstSeen: files.firstSeen, taskSeen: files.taskSeen, rulings: files.rulings, consults: files.consults, marks: files.marks, asks: files.asks, askMarks: files.askMarks, root })
+const fileOpts = async (files: Files, root: string) => ({
+  leadTimes: leadTimes(await readReceipts(process.env.COCKPIT_DIR ?? path.join(os.homedir(), 'Library/Application Support/cockpit'), root)), utterances: files.utterances, notices: files.notices, firstSeen: files.firstSeen, taskSeen: files.taskSeen, rulings: files.rulings, consults: files.consults, marks: files.marks, asks: files.asks, askMarks: files.askMarks, root })
 
 if (import.meta.main) {
   const args = process.argv.slice(2)

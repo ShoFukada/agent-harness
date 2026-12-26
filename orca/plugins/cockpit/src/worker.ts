@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { OrcaWorkerApi } from 'orca/worker'
+import { polish } from './polish.ts'
 import { clipDraft, clipText, isDraftFormat } from './clip.ts'
 import { COUNTED, overlay, type UserLog } from './model.ts'
 import type { AgentRow, CockpitView, TalkResult } from './protocol.ts'
@@ -15,7 +16,8 @@ import { boardReply, cardReply, related, summaryOf, summaryReply } from './deliv
 import { openTarget } from '../window/open.ts'
 import { createBoards, type Ws } from '../window/boards.ts'
 import { workspaceStreams, type PsRow } from '../window/orca-state.ts'
-import { recordOp } from '../window/actions.ts'
+import { mailboxOf, type MailOrca } from '../window/mail.ts'
+import { answers, recordOp } from '../window/actions.ts'
 import { orcaCli, type Orca } from '../window/orca-cli.ts'
 
 export const cockpitDir = () => process.env.COCKPIT_DIR ?? path.join(os.homedir(), 'Library/Application Support/cockpit')
@@ -89,7 +91,7 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
   function facts(ws: Ws): OrcaFacts {
     const { root, files } = ws
     const workers = hostAgents.get(root)?.filter((a) => a.terminalId !== files.cockpit?.main?.terminal)
-    if (!boards.snap.at) return { workers: workers ?? [], owners: undefined }
+    if (!boards.snap.at) return { live: files.live, workers: workers ?? [], owners: undefined }
     const f = boards.facts(ws)
     // 直近の Host の知らせは、次の CLI の読み直しよりも新しい。子の worktree の行は残す。
     if (workers) f.workers = [...workers, ...f.workers.filter((a) => a.worktree && a.worktree !== root)]
@@ -279,6 +281,16 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     await ensure()
     return cardReply(await view(root), id)
   })
+  const sender = source()
+  const answer = answers({
+    orca: sender, snap: () => boards.snap, knownWs: boards.knownWs,
+    from: (root) => mailboxOf(sender as MailOrca, cockpitDir(), root),
+    stale: () => !!boards.refreshing || Date.now() - boards.snap.at > 5000,
+    refresh: () => boards.refreshOrca(),
+    background: () => void boards.refreshOrca().then(() => announce(focused)),
+    recorded: (ws) => announce(ws.root)
+  })
+  orca.panels.handle('cockpit.answer', (input) => answer(input))
   orca.panels.handle('cockpit.op', async (input) => {
     await ensure()
     const ws = boards.knownWs(input.root)
@@ -327,7 +339,7 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     if (o.terminal) {
       const { focused } = await orca.host.call('terminal.focus', { terminalId: o.terminal }).catch(() => ({ focused: false }))
       res = focused ? { opened: true, how: `${name}の端末` }
-        : { opened: false, how: `${name}の端末`, reason: `${o.how === 'main' ? '窓口' : `担当「${name}」`}の端末を Orca が前に出せませんでした。窓の「担当と話す」か、Orca のサイドバーから開いてください` }
+        : { opened: false, how: `${name}の端末`, reason: `${o.how === 'main' ? '窓口' : `担当「${name}」`}の端末を Orca が前に出せませんでした。窓の「担当と話す」か、Orca の作業場所から開いてください` }
     } else {
       const chat = o.session && boards.snap.owners.find((x) => x.session === o.session)
       const target = chat && chat.worktree || root
@@ -352,6 +364,8 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     }
     return { focused: await openWorkspace(worktree), how: '作業場所' }
   })
+  orca.panels.handle('cockpit.polish', async ({ text }) =>
+    typeof text === 'string' ? polish(text) : { reason: '本文の形が違います' })
   orca.panels.handle('cockpit.copy', async ({ text }) =>
     typeof text === 'string' ? clipText(text) : { copied: false, reason: '本文の形が違います' })
   orca.panels.handle('cockpit.clip', async ({ text, format }) =>

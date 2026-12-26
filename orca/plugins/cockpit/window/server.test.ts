@@ -1549,10 +1549,10 @@ test('窓の要対応（t176）: 件数の欄はタブの数と同じ行だけ�
   assert.ok(mine.every(countedRow))
   const h0 = renderWindow(m, newUi(), now, (x) => x)
   assert.match(h0, new RegExp(`data-tab="todo" aria-selected="true">要対応<span class="n">${b.d.total}</span>`))
-  assert.equal(h0.slice(0, h0.indexOf('一緒に進めている')).match(/class="cardrow /g)?.length, b.d.total)
+  assert.equal(h0.split('class="tblock"')[1]?.match(/class="cardrow /g)?.length, b.d.total)
   // 行の出どころが全部そろっている（帳簿のカード・端末の停止・問い・Dispatch・一緒に作る仕事）。
   const rows: VRow[] = [...todoRows(b), ...b.d.reports.map((r) => ({ ...r, v: b.v }))]
-  assert.deepEqual([...new Set([...rows, ...b.d.heads].map((r) => rowSource(r.card.id)))].sort(), ['agent', 'ask', 'card', 'cowork', 'dispatch'])
+  assert.deepEqual([...new Set([...rows, ...b.d.cowork].map((r) => rowSource(r.card.id)))].sort(), ['agent', 'ask', 'card', 'cowork', 'dispatch'])
   const pressed: string[] = []
   for (const r of rows) {
     const h = renderWindow(m, { ...newUi(), sel: keyOf(r) }, now, (x) => x)
@@ -1584,9 +1584,9 @@ test('窓の要対応（t176）: 件数の欄はタブの数と同じ行だけ�
     }
   }
   // 頼むカード（d21）がある一緒に作る仕事（s2）は、行ではなく要対応の見出しのボタンで担当を開く（R259）。
-  const head = b.d.heads.find((r) => r.card.stream === 's2')!
+  const head = b.d.cowork.find((r) => r.card.stream === 's2')!
   const at = h0.indexOf(`data-act="focus" data-key="${keyOf(head)}"`)
-  assert.ok(at > 0 && at < h0.indexOf('一緒に進めている'), '見出しのボタンは要対応の欄')
+  assert.ok(at > 0 && at > h0.indexOf('一緒に進めている') && at < h0.indexOf('class="cardrow '), '担当を開くボタンはカードの前')
   const fr = await post('focus', { terminalId: head.agent?.terminalId, worktree: head.agent?.worktree })
   assert.deepEqual([fr.status, fr.body.focused], [200, true])
   pressed.push('cowork:focus')

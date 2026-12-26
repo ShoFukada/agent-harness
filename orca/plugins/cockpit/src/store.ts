@@ -6,7 +6,7 @@ import path from 'node:path'
 import { runBin } from './clip.ts'
 import {
   dismissable, isSynthetic, KIND_LABEL, OTHER, TIDY_KINDS, TIDY_LABEL, type TidyKind, nextOp, overlay, parseHandoff, textError, parseArchive, parseCockpit, parseUserLog, unappliedOps, UNDO_GRACE_MS, openTidyOps, sameTidy,
-  ANSWER_VIA, ASK_ID, isAnswerItem, isAskItem, latestAnswer, latestChoices, RETURN_ID, taskSig, type TaskSeen, type AskAnswer, type AskEntry, type AskMark, type AskReturn, type AskThread, type ReturnMark, type Card, type Cockpit, type ConsultMemo, type ConsultReturn, type Handoff, type Op, type Ruling, type UserLog, type Utterance
+  ANSWER_VIA, ASK_ID, isAnswerItem, isAskItem, latestAnswer, latestChoices, RETURN_ID, taskSig, type TaskSeen, type AskAnswer, type AskEntry, type AskMark, type AskReturn, type AskThread, type ReturnMark, type Card, type Cockpit, type ConsultMemo, type ConsultReturn, type Handoff, type Op, type Ruling, type UserLog, type Live, type LiveSummary, type Utterance
 } from './model.ts'
 import type { NotifyResult, OpInput } from './protocol.ts'
 
@@ -28,6 +28,7 @@ export function signalText(ops: Op[]): string {
 const FIGURE_PATH = /^\.orca\/cockpit\/figures\/[\w.-]+\.svg$/
 
 export type Files = {
+  live?: Live
   cockpit?: Cockpit
   log: UserLog
   archive: Card[]
@@ -298,6 +299,17 @@ export async function readInOrca(root: string, rel: string): Promise<string | un
   return readText(real)
 }
 
+export function livePath(id: string) {
+  if (!id || id.includes('/')) throw Error('仕事の id をファイル名にできません')
+  return `.orca/cockpit/live/${id}.json`
+}
+
+export function validSummary(v: unknown): v is LiveSummary {
+  const line = (x: unknown) => typeof x === 'string' && !!x.trim() && !/[\r\n\u2028\u2029]/.test(x) && [...x].length <= 100
+  return !!v && typeof v === 'object' && 'decided' in v && line(v.decided) && 'now' in v && line(v.now) &&
+    'ball' in v && (v.ball === 'you' || v.ball === 'lead') && 'at' in v && typeof v.at === 'string' && Number.isFinite(Date.parse(v.at))
+}
+
 /** 読めたファイルだけ差し替え、壊れたものは prev の中身を保ってエラーを 1 行残す。 */
 export async function loadFiles(root: string, prev: Files): Promise<Files> {
   const next: Files = {
@@ -320,6 +332,18 @@ export async function loadFiles(root: string, prev: Files): Promise<Files> {
     asked[0] = askMarks(text)
     next.cockpit = text === undefined ? undefined : parseCockpit(text, next.errors)
   })
+  const live: Live = {}
+  await Promise.all((next.cockpit?.streams ?? []).filter((s) => s.form === 'cowork').map(async ({ id }) => {
+    try {
+      const text = await readInOrca(root, livePath(id))
+      if (text === undefined) return
+      const v: unknown = JSON.parse(text)
+      live[id] = validSummary(v) ? v : null
+    } catch {
+      live[id] = null
+    }
+  }))
+  next.live = live
   await one('cockpit.user.json', '', (text) => {
     next.log = text === undefined ? { ops: [] } : parseUserLog(text)
   })
@@ -508,7 +532,7 @@ function check(cockpit: Cockpit, log: UserLog, input: Omit<OpInput, 'root'>): vo
   // 片付いた・顧客待ち・決めて受け取り待ちのカードに、もう一度片付ける操作を重ねない（ログと状態が食い違うため）。
   const status = overlay(cockpit, log).find((v) => v.card.id === card.id)?.status
   if (CLOSING.has(input.type) && (status === 'closed' || status === 'waiting')) throw conflict(`「${card.title}」はもう片付いています`)
-  const bad = textError(input.text)
+  const bad = input.type === 'sent' && card.draft && typeof input.text === 'string' ? undefined : textError(input.text)
   if (bad) throw invalid(bad)
   if (card.kind === 'permit' && card.manual && (input.type === 'decide' || input.type === 'accept' || input.type === 'delegate')) throw invalid(`「${card.title}」は手作業の頼みです。済ませたら「済ませた」を押してください`)
   if (input.type === 'decide' && input.option_id === OTHER && !input.text?.trim()) throw invalid('別の答えを書いてください')
@@ -585,15 +609,17 @@ export async function writeAtomic(file: string, text: string): Promise<void> {
  * 自動で合図を送る操作と、次に送れるようになる時刻。取り消しの猶予が過ぎ、まだ知らせていない未反映の操作が対象。
  * 未反映どうしの取り消しの組は除く。話したいも同じく猶予のあとに送る（本文の頭を合図に載せる）。送るのは窓の常駐のプロセスだけ。
  */
-export function signalPlan(c: Cockpit, log: UserLog, notified: number, now: number): { due: Op[]; nextAt?: number } {
+export function signalPlan(c: Cockpit, log: UserLog, notified: number | Receipts, now: number): { due: Op[]; nextAt?: number } {
   const un = unappliedOps(c, log)
+  const main = typeof notified === 'number' ? notified : notified.main
+  const sent = typeof notified === 'number' ? {} : leadTimes(notified)
   const cancelled = new Set(un.filter((o) => o.type === 'undo' && un.some((x) => x.op_id === o.undo_of)).flatMap((o) => [o.op_id, o.undo_of!]))
   const due: Op[] = []
   let nextAt: number | undefined
   let held = Infinity
   for (const o of un) {
     // 「これで決める」は返しが届いてから窓口が反映するので、窓口の本線に合図を送らない（返しは hook が窓口の Run に知らせる。R105）。
-    if (o.op_id <= notified || cancelled.has(o.op_id) || o.type === 'ask_decide' || (o.type === 'undo' && un.some((x) => x.op_id === o.undo_of && x.type === 'ask_decide'))) continue
+    if (o.op_id <= main || sent[o.op_id] || cancelled.has(o.op_id) || o.type === 'ask_decide' || (o.type === 'undo' && un.some((x) => x.op_id === o.undo_of && x.type === 'ask_decide'))) continue
     const at = Date.parse(o.at) + UNDO_GRACE_MS
     if (at <= now) due.push(o)
     else {
@@ -605,28 +631,49 @@ export function signalPlan(c: Cockpit, log: UserLog, notified: number, now: numb
   return { due: due.filter((o) => o.op_id < held), nextAt }
 }
 
-/** どの操作までメインに知らせたか（~/Library/Application Support/cockpit/notified.json。送るのは窓だけ）。 */
-export async function readNotified(dir: string, root: string): Promise<number> {
+/** 窓口への通知位置と、相談役ごとの操作番号・配達時刻。旧形式の数値は窓口の位置。 */
+export type Receipts = { main: number; leads: Record<string, Record<number, number>> }
+export const leadTimes = (r: Receipts): Record<number, number> => Object.assign({}, ...Object.values(r.leads))
+function receipts(x: unknown): Receipts {
+  if (x && typeof x === 'object' && 'main' in x && typeof x.main === 'number' && 'leads' in x && x.leads && typeof x.leads === 'object')
+    return { main: x.main, leads: Object.fromEntries(Object.entries(x.leads).filter(([, v]) => v && typeof v === 'object')) }
+  return { main: typeof x === 'number' ? x : 0, leads: {} }
+}
+
+export async function readNotified(dir: string, root: string) {
+  return (await readReceipts(dir, root)).main
+}
+
+export async function readReceipts(dir: string, root: string): Promise<Receipts> {
   try {
     const v = JSON.parse(await fsp.readFile(path.join(dir, 'notified.json'), 'utf8')) as Record<string, unknown>
-    return typeof v[root] === 'number' ? v[root] : 0
+    return receipts(v[root])
   } catch {
-    return 0
+    return receipts(null)
   }
 }
 
-export async function writeNotified(dir: string, root: string, op: number): Promise<void> {
+export async function writeNotified(dir: string, root: string, op: number, lead?: { to: string; ops: Op[]; applied?: number[] }): Promise<void> {
   const file = path.join(dir, 'notified.json')
   // 案件ごとの位置を 1 つのファイルに持つので、窓の案件どうしが同時に書くと先の書き込みが消える。
   const release = await lock(`${file}.lock`)
   try {
-    let v: Record<string, number> = {}
+    let v: Record<string, unknown> = {}
     try {
       v = JSON.parse(await fsp.readFile(file, 'utf8'))
     } catch {
       // 無い・壊れているときは作り直す（失うのは「どこまで知らせたか」だけで、もう一度合図が届くだけ）。
     }
-    v[root] = Math.max(v[root] ?? 0, op)
+    const r = receipts(v[root])
+    if (lead) {
+      // 窓口の送信だけ失敗しても、届いた番号を飛ばして再送できる。担当が替わっても再送しない。
+      const applied = new Set(lead.applied)
+      for (const times of Object.values(r.leads))
+        for (const id of applied) delete times[id]
+      const times = r.leads[lead.to] ??= {}
+      for (const o of lead.ops) times[o.op_id] = Date.now()
+    } else r.main = Math.max(r.main, op)
+    v[root] = Object.keys(r.leads).length ? r : r.main
     await writeAtomic(file, JSON.stringify(v) + '\n')
   } finally {
     await release()

@@ -90,6 +90,7 @@ export type OwnerLive = {
 
 /** 1 つの案件の操縦席。 */
 export type CockpitView = {
+  live?: import('./model.ts').Live
   /** パネルで別の作業場所から見ているとき、その場所の仕事の id。特定できなければ空。 */
   here?: string[]
   noBrowserProfile?: boolean
@@ -186,6 +187,7 @@ export type OpenInput = OpenOptions & { root: string; path?: string; url?: strin
 /** 失敗時は reason、開いた後の案内や配色の変更に失敗した理由は note に入れる。 */
 export type OpenResult = { opened: boolean; how?: string; reason?: string; note?: string }
 /** 送る文面を宛先の書式でクリップボードに入れた結果。subject はメールの先頭の「件名:」行（本文からは外す）。 */
+export type PolishResult = { text: string; warning?: string } | { reason: string }
 export type ClipResult = { copied: boolean; subject?: string; reason?: string }
 /** 帯の印・「端末を開く」の結果。how は前に出したもの（端末かワークスペース）。 */
 /** how は前に出したもの。worktree を前に出したときは「作業場所」（ワークスペースの名前は利用者の語でないので出さない）。 */
@@ -210,6 +212,7 @@ export type BoardSummary = {
   name: string
   state: CockpitView['state']
   total: number
+  replies: number
   counts: Partial<Record<Card['kind'], number>>
   errors: string[]
 }
@@ -231,6 +234,8 @@ declare module 'orca' {
     /** 素の文字列をクリップボードに入れる。 */
     'cockpit.copy': { input: { text: string }; output: ClipResult }
     /** 送る文面を clip-draft に渡し、宛先の書式でクリップボードに入れる。 */
+    'cockpit.polish': { input: { text: string }; output: PolishResult }
+    'cockpit.answer': { input: AnswerInput; output: AnswerResult }
     'cockpit.clip': { input: { text: string; format: DraftFormat }; output: ClipResult }
     /** カードの担当を開く（担当の端末を前に出す。チャットの担当はワークスペースを開く）。 */
     /** root と item_rev は画面が表示していたもの。案件が無くなったあと・担当が書き換えたあとの要求は断る。 */

@@ -450,7 +450,7 @@ export async function currentDispatches(c: Cockpit | undefined, chain: Chain, ca
   return workerDispatches((c?.tasks ?? []).filter((t) => t.state !== 'ok'), chain, cache)
 }
 
-async function workerDispatches(records: { id: string; worker?: TaskWorker }[], chain: Chain, cache: Map<string, TaskLink>) {
+export async function workerDispatches(records: { id: string; worker?: TaskWorker }[], chain: Chain, cache: Map<string, TaskLink>) {
   const live = records.filter((t) => t.worker?.run_id)
   const current: Record<string, string> = {}
   const status: Record<string, string> = {}

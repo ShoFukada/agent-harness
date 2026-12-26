@@ -2,7 +2,7 @@ import { actionVerb, COWORK_ID, STAGES, stageOf, FORMS, FORM_LABEL, KIND_LABEL, 
 import { fmtDate, nearDate, tokyoDay, upcomingMilestones } from './dates.ts'
 import { REPLY_LABEL, STOP_LABEL, byUrgency, countedRow, statusFallback, routeProblem, type IdleTask, type JobState, type JobView, type Row, type TaskView } from './state.ts'
 import {
-  actsHtml, cardContent, excerptHtml, standbyHtml, points, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
+  actsHtml, coworkHtml, cardContent, excerptHtml, standbyHtml, points, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
   type Board, type Model, type Theme, type Ui, type VRow
 } from './view.ts'
 import { markdown } from './markdown.ts'
@@ -138,7 +138,7 @@ function cardRow(b: Board, r: VRow, cur: string | undefined, now: number, closed
 const FORM_ORDER = FORMS
 const formChip = (f: StreamForm | undefined) => (f ? `<span class="fm f-${f}">${esc(FORM_LABEL[f])}</span>` : '')
 
-function groupHead(b: Board, sid: string, xs: VRow[], closed = false, mine = false): string {
+function groupHead(b: Board, sid: string, xs: VRow[], closed = false): string {
   const s = b.v.cockpit!.streams.find((x) => x.id === sid)
   const n = closed ? `対応済み ${xs.length} 件` : `${xs.length} 件`
   if (sid === ORCA) return `<div class="gh"><b>停止中のエージェント</b><span class="mut">${n}・Orca より</span></div>`
@@ -148,28 +148,21 @@ function groupHead(b: Board, sid: string, xs: VRow[], closed = false, mine = fal
   // 工程は仕事の名前の横に置き、右の列は行の期限・経過だけにする（右に工程と期限が混ざって右端がずれる。初見 2 巡目 2）。
   // 担当の名前が仕事の名前と同じなら出さない（初見 2 巡目 3）。
   const prog = phaseBar(ts, s.form, j?.state)
-  return `<div class="gh f-${s.form ?? 'none'}">${formChip(s.form)}<b>${esc(s.title)}</b>${prog ? `<span class="prog">${prog}</span>` : ''}<span class="mut">${n}</span>${j?.owner && j.owner.title !== s.title ? `<span class="mut">担当: ${esc(j.owner.title)}</span>` : ''}${mine ? coworkHead(b, sid) : ''}</div>`
-}
-
-/** 頼むカードがある一緒に作る仕事は、見出しに担当の様子とチャット（端末）へ移るボタンを出す（一緒に進めているに同じ仕事を重ねない。R259）。 */
-function coworkHead(b: Board, sid: string): string {
-  const r = b.d.heads.find((x) => x.card.stream === sid)
-  if (!r) return ''
-  return `${excerptHtml(r)}<button class="btn quiet" type="button" data-act="focus" data-key="${esc(keyOf(r))}">担当の${r.agent?.chat ? 'チャット' : '端末'}を開く</button>`
+  return `<div class="gh f-${s.form ?? 'none'}">${formChip(s.form)}<b>${esc(s.title)}</b>${prog ? `<span class="prog">${prog}</span>` : ''}<span class="mut">${n}</span>${j?.owner && j.owner.title !== s.title ? `<span class="mut">担当: ${esc(j.owner.title)}</span>` : ''}</div>`
 }
 
 function viewTodo(b: Board, ui: Ui, now: number, svg: Svg): string {
   const sec = todoSections(b)
   const reps = vrows(b, b.d.reports)
-  const groups = (gs: [string, VRow[]][], mine = false) => gs.map(([sid, xs]) => `<section class="sgrp">${groupHead(b, sid, xs, false, mine)}<div class="rows">${xs.map((r) => cardRow(b, r, ui.sel, now, false, ui.since?.rows[keyOf(r)])).join('')}</div></section>`).join('')
+  const groups = (gs: [string, VRow[]][]) => gs.map(([sid, xs]) => `<section class="sgrp">${groupHead(b, sid, xs)}<div class="rows">${xs.map((r) => cardRow(b, r, ui.sel, now, false, ui.since?.rows[keyOf(r)])).join('')}</div></section>`).join('')
   const mine = flat(sec.mine)
   const together = flat(sec.together)
   const fixing = flat(sec.fixing)
   const head = (label: string, n: number) => `<h2 class="tsec">${esc(label)}<span class="mut">${n} 件</span></h2>`
   const list = mine.length
-    ? `<section class="tblock">${together.length || fixing.length || reps.length ? head('要対応', mine.length) : ''}${groups(sec.mine, true)}</section>`
+    ? `<section class="tblock">${b.d.cowork.length || together.length || fixing.length || reps.length ? head('要対応', mine.length) : ''}${groups(sec.mine)}</section>`
     : '<div class="calm"><b>要対応 0 件</b></div>'
-  const tg = together.length ? `<section class="tblock">${head('一緒に進めている', together.length)}${groups(sec.together)}</section>` : ''
+  const tg = together.length ? `<section class="tblock">${head('相談', together.length)}${groups(sec.together)}</section>` : ''
   const fixOpen = fixingOpen(sec, ui)
   const fx = fixing.length ? `<details class="tfold" data-fold="todo-fixing"${fixOpen ? ' open' : ''}><summary>${head('直しを頼んだもの', fixing.length)}</summary><div class="tblock">${groups(sec.fixing)}</div></details>` : ''
   const rd = reps.length ? `<section class="tblock readonly">${head('報告（参照のみ）', reps.length)}<div class="rows">${reps.map((r) => cardRow(b, r, ui.sel, now)).join('')}</div></section>` : ''
@@ -177,7 +170,7 @@ function viewTodo(b: Board, ui: Ui, now: number, svg: Svg): string {
   const all = [...mine, ...together, ...fixing, ...reps]
   const cur = all.find((r) => keyOf(r) === ui.sel)
   const next = cur ? order[order.indexOf(keyOf(cur)) + 1] : undefined
-  return `<div class="wpane" aria-label="要対応">${list}${standbyHtml([b], ui)}${tg}${fx}${rd}</div><aside class="wside" aria-label="詳細">${cur ? detail(b, cur, ui, now, svg, next) : ''}</aside>`
+  return `<div class="wpane" aria-label="要対応">${coworkHtml([b], ui)}${list}${standbyHtml([b], ui)}${tg}${fx}${rd}</div><aside class="wside" aria-label="詳細">${cur ? detail(b, cur, ui, now, svg, next) : ''}</aside>`
 }
 
 /** 種類ごとの「最初に見える部分」。決めるのに要るものだけを出し、残りは「詳しく」に畳む。 */
@@ -208,7 +201,7 @@ function firstOfKind(r: VRow, ui: Ui, svg: Svg, now: number): string {
       // 頼んだ直しの原文は「出した指示」に出す（二重にしない）。依頼の原文は成果物と見比べるので最初に見せる。
       const links = [c.href && linkBtn('成果物を開く', c.href), c.diff && linkBtn('差分を開く', c.diff)].filter(Boolean).join('')
       // 見る対象（成果物・差分）は押す順に、ふつうのボタンの大きさで先頭に置く（初見 6）。
-      return [links ? `<div class="links main">${links}</div>` : '', fld('確認事項', points(c.look_for)), fld('依頼の原文', clampQuote(c.request, ui, `cont:${keyOf(r)}`)), sampleHtml(r)].join('')
+      return [links ? `<div class="links main">${links}</div>` : '', fld('確認事項', points(c.look_for)), fld('依頼の原文', clampQuote(c.request, ui, `cont:${keyOf(r)}`)), sampleHtml(r, ui)].join('')
     }
     case 'decide':
       return [fld('これは何か', rich(c.context?.what, c.repo)), optionsHtml(r, ui), compareParts(r, svg), fld('得られること', rich(c.context?.gain, c.repo)), fld('失うこと', rich(c.context?.cost, c.repo))].join('')
@@ -409,7 +402,7 @@ const idleOf = (b: Board, t: TaskView) => b.d.idle.find((x) => x.task === t.task
 function taskRow(t: TaskView, todo: Map<string, VRow[]>, cur: string | undefined, now: number, mark?: Mark, idle?: IdleTask): string {
   const st = stateOf(t, todo.get(t.task.id) ?? [])
   const reply = st !== 'ok' && replyWait(todo.get(t.task.id) ?? [])
-  const chips = (todo.get(t.task.id) ?? []).map((r) => `<button type="button" class="chip kc k-${r.card.kind}" data-jump="${esc(keyOf(r))}" title="要対応で開く: ${esc(r.card.title)}">${kindName(r)}を開く</button>`).join('')
+  const chips = (todo.get(t.task.id) ?? []).filter((r) => !r.card.id.startsWith(COWORK_ID)).map((r) => `<button type="button" class="chip kc k-${r.card.kind}" data-jump="${esc(keyOf(r))}" title="要対応で開く: ${esc(r.card.title)}">${kindName(r)}を開く</button>`).join('')
   // 状況は事実から決めた 1 行（待っているもの・前提・作業の様子。R204）。next（作業の手順）は詳細の「次にやること」で読む。
   const sub = st === 'ok' ? '' : t.label
   const subHtml = sub && note(sub)
@@ -500,7 +493,7 @@ function taskDetail(b: Board, t: TaskView, ui: Ui, nowMs: number): string {
   }
   // 状態は一覧の行と同じ根拠（要対応の行）で決める。
   const shown = stateOf(t, b.d.queue.filter((r) => r.card.tasks?.includes(task.id)))
-  const reply = shown !== 'ok' && replyWait(b.d.queue.filter((r) => r.card.tasks?.includes(task.id)))
+  const reply = shown !== 'ok' && replyWait(b.d.cowork.filter((r) => r.card.tasks?.includes(task.id)))
   const reqs = b.d.requests.filter((r) => r.req.tasks?.includes(task.id))
   // 済の条件はチェックの形にする（「未」の 1 字で示さない。初見 13）。読み上げには語を渡す。
   // まだの条件を先に見せ、済んだ条件は「済 n 件」に畳む（長い一覧で詳細が済の条件で埋まった。追加 38）。
@@ -661,7 +654,7 @@ function watchDetail(r: WatchRow, now: number): string {
 function viewWhole(b: Board, ui: Ui, now: number, svg: Svg): string {
   const c = b.v.cockpit!
   const todo = new Map<string, VRow[]>()
-  for (const r of todoRows(b)) for (const t of r.card.tasks ?? []) todo.set(t, [...(todo.get(t) ?? []), r])
+  for (const r of [...todoRows(b), ...b.d.cowork]) for (const t of r.card.tasks ?? []) todo.set(t, [...(todo.get(t) ?? []), r])
   const form = (j: JobView) => formOf(b, j.id)
   const live = b.d.jobs.filter((j) => j.state !== 'done')
   const done = b.d.jobs.filter((j) => j.state === 'done')

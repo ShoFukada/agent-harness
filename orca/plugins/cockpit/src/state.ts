@@ -2,7 +2,7 @@
 // 手書きの値を事実の代わりに出すと、画面とメインの認識が事実と食い違ったため（2026-11-16）。
 import {
   COUNTED, COWORK_ID, cleanupText, openTidyOps, KIND_LABEL, isSynthetic, taskSig, missingFields, overlay, shownTask, timeOf, metCount, waitMet, worstState,
-  type AskMark, type AskThread, type Card, type CardEffect, type CardKind, type CardView, type Cockpit, type ConsultMemo, type ReturnMark, type Owner, type Request, type Ruling, type ShownWhy, type Stream, type Task, type TaskSeen, type TaskShown, type TaskState, type UserLog, type Utterance, type Wait, type WaitKind
+  type Live, type LiveSummary, type AskMark, type AskThread, type Card, type CardEffect, type CardKind, type CardView, type Cockpit, type ConsultMemo, type ReturnMark, type Owner, type Request, type Ruling, type ShownWhy, type Stream, type Task, type TaskSeen, type TaskShown, type TaskState, type UserLog, type Utterance, type Wait, type WaitKind
 } from './model.ts'
 import type { AgentRow, Ask, DispatchFact, OwnerLive, QuestionFact, StopReason } from './protocol.ts'
 import { DAY, dueAt, fmtDate, tokyoDay, tokyoStart } from './dates.ts'
@@ -34,7 +34,7 @@ const STOP_UNBLOCK: Record<StopReason, [boolean, string]> = {
  * coordinating は一緒に作る仕事の担当（帳簿の owners の id）→ その担当が自分の Run で動かしている、終わっていない worker の Dispatch。
  * 読めた担当だけが入る（読めなかった担当は、worker を待っているか分からないものとして扱う）。
  */
-export type OrcaFacts = { automations?: { id: string; name: string }[]; workers: AgentRow[]; dispatches?: Record<string, DispatchFact | null>; owners?: OwnerLive[]; ownersStale?: boolean; current?: Record<string, string>; terminals?: string[]; terminalsPartial?: boolean; questions?: QuestionFact[]; coordinating?: Record<string, string[]> }
+export type OrcaFacts = { live?: Live; automations?: { id: string; name: string }[]; workers: AgentRow[]; dispatches?: Record<string, DispatchFact | null>; owners?: OwnerLive[]; ownersStale?: boolean; current?: Record<string, string>; terminals?: string[]; terminalsPartial?: boolean; questions?: QuestionFact[]; coordinating?: Record<string, string[]> }
 
 /** タスクの今の Dispatch。Run の続きを引けていなければ undefined。 */
 export const currentDispatch = (t: Task, facts: OrcaFacts | undefined): string | undefined => (t.worker ? facts?.current?.[t.id] : undefined)
@@ -63,6 +63,8 @@ export type Row = CardView & {
   agent?: AgentRow
   /** 一緒に作る仕事の題の下に出す、担当の問いか現在の様子。 */
   excerpt?: string
+  summary?: LiveSummary | null
+  staleSummary?: boolean
   /** after_card から作る手順番号と次の題。 */
   step?: string
   cleanup?: { text: string; reason?: string; requested: boolean }
@@ -114,8 +116,8 @@ export type Derived = {
   queue: Row[]
   /** 窓口が前のカードを閉じるまで順番待ち。 */
   standby: Row[]
-  /** 頼むカードがあるので queue に入れず、要対応のその仕事の見出しに担当の様子と開くボタンを出す「共同作業中」の行（R259）。 */
-  heads: Row[]
+  cowork: Row[]
+  replies: number
   /** 「担当と話す」を押して、同じ版のまま私の番に残っているカード。 */
   talking: Row[]
   /** 見てで直しを頼んだカード（件数から外す）。 */
@@ -145,7 +147,7 @@ export type Derived = {
 }
 export type StaleStatus = { basis: string[]; was?: string[] }
 
-export const countedRow = (r: Pick<Row, 'card' | 'agent'>) => COUNTED.includes(r.card.kind) || (r.card.id.startsWith(COWORK_ID) && !!r.agent?.ask)
+export const countedRow = (r: Pick<Row, 'card'>) => COUNTED.includes(r.card.kind)
 
 const RANK: Record<CardKind, number> = { stuck: 0, permit: 1, decide: 2, send: 3, review: 4, consult: 5, inbox: 6, talk: 7, report: 8 }
 const dueKey = (r: Row) => (r.card.kind === 'stuck' ? -Infinity : r.card.due ? dueAt(r.card.due) || Infinity : Infinity)
@@ -256,7 +258,7 @@ export function outsideOnly(tasks: Map<string, TaskView>, stream: string): TaskV
 }
 
 /**
- * 一緒に作る仕事（cowork）を、カードの有無に関わらず 1 行作る（R128・R145）。頼むカードがある仕事の返事待ちでない行は、derive が要対応の見出しに回す（R259）。開くボタンは担当のチャットか端末を前に出す（詰まりの行と同じ経路）。
+ * 一緒に作る仕事（cowork）を、カードの有無に関わらず 1 行作る（R128・R145）。開くボタンは担当のチャットか端末を前に出す（詰まりの行と同じ経路）。
  * 深田さんの返事待ちは同じ行で示す: 担当がターンを終えて開いたまま（orca agent list の state が done）、担当の問いの詰まり（AskUserQuestion・許可の確認）、
  * または仕事の協議中のカード（担当が作業に戻っていないもの）。問いの詰まりはこの行に寄せて 2 行にしない。
  * 協議中のカードは承認などの返答が要るので残す。利用枠・ログイン切れ・エラーで止まった担当は、その詰まりの行を残し、返事待ちにしない。
@@ -264,17 +266,19 @@ export function outsideOnly(tasks: Map<string, TaskView>, stream: string): TaskV
  * 任せる・見張るの担当は出さない（担当は窓口に status や worker_done を返してターンを終えるので、ターンの終わりが深田さんの番ではない）。
  * 担当の様子を読めない場合は作らない。absorbed はこの行に寄せた行。
  */
-function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, input: {
+function coworkRows(c: Cockpit, root: string, supplied: OrcaFacts | undefined, input: {
   queue: Row[]; all: Row[]; tasks: Map<string, TaskView>; log: UserLog; now: number
 }): { rows: Row[]; absorbed: Set<Row> } {
   const { queue, all, tasks, log, now } = input
   const absorbed = new Set<Row>()
-  if (!facts?.owners) return { rows: [], absorbed }
+  const facts = supplied ?? { workers: [] }
+  const seen = new Set<string>()
   const rows = coworkOwners(c).flatMap((o): Row[] => {
     const s = c.streams.find((x) => x.id === o.stream)!
-    if (queue.some((r) => r.card.id === `${COWORK_ID}${s.id}`)) return []
+    if (seen.has(s.id)) return []
+    seen.add(s.id)
     const owner = ownerOf(c, { owner: o.id, stream: s.id }, facts)
-    const live = owner.session ? facts.owners!.find((x) => x.session === owner.session) : undefined
+    const live = owner.session ? facts.owners?.find((x) => x.session === owner.session) : undefined
     const state = coworkState(owner, facts)
     const self = (a: Pick<AgentRow, 'session' | 'terminalId'>) => (!!owner.session && a.session === owner.session) || (!!owner.terminal && a.terminalId === owner.terminal)
     // 担当自身の停止（Orca の端末・チャットから作った行）だけを見る。担当宛てに届いた worker の question の行は、宛先の handle を持つが担当の問いではない。
@@ -302,10 +306,14 @@ function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, inpu
       reason: left.length ? `残す理由：${left[0]!.label}${left.length > 1 ? `ほか${left.length - 1}件` : ''}` : undefined,
       requested: openTidyOps(c, log).some((op) => op.text === instruction)
     }
-    const waiting = !cleanup && !failed && (!!asked || ((!busy || asksBack || unread) && (state === 'done' || (talking && state !== 'working'))))
-    const excerpt = cleanup ? '片付け候補' : !waiting ? `共同作業中（担当は${state === 'working' ? '作業中' : busy && !failed ? ' worker の作業待ち' : state ? (OWNER_WORD[state] ?? '入力待ち') : '状態不明'}）`
-      : asked?.agent?.ask?.kind === 'permit' ? asked.card.title : question ? askLine(question) : `担当「${owner.title}」が返事を待っている`
-    const at = asked?.card.since ?? (live?.updatedAt ? new Date(live.updatedAt).toISOString() : undefined)
+    const summary = facts.live?.[s.id]
+    const unknown = !state || (owner.how === 'chat' && facts.ownersStale)
+    const waiting = !cleanup && !failed && (!!asked || (unknown ? summary?.ball === 'you'
+      : (!busy || asksBack || unread) && (state === 'done' || (talking && state !== 'working'))))
+    const stale = !!summary && !!ended && state !== 'working' && Date.parse(summary.at) < ended
+    const ask = asked?.agent?.ask?.kind === 'permit' ? asked.card.title : question && askLine(question)
+    const excerpt = cleanup ? '片付け候補' : ((waiting && (stale || asked)) ? ask : undefined) || summary?.now || ask || s.status || '—'
+    const at = asked?.card.since ?? (ended ? new Date(ended).toISOString() : undefined)
     const card: Card = {
       id: `${COWORK_ID}${s.id}`, rev: live?.updatedAt ?? 0, kind: 'talk', state: 'open', stream: s.id,
       ...(waiting && at && { since: at }),
@@ -314,7 +322,7 @@ function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, inpu
       ...(text && { last: { text, by: '担当', ...(at && { at }) } }),
       // 返事の本文が読めたときは、開くボタンで足りるので「次」を書かない（Neon）。
       next: cleanup ? undefined : !waiting ? (failed ? '担当が止まっている。止まった行の直し方を確認する'
-        : busy && state !== 'working' ? '担当は worker の報告を待っている。報告が届くと担当が続ける' : '担当が作業中。開くと途中の様子を確認できる')
+        : busy && state !== 'working' ? '担当は worker の報告を待っている。報告が届くと担当が続ける' : undefined)
         : text ? undefined : `${owner.how === 'terminal' ? '端末' : 'チャット'}から返事の本文を読めませんでした。開いて確認してください`
     }
     const agent: AgentRow = asked?.agent ?? {
@@ -322,11 +330,10 @@ function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, inpu
       worktree: live?.worktree, ...(owner.how !== 'terminal' && { chat: true }), session: owner.session,
       ...(waiting && { ask: { kind: 'question' as const, text: text ?? excerpt, from: `担当（${owner.title}）があなたの返事を待っている` } })
     }
-    return [{ card, status: 'mine', pending: false, root, ws: c.workspace.name, owner, stream: s, agent, excerpt, ...(cleanup && { cleanup }) }]
+    return [{ card, status: 'mine', pending: false, root, ws: c.workspace.name, owner, stream: s, agent, excerpt, summary, staleSummary: stale, ...(cleanup && { cleanup }) }]
   })
   return { rows, absorbed }
 }
-const OWNER_WORD: Partial<Record<AgentRow['state'], string>> = { blocked: '許可待ち', waiting: '入力待ち', done: '待機' }
 const ASKS_BACK = /(?:[？?]|ください|下さい|お願いします|お願いいたします|ますか|ですか|でしょうか)[。.」』）)\s]*$/
 
 /**
@@ -476,10 +483,7 @@ export function derive(c: Cockpit, log: UserLog, archive: Card[], root: string, 
   const cowork = coworkRows(c, root, facts, { queue: found, all: rows.filter((r) => !pending.has(r.card.id)), tasks, log, now })
   const idle = idleTasks(c, tasks, facts, opts.taskSeen, now)
   const rest = found.filter((r) => !cowork.absorbed.has(r))
-  // 深田さんに頼むカードがある仕事の「共同作業中」の行は、要対応のその仕事の見出しにまとめ、一緒に進めているに同じ仕事を重ねない（R259）。
-  const asking = new Set(rest.filter(countedRow).map((r) => r.card.stream))
-  const heads = cowork.rows.filter((r) => !r.cleanup && !r.agent?.ask && asking.has(r.card.stream))
-  const queue = [...rest, ...cowork.rows.filter((r) => !heads.includes(r))].sort(byUrgency)
+  const queue = rest.sort(byUrgency)
   const counts = Object.fromEntries(Object.keys(RANK).map((k) => [k, 0])) as Counts
   for (const r of queue) counts[r.card.kind]++
   const total = queue.filter(countedRow).length
@@ -493,12 +497,12 @@ export function derive(c: Cockpit, log: UserLog, archive: Card[], root: string, 
   const reqGaps = requests.filter((r) => r.missing.length).map((r): Gap => ({ kind: 'request', id: r.req.id, title: r.req.title, missing: r.missing, since: r.req.at }))
 
   return {
-    views, queue, standby, heads, counts, total, tasks, closed, settled, incomplete, unsorted, requests, idle, leftover, stale,
+    views, queue, standby, cowork: cowork.rows, replies: cowork.rows.filter((r) => r.agent?.ask).length, counts, total, tasks, closed, settled, incomplete, unsorted, requests, idle, leftover, stale,
     talking: queue.filter((r) => r.talking),
     fixing: rows.filter((r) => r.status === 'fixing').sort(byUrgency),
     waiting: rows.filter((r) => r.status === 'waiting').sort((a, b) => timeOf(a.card.awaiting?.since) - timeOf(b.card.awaiting?.since)),
     reports: rows.filter((r) => r.status === 'mine' && !pending.has(r.card.id) && r.card.kind === 'report').sort((a, b) => timeOf(b.card.at) - timeOf(a.card.at)),
-    jobs: jobViews(c, tasks, queue, rows, facts),
+    jobs: jobViews(c, tasks, [...queue, ...cowork.rows], rows, facts),
     gaps: [...incomplete, ...reqGaps, ...unsorted].filter(late)
   }
 }

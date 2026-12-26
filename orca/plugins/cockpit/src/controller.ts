@@ -85,7 +85,9 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
     const boards = boardsOf(feed.views, now)
     c.rows = new Map()
     for (const b of boards)
-      for (const k of ['queue', 'heads', 'fixing', 'waiting', 'reports', 'settled'] as const) for (const r of b.d[k]) c.rows.set(keyOf(r), { ...r, v: b.v })
+      for (const k of ['queue', 'cowork', 'fixing', 'waiting', 'reports', 'settled'] as const) for (const r of b.d[k]) c.rows.set(keyOf(r), { ...r, v: b.v })
+    for (const [key, p] of Object.entries(ui.polish))
+      if (c.rows.get(key)?.card.rev !== p.rev) delete ui.polish[key]
     const shown = ui.filter ? boards.filter((b) => b.root === ui.filter) : boards
     c.order = shown.flatMap((b) => b.d.queue.map((r) => ({ ...r, v: b.v }))).sort(byUrgency).map(keyOf)
     // 操縦席はあるが読めない案件（版 1 のまま・壊れた JSON）は、黙って外さず「見ていない」に理由つきで出す。
@@ -93,7 +95,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       .filter((v) => v.root && !v.cockpit && v.state === 'ok')
       .map((v) => ({ name: v.root!.split('/').pop() ?? v.root!, path: v.root!, why: v.errors[0] ?? '操縦席が読めません' }))
     // 窓は 1 案件だけを描き、操縦席の無いワークスペースは並べない（R39）。読めない操縦席だけ理由つきで出す。
-    const m: Model = { boards, allTotal: feed.allTotal, focused: feed.focused, unseen: win ? unreadable : [...(feed.unseen ?? []), ...unreadable], live: feed.live, errors: feed.errors ?? [], panel: opts.panel }
+    const m: Model = { boards, summaries: feed.summaries, allTotal: feed.allTotal, focused: feed.focused ?? feed.views[0]?.root, unseen: win ? unreadable : [...(feed.unseen ?? []), ...unreadable], live: feed.live, errors: feed.errors ?? [], panel: opts.panel }
     if (win) {
       const b = boardOf(m, ui.filter)
       c.shownRoot = b?.root

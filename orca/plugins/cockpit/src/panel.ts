@@ -20,16 +20,25 @@ const ctl = mount(
       const r = await orca.plugin.request('cockpit.copy', { text })
       if (!r.copied) throw new Error(r.reason)
     },
+    polish: (text) => orca.plugin.request('cockpit.polish', { text }, { timeoutMs: 320_000 }),
+    answer: (input) => orca.plugin.request('cockpit.answer', input, { timeoutMs: 120_000 }),
     clip: (text, format) => orca.plugin.request('cockpit.clip', { text, format })
   },
   { panel: true }
 )
 
-const feed = subscribe((root) => orca.plugin.request('cockpit.get', { root }), (v, errors, allTotal) => {
-  ctl.receive({ allTotal, views: v ? [v] : [], errors: v && !v.cockpit && v.state !== 'missing' ? [...errors, ...v.errors] : errors })
+const feed = subscribe((root) => orca.plugin.request('cockpit.get', { root }), (v, errors, allTotal, summaries, focused) => {
+  ctl.receive({ summaries, focused, allTotal, views: v ? [v] : [], errors: v && !v.cockpit && v.state !== 'missing' ? [...errors, ...v.errors] : errors })
   ctl.draw()
 })
-orca.plugin.on('cockpit.changed', (change) => void feed.changed(change))
+let version = 0
+orca.plugin.on('cockpit.changed', (change) => {
+  void feed.changed(change)
+  const current = ++version
+  void orca.plugin.request('cockpit.summary').then((s) => {
+    if (version === current) feed.summaries(s)
+  }, (e: Error) => feed.report([e.message]))
+})
 
 // CLI の読み直しはページが生きている間だけ。閉じたら request の signal が worker に届く。
 async function refresh() {

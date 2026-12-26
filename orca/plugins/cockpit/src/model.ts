@@ -182,7 +182,12 @@ export function draftRoute(d: Pick<Draft, 'via' | 'href'>): DraftFormat | undefi
   return FORMAT_HOSTS.find(([h]) => u.hostname === h || u.hostname.endsWith(`.${h}`))?.[1]
 }
 
+export type LiveSummary = { decided: string; now: string; ball: 'you' | 'lead'; at: string }
+export type Live = Record<string, LiveSummary | null>
+
 export type Card = {
+  /** 最後に中身を書いた相談役。窓口が書いたものには付けない。 */
+  by?: string
   id: string
   rev: number
   kind: CardKind
@@ -611,7 +616,7 @@ export const OPTION_COLUMNS = ['what_happens', 'pros', 'risk_and_effort'] as con
 
 /** 画面と状態の計算が読むカードの欄の形。種類・状態・id は parseCockpit が先に断る。 */
 export const CARD_SHAPE: Record<string, Shape> = {
-  ...Object.fromEntries(['at', 'created_at', 'after_card', 'due', 'stream', 'owner', 'purpose', 'asked', 'routed', 'why', 'fallback', 'figure', 'request', 'request_id', 'href', 'diff', 'target', 'effect', 'undo',
+  ...Object.fromEntries(['by', 'at', 'created_at', 'after_card', 'due', 'stream', 'owner', 'purpose', 'asked', 'routed', 'why', 'fallback', 'figure', 'request', 'request_id', 'href', 'diff', 'target', 'effect', 'undo',
     'scope', 'reason', 'since', 'unblock', 'next', 'quote', 'issue', 'stance', 'resolved_at', 'resolved_option', 'resolved_text'].map((k) => [k, str])),
   reply: (v) => v === 'needed' || v === 'none',
   resolved_at_inferred: (v) => typeof v === 'boolean', closed_without_review: (v) => typeof v === 'boolean',

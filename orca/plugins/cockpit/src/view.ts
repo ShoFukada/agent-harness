@@ -1,4 +1,5 @@
 // 表示の状態から HTML を作る（DOM に触らない）。窓とパネルが同じ関数を使う。
+import { answerHtml, answerActs, answerWay } from './window-answer.ts'
 import { actionVerb, isNewCard, CONTEXT_FIELDS, COUNTED, COWORK_ID, dismissable, DRAFT_FORMATS, draftFormat, FORMAT_LABEL, KIND_LABEL, OTHER, permitEffect, permitTarget, TEXT_MAX, UNDO_GRACE_MS, type Card, type CardKind, type Repo } from './model.ts'
 import type { CockpitView, FocusResult, OwnerLive, RulingHit, TalkResult } from './protocol.ts'
 import type { Since } from './since.ts'
@@ -8,6 +9,7 @@ import { byUrgency, countedRow, derive, routeProblem, type Derived, type Gap, ty
 export type Board = { root: string; v: CockpitView; d: Derived }
 export type Model = {
   boards: Board[]
+  summaries?: import('./protocol.ts').BoardSummary[]
   focused?: string
   /** 見ていない本線。why があれば操縦席はあるが読めない（版 1 のままなど）。 */
   unseen: { name: string; path: string; why?: string }[]
@@ -18,7 +20,9 @@ export type Model = {
   allTotal?: number
 }
 export type Theme = 'light' | 'dark' | 'auto'
+type PolishState = { rev: number } & ({ state: 'running' } | { state: 'error'; reason: string } | { state: 'ready'; text: string; warning?: string; selected: 'original' | 'polished' })
 export type Ui = {
+  polish: Record<string, PolishState>
   /** 案件で絞る（root）。無ければ全案件。窓では案件のサイドバーで選んだ案件で、無ければ Orca の前面の案件に付いていく。 */
   filter?: string
   /** 窓の案件のサイドバーを開いているか（localStorage に覚える）。 */
@@ -73,7 +77,7 @@ export type Ui = {
 export type AskWait = { root: string; at: number; q: string; ask?: string; answers: number; error?: string }
 /** 票の中身を描くのに要る、その案件の図。 */
 export type VRow = Row & { v?: CockpitView }
-export const newUi = (): Ui => ({ picked: {}, other: {}, otherOpen: {}, open: {}, undos: [], theme: 'light', dark: false, askDraft: {}, askHits: {}, askWait: {} })
+export const newUi = (): Ui => ({ polish: {}, picked: {}, other: {}, otherOpen: {}, open: {}, undos: [], theme: 'light', dark: false, askDraft: {}, askHits: {}, askWait: {} })
 
 export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 export const keyOf = (r: { root: string; card: { id: string } }) => `${r.root}#${r.card.id}`
@@ -82,7 +86,7 @@ export function boardsOf(views: CockpitView[], now: number): Board[] {
   return views
     .filter((v): v is CockpitView & { root: string; cockpit: NonNullable<CockpitView['cockpit']> } => !!v.root && !!v.cockpit)
     .map((v) => {
-      const facts: OrcaFacts = { workers: v.workers, dispatches: v.dispatches, owners: v.owners, ownersStale: v.ownersStale, current: v.current, terminals: v.terminals, terminalsPartial: v.terminalsPartial, questions: v.questions, coordinating: v.coordinating }
+      const facts: OrcaFacts = { live: v.live, workers: v.workers, dispatches: v.dispatches, owners: v.owners, ownersStale: v.ownersStale, current: v.current, terminals: v.terminals, terminalsPartial: v.terminalsPartial, questions: v.questions, coordinating: v.coordinating }
       return { root: v.root, v, d: derive(v.cockpit, v.log, v.archive, v.root, facts, now, { utterances: v.utterances, returned: v.returned, firstSeen: v.firstSeen, taskSeen: v.taskSeen }) }
     })
 }
@@ -378,11 +382,14 @@ function detailsHtml(r: Row, ui: Ui, svg: (raw: string) => string, figures: Reco
   const ctx = c.kind === 'decide' && c.context && CONTEXT_FIELDS.some(([k]) => k !== 'what' && c.context?.[k])
     ? `<dl class="ctx">${CONTEXT_FIELDS.filter(([k]) => k !== 'what' && c.context?.[k]).map(([k, l]) => `<dt>${esc(l)}</dt><dd>${rich(c.context![k], c.repo)}</dd>`).join('')}</dl>`
     : ''
-  const parts = [ctx, ...backgroundParts(r, svg, figures)].filter(Boolean)
+  const parts = [ctx, ...backgroundParts(r, svg, figures),
+    fld('依頼の原文', c.request ? `<div class="quote verb">${esc(c.request)}</div>` : ''),
+    fld('確認した結果', c.evidence?.length ? `<ul class="rich">${c.evidence.map((x) => `<li>${inlineRich(x, c.repo)}</li>`).join('')}</ul>` : '')
+  ].filter(Boolean)
   if (!parts.length) return ''
   // 開閉を ui.open に残す（1 分ごとの描き直しで、読んでいる途中に閉じないように）。
   const key = `more:${keyOf(r)}`
-  return `<details class="more" data-fold="${esc(key)}"${ui.open[key] ? ' open' : ''}><summary>詳細（判断材料・出典）</summary><div>${parts.join('')}</div></details>`
+  return `<details class="more" data-fold="${esc(key)}"${ui.open[key] ? ' open' : ''}><summary>根拠・原文</summary><div>${parts.join('')}</div></details>`
 }
 
 /**
@@ -400,7 +407,7 @@ export function points(xs: string[] | undefined): string {
   return `<ol class="rich">${num.map((x) => `<li value="${NUM.exec(x)![1]}">${linkedNote(x.replace(NUM, ''))}</li>`).join('')}</ol>${rest.map((x) => `<p class="mut">${linkedNote(x)}</p>`).join('')}`
 }
 
-/** 同じ行を、枠が狭いときには上から順に読む。行内の確定ボタンはその案だけを送る。 */
+/** 同じ行を、枠が狭いときには上から順に読む。選択は行、確定は末尾で行う。 */
 function comparison(r: Row, ui: Ui): string {
   const c = r.card
   if (!c.options?.length) return ''
@@ -411,11 +418,10 @@ function comparison(r: Row, ui: Ui): string {
   const rows = c.options.map((o, i) => {
     const name = `案${i + 1}　${esc(o.label)}${o.recommended ? '<strong>おすすめ</strong>' : ''}`
     const pick = active ? ` data-pick="${esc(o.id)}" ${attrs}` : ''
-    const decide = active && !ui.otherOpen[k] ? `<button type="button" class="btn${cur === o.id ? ' pri' : ''} narrow" data-act="decide" data-option="${esc(o.id)}" ${attrs} aria-label="案${i + 1}　この案で決定">この案で決定</button>` : ''
     return `<tr${pick}><th scope="row">${active ? `<button type="button" aria-pressed="${cur === o.id}">${name}</button>` : name}</th>
       <td><b class="narrow">どうなるか</b>${linkedNote(o.what_happens, c.repo)}</td>
       <td><b class="narrow">良い点</b>${linkedNote(o.pros, c.repo)}</td>
-      <td><b class="narrow">リスク・手間</b>${linkedNote(o.risk_and_effort, c.repo)}${decide}</td></tr>`
+      <td><b class="narrow">リスク・手間</b>${linkedNote(o.risk_and_effort, c.repo)}</td></tr>`
   })
   return `<table class="grid choices"><thead><tr><th>案${active ? '（押して選択）' : ''}</th><th>選ぶとどうなるか</th><th>良い点</th><th>リスクと手間</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
 }
@@ -428,11 +434,10 @@ function situation(c: Card): string {
 
 function reportHtml(r: Row): string {
   const c = r.card
-  const rows = (c.done ?? []).map((d, n) => {
+  const rows = (c.done ?? []).map((d) => {
     const undo = d.undo?.trim()
     const canUndo = undo && !/^(?:なし|無し|ない|不要)[。.]?$/.test(undo)
-    const revert = canUndo && r.status === 'mine' ? `<button class="btn quiet" type="button" data-act="revert" data-target="${n}" data-key="${esc(keyOf(r))}">戻させる</button>` : ''
-    return `<tr><th scope="row">${inlineRich(d.what, c.repo)}</th><td>${linkedNote(d.why, c.repo)}</td><td>${canUndo ? inlineRich(undo, c.repo) : ''}${revert}</td></tr>`
+    return `<tr><th scope="row">${inlineRich(d.what, c.repo)}</th><td>${linkedNote(d.why, c.repo)}</td><td>${canUndo ? inlineRich(undo, c.repo) : ''}</td></tr>`
   })
   return `<table class="grid done-list"><thead><tr><th>やったこと</th><th>選んだ理由</th><th>戻し方</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
 }
@@ -442,7 +447,7 @@ export function cardContent(r: VRow, ui: Ui, svg: (raw: string) => string): { fi
   const c = r.card
   const m = c.manual
   const list = (xs?: string[]) => xs?.length ? `<ul class="rich">${xs.map((x) => `<li>${linkedNote(x, c.repo)}</li>`).join('')}</ul>` : ''
-  const purpose = fld('目的', linkedNote(c.purpose, c.repo))
+  const purpose = fld('何のため', linkedNote(c.purpose, c.repo))
   const first: string[] = []
   const more: string[] = []
   switch (c.kind) {
@@ -450,9 +455,9 @@ export function cardContent(r: VRow, ui: Ui, svg: (raw: string) => string): { fi
     case 'decide':
       if (!isNewCard(c)) return
       if (c.kind === 'permit' && m) {
+        first.push(fld('人の手が要る理由', linkedNote(m.why_human, c.repo)), fld('終わると進むこと', linkedNote(c.purpose, c.repo)))
         if (r.step) first.push(`<b>${esc(r.step)}</b>`)
-        first.push(`<div class="timing"><b>所要時間　${esc(m.time)}</b>${m.hold ? `<strong>操作後　${esc(m.hold)}</strong>` : ''}</div>`,
-          fld('人の手が要る理由', linkedNote(m.why_human, c.repo)), fld('終わると進むこと', linkedNote(c.purpose, c.repo)), manualHtml(r))
+        first.push(`<div class="timing"><b>所要時間　${esc(m.time)}</b>${m.hold ? `<strong>操作後　${esc(m.hold)}</strong>` : ''}</div>`, manualHtml(r))
       } else {
         first.push(situation(c))
         if (c.kind === 'permit') first.push(`<table class="grid impact"><tbody>
@@ -466,11 +471,11 @@ export function cardContent(r: VRow, ui: Ui, svg: (raw: string) => string): { fi
       if (!c.next) return
       first.push(purpose, fld('承認のあと', linkedNote(c.next, c.repo)))
       if (c.href || c.diff) first.push(`<div class="links main">${c.href ? linkBtn('白紙で成果物を開く', c.href) : ''}${c.diff ? linkBtn('差分を開く', c.diff) : ''}</div>`)
-      first.push(fld('確認事項', points(c.look_for)), sampleHtml(r))
+      first.push(fld('確認事項', points(c.look_for)), sampleHtml(r, ui))
       more.push(fld('確認した結果', list(c.evidence)))
       break
     case 'send':
-      first.push(c.quote ? fld('相手の発言', `<div class="quote verb">${esc(c.quote)}</div>`) : `<p class="purp">${linkedNote(c.purpose, c.repo)}</p>`)
+      first.push(purpose, c.quote ? fld('相手の発言', `<div class="quote verb">${esc(c.quote)}</div>`) : '')
       if (m) first.push(manualHtml(r))
       first.push(optionsHtml(r, ui))
       break
@@ -493,7 +498,7 @@ export function cardContent(r: VRow, ui: Ui, svg: (raw: string) => string): { fi
   if (d && c.kind !== 'review') {
     first.push(fld('宛先', `<b class="verb">${esc(d.to)}</b>`), fld('経路', esc(d.via)),
       fld('添付ファイル', d.attachments?.map((x) => `<strong class="verb">${esc(x)}</strong>`).join('<br>') ?? ''),
-      fld('送る文面', `<div class="msg">${esc(d.text)}</div>`), lintHtml(r))
+      fld('送る文面', draftText(r, ui)), lintHtml(r))
   }
   if (c.elements?.length) first.push(fld('承認する要素', `<ol class="rich">${c.elements.map((e) => `<li value="${e.n}">${mono(esc(e.text))}</li>`).join('')}</ol>`))
   first.push(fld('返事が無いとき', linkedNote(c.fallback, c.repo)))
@@ -531,7 +536,8 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
   }
   const parts: string[] = []
   // 何のためも、ほかの欄と同じ小見出しと値の形にする（Neon 初見 2 巡目の任意）。
-  if (c.purpose) parts.push(fld('何のため', linkedNote(c.purpose, c.repo)))
+  if (c.manual?.why_human) parts.push(fld('人の手が要る理由', linkedNote(c.manual.why_human, c.repo)))
+  if (c.purpose) parts.push(fld(c.manual ? '終わると進むこと' : '何のため', linkedNote(c.purpose, c.repo)))
   switch (c.kind) {
     case 'inbox':
       if (c.from) parts.push(fld('届いた連絡', `<span class="sp">${sp([esc(c.from.who), c.from.via && esc(c.from.via), c.from.at && esc(fmtDate(c.from.at))])}</span>`))
@@ -542,19 +548,17 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
       if (c.context?.what) parts.push(fld('これは何か', rich(c.context.what, c.repo)))
       if (c.why) parts.push(fld('なぜ今決めるか', rich(c.why, c.repo)))
       parts.push(optionsHtml(r, ui))
-      if (c.fallback) parts.push(fld('返事が無いとき', linkedNote(c.fallback, c.repo)))
-      if (c.draft) parts.push(`<div class="fld"><span class="lb">送る文面</span><div class="msg-to">宛先 <b>${esc(c.draft.to)}</b></div><div class="msg">${esc(c.draft.text)}</div></div>`)
+      if (c.draft) parts.push(`<div class="fld"><span class="lb">送る文面</span><div class="msg-to">宛先 <b>${esc(c.draft.to)}</b></div>${draftText(r, ui)}</div>`)
       break
     case 'review':
       if (c.look_for?.length) parts.push(fld('確認事項', `<ul class="rich">${c.look_for.map((x) => `<li>${linkedNote(x, c.repo)}</li>`).join('')}</ul>`))
-      if (c.request) parts.push(fld('依頼の原文', `<div class="quote">${esc(c.request)}</div>`))
-      if (c.evidence?.length) parts.push(fld('確認した結果', `<ul class="rich">${c.evidence.map((x) => `<li>${inlineRich(x, c.repo)}</li>`).join('')}</ul>`))
-      parts.push(sampleHtml(r))
+      parts.push(sampleHtml(r, ui))
       if (r.fix) parts.push(fld('依頼した修正', `<div class="quote">${esc(r.fix)}</div>`))
       break
     case 'permit':
       if (c.manual) {
-        parts.push(manualHtml(r))
+        if (r.step) parts.push(`<b>${esc(r.step)}</b>`)
+        parts.push(fld('所要時間', esc(c.manual.time)), manualHtml(r))
         break
       }
       // 版 2 の許可は対象と影響を判断の材料（context）に書いたものがある。必須の判定と同じ選び方で出す。
@@ -580,7 +584,7 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
     ...(c.links ?? [])
   ]
   if (links.length) parts.push(`<div class="links">${links.map((l) => linkBtn(l.label, l.href)).join('')}</div>`)
-  parts.push(detailsHtml(r, ui, svg, figures))
+  parts.push(fld('返事が無いとき', linkedNote(c.fallback, c.repo)), detailsHtml(r, ui, svg, figures))
   parts.unshift(loginNotice(r.v, parts.join('')))
   parts.push(`<div>${ownerHtml(r.owner, undefined, r.stream?.title)}</div>`)
   parts.push(otherHtml(r, ui))
@@ -591,12 +595,12 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
  * 見てのカードの、宛先ごとの書式でコピーする見本（追加 25）。貼って崩れないかを深田さんが確かめるためのもので、
  * 変換は送る前のコピーと同じ clip-draft を使う（controller.ts の copyas）。
  */
-export function sampleHtml(r: VRow): string {
+export function sampleHtml(r: VRow, ui: Ui): string {
   const d = r.card.draft
   if (r.card.kind !== 'review' || !d) return ''
   const k = esc(keyOf(r))
   const btns = DRAFT_FORMATS.map((f) => `<button class="btn" type="button" data-act="copyas" data-format="${f}" data-key="${k}">${FORMAT_LABEL[f]}の書式でコピー</button>`).join('')
-  return `<div class="fld"><span class="lb">コピーの見本（元の文）</span><div class="msg-to"><span class="sp">${sp([`宛先 <b>${esc(d.to)}</b>`, d.via && esc(d.via)])}</span></div><div class="msg">${esc(d.text)}</div>${lintHtml(r)}<div class="links">${btns}</div></div>`
+  return `<div class="fld"><span class="lb">コピーの見本（元の文）</span><div class="msg-to"><span class="sp">${sp([`宛先 <b>${esc(d.to)}</b>`, d.via && esc(d.via)])}</span></div>${draftText(r, ui)}${lintHtml(r)}<div class="links">${btns}</div></div>`
 }
 
 /** 文面の書式の確認で止めた理由（違反の行と直し方・確認できない理由）。コピーのボタンと同じ所に出す（controller.ts の copyBlock と同じ結果を見る）。 */
@@ -621,7 +625,7 @@ export const rowSource = (id: string): RowSource =>
  * talk は帳簿のカードなら /api/talk のカード、dispatch の行は /api/talk の仕事（stream。パネルには仕事の協議の口が無いので窓だけ）。
  */
 export const ROW_ACTS: Record<RowSource, readonly string[]> = {
-  card: ['accept', 'decide', 'other', 'sent', 'skip', 'delegate', 'ack', 'revert', 'talk', 'copy', 'copyas', 'copycmd', 'url', 'undo'],
+  card: ['accept', 'decide', 'other', 'sent', 'skip', 'delegate', 'ack', 'revert', 'talk', 'copy', 'polish', 'version', 'copyas', 'copycmd', 'url', 'undo'],
   agent: ['focus', 'answer', 'dismiss', 'undo'],
   ask: ['focus', 'answer', 'dismiss', 'undo'],
   cowork: ['focus', 'answer'],
@@ -636,11 +640,11 @@ export function actsHtml(r: Row, ui: Ui, win = false): string {
   const k = esc(keyOf(r))
   const b = (act: string, label: string, cls = '', extra = '') => `<button class="btn ${cls}" type="button" data-act="${act}" data-key="${k}" ${extra}>${esc(label)}</button>`
   // 窓は話す相手で名前を変える（担当の無い仕事のカードは窓口と話す）。
-  const talk = (label = win && r.owner.how === 'main' ? '窓口と協議' : '担当と協議') => b('talk', label, 'talk')
+  const talk = (label = win && r.owner.how === 'main' ? '窓口と協議' : '担当と協議') => b('talk', label, c.kind === 'inbox' || c.kind === 'talk' || (c.kind === 'stuck' && !c.options?.length) ? 'pri' : 'talk')
   const picked = chosenOption(r, ui)
   const otherOpen = ui.otherOpen[keyOf(r)]
   const otherText = otherOpen && (ui.other[keyOf(r)] ?? '').trim()
-  const decideLabel = otherOpen ? (c.kind === 'stuck' ? '別の回答で決定' : '伝える') : !picked ? '選択肢を選択' : ui.picked[keyOf(r)] ? 'この案で決定' : '推奨案で決定'
+  const decideLabel = otherOpen ? (c.kind === 'stuck' ? '別の回答で決定' : '伝える') : !picked ? '選択肢を選択' : `${c.options?.find((o) => o.id === picked)?.label ?? picked}で決める`
   const ready = otherOpen ? otherText : picked
   const wide = !otherOpen && (c.kind === 'decide' || c.kind === 'permit') && isNewCard(c)
   const decideBtn = c.options?.length || otherOpen ? b('decide', decideLabel, wide ? 'pri wide-choice' : 'pri', ready ? '' : 'disabled') : ''
@@ -669,7 +673,16 @@ export function actsHtml(r: Row, ui: Ui, win = false): string {
     case 'stuck': btns = [...(c.options?.length ? [decideBtn] : []), talk(c.options?.length ? '担当と協議' : '担当を開く'), ...dismiss, ...(dismiss.length ? [] : [other])]; break
     case 'consult': btns = [b('talk', '担当と話す', 'pri')]; break
     case 'talk': btns = [talk('協議を続ける')]; break
-    case 'report': btns = [b('ack', '既読にする', 'pri'), talk()]; break
+    case 'report': {
+      const revert = (c.done ?? []).flatMap((d, n) => d.undo?.trim() && !/^(?:なし|無し|ない|不要)[。.]?$/.test(d.undo.trim())
+        ? [b('revert', `${n + 1}件目を戻させる`, 'quiet', `data-target="${n}"`)] : [])
+      btns = [b('ack', '既読にする', 'pri'), talk(), ...revert]
+      break
+    }
+  }
+  if (c.draft && r.status === 'mine' && !otherOpen) {
+    const running = ui.polish[keyOf(r)]?.state === 'running'
+    btns.push(b('polish', running ? '磨いています…' : 'Neonで磨く', 'quiet', running ? 'disabled' : ''))
   }
   // 片付いた・顧客待ちの票には、片付ける操作を出さない（開いて読み返すだけ）。
   if (r.status === 'closed' || r.status === 'waiting') btns = btns.filter((x) => x.includes('data-act="url"'))
@@ -722,14 +735,7 @@ export function stripHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => st
   </article>`
 }
 
-/** 1 列。期限の区切りを左の軸に置き、今の時刻の線を期限切れと今日の間に引く。 */
-function queueHtml(rows: VRow[], m: Model, ui: Ui, now: number, svg: (raw: string) => string, unseen: string[], showWs: boolean): string {
-  if (!rows.length) {
-    // 見ていないものは、出している範囲（絞った案件ならその案件）に当てはまるものだけを挙げる。
-    if (unseen.length)
-      return `<div class="calm warn"><b>私の番はありません。ただし見ていないものがあります</b><ul>${unseen.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>`
-    return `<div class="calm"><b>何もしなくてよい</b><p>担当が進めています。急ぐものが出たらここに並びます。</p></div>`
-  }
+function queueHtml(rows: VRow[], now: number, ui: Ui, svg: (raw: string) => string, showWs: boolean): string {
   const lanes = new Map<Bucket, VRow[]>()
   for (const r of rows) {
     const b = bucketOf(r.card.due, now, r.card.kind)
@@ -792,19 +798,14 @@ function jobHtml(j: JobView): string {
     ${j.next || who ? `<span class="nx sp">${sp([j.next && `<b class="pl">次</b>${mono(note(j.next))}`, who && `<span class="nw"><b class="pl">担当</b>${esc(who)}</span>`])}</span>` : ''}</li>`
 }
 
-/** 狭いパネルでも、私の番と案件の今のどちらを開いていても見える位置に置く。 */
-function workspaceHeading(b: Board): string {
-  const jobs = b.d.jobs.filter((j) => b.v.here?.includes(j.id))
-  return `<section class="pane"><h2>${esc(b.v.cockpit!.workspace.name)}${jobs.length ? ' <small>この作業場所の仕事</small>' : ''}</h2>
-    ${jobs.length ? `<ul class="jobs">${jobs.map(jobHtml).join('')}</ul>` : ''}</section>`
-}
-
 function jobsHtml(b: Board, now: number, label: string): string {
   const c = b.v.cockpit!
   const ms = upcomingMilestones(c.workspace.milestones, now).slice(0, 3)
+  const here = b.d.jobs.filter((j) => b.v.here?.includes(j.id))
   const live = b.d.jobs.filter((j) => j.state !== 'done' && !b.v.here?.includes(j.id))
   const done = b.d.jobs.filter((j) => j.state === 'done').length
   return `<section class="pane" aria-label="案件の今"><h2>${esc(c.workspace.name)} <small>${esc(label)}</small></h2>
+    ${here.length ? `<b>この作業場所の仕事</b><ul class="jobs here">${here.map(jobHtml).join('')}</ul>` : ''}
     ${ms.length ? `<ul class="ms">${ms.map((x) => `<li><b>${x.left === 0 ? '今日' : `あと ${x.left} 日`}</b><span>${esc(x.label)}</span></li>`).join('')}</ul>` : ''}
     ${live.length ? `<ul class="jobs">${live.map(jobHtml).join('')}</ul>` : b.v.here?.length ? '' : '<p class="mut">動いている仕事はありません</p>'}
     ${done ? `<p class="mut" style="margin:6px 0 0;font-size:var(--fs-xs)">済んだ仕事 ${done}</p>` : ''}</section>`
@@ -820,27 +821,23 @@ function miniList(name: string, title: string, rows: VRow[], ui: Ui, now: number
 }
 
 export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => string): string {
-  if (m.panel && !m.boards.length && !m.unseen.length) {
-    return `<div class="ck pnl" data-theme="${ui.dark ? 'dark' : 'light'}">
-      ${m.errors.length ? `<div class="errs" role="alert">${m.errors.map((e) => `<div>${esc(e)}</div>`).join('')}</div>` : ''}
-      <div class="calm"><b>この作業場所には操縦席がありません</b><p>全案件の私の番 <strong>${m.allTotal ?? 0} 件</strong></p></div></div>`
-  }
   const shown = ui.filter ? m.boards.filter((b) => b.root === ui.filter) : m.boards
   const showWs = !m.panel && !ui.filter && m.boards.length > 1
   const all = <K extends 'queue' | 'talking' | 'fixing' | 'waiting' | 'reports' | 'closed'>(k: K) => shown.flatMap((b) => b.d[k].map((r) => ({ ...r, v: b.v })))
   const queue = all('queue').sort(byUrgency)
-  const counts = Object.fromEntries(COUNTED.map((k) => [k, shown.reduce((n, b) => n + b.d.counts[k], 0)])) as Record<CardKind, number>
   const total = shown.reduce((n, b) => n + b.d.total, 0)
   const unseen = unseenList(m, now)
   const late = all('waiting').filter((r) => r.card.awaiting?.remind_at && Date.parse(r.card.awaiting.remind_at) < now).length
   const sideCount = { talking: all('fixing').length, waiting: all('waiting').length, late }
-  // 種類ごとの件数の帯は出さない。種類は票の語で、急ぎは期限の見出しと文字色で読む（R82・R91）。
-  // 狭い幅では「私の番 n」の切り替えが合計を兼ねるので、合計の数と切り替え・合図を 1 段に並べる。
+  const board = shown[0]
+  const here = board?.d.jobs.find((j) => board.v.here?.includes(j.id))
+  const name = board?.v.cockpit?.workspace.name ?? m.focused?.split('/').at(-1) ?? '操縦席'
+  const place = !board ? '操縦席なし。ほかの案件の私の番は下に出ます' : here
+    ? `${here.title}・担当 ${here.owner?.state ? OWNER_STATE[here.owner.state] : here.label}` : '窓口の作業場所'
   const top = `<header class="top">
-    <div class="tally"><b>${total}</b><span>${ui.filter ? `${esc(shown[0]?.v.cockpit?.workspace.name ?? '')} の` : m.panel ? '' : '全案件の'}私の番</span></div>
+    <div class="project"><b>${esc(name)}</b>${repeatHtml(m, ui, shown) || '<button class="flag" disabled>前にも言った</button>'}</div>
+    <div class="place" title="${esc(place)}">${esc(place)}</div>
     ${paneSwitch(ui, total, sideCount)}
-    <div class="flags">${unseen.length ? `<button class="flag warn" type="button" data-act="unseen" aria-expanded="${!!ui.open.unseen}">見ていない ${unseen.length}</button>` : ''}${m.live !== undefined ? `<span class="flag live">動いているエージェント ${m.live}</span>` : ''}${repeatHtml(m, ui, shown)}
-      ${m.panel ? '' : `<span class="seg" role="group" aria-label="地の色">${(['light', 'dark', 'auto'] as Theme[]).map((t) => `<button type="button" data-theme="${t}" aria-pressed="${ui.theme === t}">${t === 'light' ? '明' : t === 'dark' ? '暗' : '自動'}</button>`).join('')}</span>`}</div>
   </header>`
   const notes = [...m.errors, ...shown.flatMap((b) => b.v.errors.map((e) => `${b.v.cockpit?.workspace.name ?? ''}: ${e}`))]
   const errs = notes.filter((e) => !isSoft(e))
@@ -857,21 +854,17 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
     miniList('closed', '片付いた', all('closed').slice(0, 40), ui, now, svg, showWs, (r) => `<span class="r ${r.pending ? 'pend' : 'recv'}">${r.pending ? '受け取り待ち' : '受け取った'}</span><small class="sp">${sp([esc(r.how), r.when && esc(nearDate(r.when, now))])}</small>`, false)
   ].join('')
   const toast = toastsHtml(ui, now)
-  const empty = !m.boards.length && !m.unseen.length
-    ? `<div class="calm warn"><b>操縦席のある案件がありません</b><p>メインに「操縦席を作って」と依頼すると、ここに私の番が並びます。</p></div>`
-    : queueHtml(queue, m, ui, now, svg, [
-        ...shown.flatMap((b) => (b.v.cockpit?.routes ?? []).map((r) => routeProblem(r, now)).filter((x): x is string => !!x)),
-        ...(ui.filter ? [] : m.unseen.map((u) => `${u.name}: ${u.why ?? '操縦席がない'}`))
-      ], showWs)
+  const cards = queue.length ? queueHtml(queue, now, ui, svg, showWs) : '<p class="mut">ありません</p>'
   return `<div class="ck${m.panel ? ' pnl' : ''}" data-theme="${ui.dark ? 'dark' : 'light'}">${top}
-    ${m.panel && focusBoard?.v.here ? workspaceHeading(focusBoard) : ''}
     <main class="board${m.panel ? ' panel' : ''}" data-pane="${ui.pane ?? 'queue'}">
       ${errs.length ? `<div class="errs" role="alert">${errs.map((e) => `<div>${esc(e)}</div>`).join('')}</div>` : ''}${choresHtml(shown.flatMap((b) => b.d.gaps), notes.filter(isSoft).length, 'chores')}
+      ${unseen.length ? `<button class="flag warn" type="button" data-act="unseen" aria-expanded="${!!ui.open.unseen}">見ていない ${unseen.length}</button>` : ''}
       ${unseen.length && ui.open.unseen ? `<div class="notes warn" role="status"><b>見ていないもの</b>${unseen.map((x) => `<div>${esc(x)}</div>`).join('')}</div>` : ''}
       ${handoffHtml(shown, now)}
       ${m.panel ? '' : casesHtml(m, ui, now)}
-      <div class="queue" aria-label="私の番">${empty}${standbyHtml(shown, ui)}</div>
-      <aside class="side">${side}</aside>
+      <div class="queue" aria-label="私の番">${coworkHtml(shown, ui, true)}
+        <h2 class="section-title">私の番 ${total}</h2>${cards}${standbyHtml(shown, ui)}${otherBoards(m, board?.root ?? m.focused, ui)}</div>
+      <aside class="side">${side || '<p class="mut">ありません</p>'}</aside>
     </main>${toast}</div>`
 }
 
@@ -893,12 +886,12 @@ export function toastsHtml(ui: Ui, now: number, root?: string): string {
   return html && `<div class="toasts">${html}</div>`
 }
 
-/** 狭い幅で、私の番と「案件の今・待ち」を切り替える。広い幅では CSS で隠す。 */
+
 function paneSwitch(ui: Ui, total: number, n: { talking: number; waiting: number; late: number }): string {
   const cur = ui.pane ?? 'queue'
   return `<div class="paneswitch" role="tablist" aria-label="出すもの">
     <button type="button" role="tab" data-pane="queue" aria-selected="${cur === 'queue'}">私の番 ${total}</button>
-    <button type="button" role="tab" data-pane="side" aria-selected="${cur === 'side'}">案件の今・待ち ${n.talking + n.waiting}${n.late ? `・<b>催促 ${n.late}</b>` : ''}</button></div>`
+    <button type="button" role="tab" data-pane="side" aria-selected="${cur === 'side'}">案件の今・待ち ${n.talking + n.waiting}</button></div>`
 }
 
 /** パネルで、メインに合図が届いていないとき。 */
@@ -947,3 +940,56 @@ export function preface(r: Row): string {
 }
 
 export { UNDO_GRACE_MS, OTHER }
+
+export function coworkHtml(boards: Board[], ui: Ui, panel = false): string {
+  const rows = boards.flatMap((b) => b.d.cowork.map((r) => ({ ...r, v: b.v })))
+  if (!panel && !rows.length) return ''
+  const waiting = boards.reduce((sum, b) => sum + b.d.replies, 0)
+  const line = (name: string, text: string) => `<div class="live-line"><b>${name}</b><span>${linkedNote(text.replace(/^#{1,6}\s+/, ''))}</span></div>`
+  const items = rows.map((r) => {
+    const { agent, summary } = r
+    const ask = agent?.ask
+    const context = ask?.body?.length ? `<div class="quote${ask.kind === 'permit' ? ' code' : ''}">${esc(ask.body.join('\n'))}</div>` : ''
+    const options = !answerWay(r) && ask?.options?.length ? `<ul class="rich">${ask.options.map((o) => `<li>${esc(o)}</li>`).join('')}</ul>` : ''
+    const at = summary?.at ?? r.card.since ?? (agent?.since ? new Date(agent.since).toISOString() : undefined)
+    const time = at ? `${fmtDate(at)}${r.staleSummary ? 'の要約' : ' 更新'}` : ''
+    const status = r.cleanup ? '片付け候補' : agent?.ask ? '返事待ち' : '作業中'
+    return `<article class="live-row${agent?.ask ? ' reply' : ''}" data-card="${esc(keyOf(r))}">
+      <div class="live-head"><b>${esc(r.card.title)}</b><strong>${status}</strong></div>
+      ${summary ? line('決定済み', summary.decided) : ''}
+      ${line('今の話', r.cleanup ? r.stream?.status || '残る作業はありません' : r.excerpt ?? '—')}
+      <div class="live-info">${esc(r.owner.title)} ${esc(time)}${summary === null ? '　要約を読めません' : ''}</div>
+      ${context}${options}${answerHtml(r, ui)}
+      ${cleanupRow(r, `<div class="live-actions">${answerActs(r, ui)}<button class="btn quiet" type="button" data-act="focus" data-key="${esc(keyOf(r))}">担当の${agent?.chat ? 'チャット' : '端末'}を開く</button></div>`)}
+    </article>`
+  })
+  return `<section class="cowork-list"><h2 class="section-title">一緒に進めている仕事 ${rows.length}${waiting ? `<span>返事待ち ${waiting}</span>` : ''}</h2>${items.join('') || '<p class="mut">ありません</p>'}</section>`
+}
+
+function otherBoards(m: Model, root: string | undefined, ui: Ui) {
+  const others = (m.summaries ?? []).filter((x) => x.root !== root).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'ja'))
+  const row = (x: (typeof others)[number]) => `<button class="project-link" type="button" data-act="project" data-root="${esc(x.root)}"><span>${esc(x.name)}</span><span>私の番 ${x.total}・返事待ち ${x.replies}</span></button>`
+  const zero = others.filter((x) => !x.total)
+  return `<section><h2 class="section-title">ほかの案件の私の番 ${others.reduce((n, x) => n + x.total, 0)}</h2>
+    ${others.filter((x) => x.total).map(row).join('') || '<p class="mut">ありません</p>'}
+    <details data-fold="zero"${ui.open.zero ? ' open' : ''}><summary>私の番が無い案件 ${zero.length}</summary>${zero.map(row).join('')}</details></section>`
+}
+
+export function selectedDraft(r: VRow, ui: Ui) {
+  const p = ui.polish[keyOf(r)]
+  const draft = r.card.draft
+  return draft && p?.rev === r.card.rev && p.state === 'ready' && p.selected === 'polished' ? { ...draft, text: p.text } : draft
+}
+
+function draftText(r: VRow, ui: Ui) {
+  const k = keyOf(r)
+  const p = ui.polish[k]
+  const msg = (text: string) => `<div class="msg">${esc(text)}</div>`
+  const original = msg(r.card.draft!.text)
+  if (!p || p.rev !== r.card.rev || p.state === 'running') return original
+  const warning = (text?: string) => text ? `<p class="warn" role="alert">${esc(text)}</p>` : ''
+  if (p.state === 'error') return original + warning(p.reason)
+  const choice = (version: 'original' | 'polished', label: string, body: string) =>
+    `<div><button class="btn" type="button" aria-pressed="${p.selected === version}" data-act="version" data-key="${esc(k)}" data-version="${version}">${label}${p.selected === version ? '（選択中）' : 'を使う'}</button>${body}</div>`
+  return `<div class="versions">${choice('original', '元の文', original)}${choice('polished', '磨いた文', warning(p.warning) + msg(p.text))}</div>`
+}

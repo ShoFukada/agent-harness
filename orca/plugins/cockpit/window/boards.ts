@@ -78,7 +78,7 @@ export function createBoards(opts: {
     const { root, files } = ws
     const repo = projectRepo(snap.repos, root, snap.ps)
     return {
-      noBrowserProfile: repo && repo.browserProfileId == null,
+      live: files.live, noBrowserProfile: repo && repo.browserProfileId == null,
       workers: agentsIn(snap, root, files).workers, dispatches: snap.facts.get(root), current: snap.currents.get(root),
       owners: snap.owners, ownersStale: snap.ownersStale || undefined,
       terminals: snap.at && !snap.error ? [...snap.terms.values(), ...snap.chats] : undefined, terminalsPartial: snap.terms.size >= TERMINAL_LIMIT || undefined,
@@ -92,7 +92,7 @@ export function createBoards(opts: {
     const drafts = lint(files.cockpit?.cards ?? [])
     return {
       state: !root ? 'no-workspace' : files.missing ? 'missing' : 'ok',
-      root, cockpit: files.cockpit, log: files.log, figures: files.figures, errors: files.errors,
+      root, live: files.live, cockpit: files.cockpit, log: files.log, figures: files.figures, errors: files.errors,
       archive: files.archive, ...(ws ? facts(ws) : { workers: [] }),
       notifiedOp: root ? await readNotified(opts.dir, root) : 0, signal: ws?.signal, handoff: files.handoff, drafts: await drafts
     }

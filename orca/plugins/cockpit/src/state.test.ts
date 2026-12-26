@@ -658,18 +658,18 @@ test('答えの無い question は、窓口宛ては 5 分・担当宛ては 30 
   assert.deepEqual(asks([q({})], w.cockpit, log), [])
 })
 
-test('一緒に作る仕事は、カードの有無に関わらず要対応に「共同作業中」の 1 行で出す。担当がターンを終えたら同じ行を返事待ちにし、返事のあと作業に戻れば返事待ちを外す（R128・R145）', () => {
+test('一緒に作る仕事は、カードの有無に関わらず専用の段に 1 行で出す。担当がターンを終えたら同じ行を返事待ちにし、返事のあと作業に戻れば返事待ちを外す（R128・R145）', () => {
   const w = ws(0)
   w.cockpit.streams.find((x) => x.id === 's2')!.form = 'cowork'
   w.cockpit.cards = w.cockpit.cards.filter((x) => x.stream !== 's2')
   const last = '下書きができました。\n\n| 番号 | 見出し |\n\n次の 3 点を教えてください。**表紙の題**はこのままでよいですか？'
   const facts = (state: AgentRow['state'], more: Partial<{ last: string; workers: AgentRow[] }> = {}) =>
     ({ workers: more.workers ?? [], owners: [{ session: 'sess-aws', kind: 'chat' as const, state, worktree: '/ws/aoba-aws', updatedAt: NOW - 60_000, ...(more.last && { last: more.last }) }] })
-  const row = (d: ReturnType<typeof derive>) => d.queue.filter((r) => r.card.id.startsWith('#cowork:'))
+  const row = (d: ReturnType<typeof derive>) => d.cowork.filter((r) => r.card.id.startsWith('#cowork:'))
   const job = (d: ReturnType<typeof derive>) => d.jobs.find((j) => j.id === 's2')!
 
   const working = derive(w.cockpit, w.log, [], '/a', facts('working'), NOW)
-  assert.deepEqual(row(working).map((r) => [r.card.id, r.excerpt, r.agent?.ask, r.agent?.chat, r.agent?.worktree]), [['#cowork:s2', '共同作業中（担当は作業中）', undefined, true, '/ws/aoba-aws']])
+  assert.deepEqual(row(working).map((r) => [r.card.id, r.excerpt, r.agent?.ask, r.agent?.chat, r.agent?.worktree]), [['#cowork:s2', '—', undefined, true, '/ws/aoba-aws']])
   assert.equal(working.total, derive(w.cockpit, w.log, [], '/a', undefined, NOW).total, '件数（判断・送信前・確認・許可・停止）には数えない')
 
   const asked = derive(w.cockpit, w.log, [], '/a', facts('done', { last }), NOW)
@@ -680,11 +680,11 @@ test('一緒に作る仕事は、カードの有無に関わらず要対応に�
   assert.equal(report(w.cockpit, w.log, [], facts('done', { last }), 'ok', NOW).jobs.find((j) => j.id === 's2')!.orca.status, ORCA_STATUS.mine)
   // 本文を読めなかったときは、担当が待っていることだけを題にし、チャットで確かめるよう書く。
   const unread = row(derive(w.cockpit, w.log, [], '/a', facts('done'), NOW))[0]!
-  assert.deepEqual([unread.excerpt, unread.card.next], ['担当「AWS 構成案」が返事を待っている', 'チャットから返事の本文を読めませんでした。開いて確認してください'])
+  assert.deepEqual([unread.excerpt, unread.card.next], ['—', 'チャットから返事の本文を読めませんでした。開いて確認してください'])
 
   // 返事を送って担当が作業に戻ったら、返事待ちは消える（行は共同作業中として残る）。
   const back = derive(w.cockpit, w.log, [], '/a', facts('working', { last }), NOW)
-  assert.deepEqual(row(back).map((x) => [x.excerpt, x.agent?.ask]), [['共同作業中（担当は作業中）', undefined]])
+  assert.deepEqual(row(back).map((x) => [x.excerpt, x.agent?.ask]), [['—', undefined]])
   assert.notEqual(job(back).label, '返事待ち（あなた）')
 
   // 同じチャットの問いの停止はこの行に寄せる（2 行にしない）。
@@ -699,14 +699,14 @@ test('一緒に作る仕事は、カードの有無に関わらず要対応に�
   const review: Card = { ...base, id: 'r2', kind: 'review', title: '構成図の確認', request: 'x', href: 'https://example.com/r2', look_for: ['x'], evidence: ['x'] }
   const log2 = { ops: [...w.log.ops, { op_id: 9, at: new Date(NOW - 60_000).toISOString(), item_id: 'r2', item_rev: 1, type: 'talk' as const }] }
   const both = derive({ ...w.cockpit, cards: [...w.cockpit.cards, review] }, log2, [], '/a', facts('blocked'), NOW)
-  assert.deepEqual(both.queue.filter((x) => x.card.stream === 's2').map((x) => [x.card.id, !!x.agent?.ask]).sort(), [['#cowork:s2', true], ['r2', false]])
+  assert.deepEqual([...both.cowork, ...both.queue].filter((x) => x.card.stream === 's2').map((x) => [x.card.id, !!x.agent?.ask]).sort(), [['#cowork:s2', true], ['r2', false]])
   assert.deepEqual([job(both).label], ['返事待ち（あなた）・私待ち 1 件'], '返事待ちと件数を両方出す')
   // 最後の段落が 2 行でも、2 行目の問いを落とさない。
   assert.equal(row(derive(w.cockpit, w.log, [], '/a', facts('done', { last: '下書きです。\n\n表紙は直しました。\n題はこのままでよいですか？' }), NOW))[0]!.excerpt, '表紙は直しました。 題はこのままでよいですか？')
   // 利用枠で止まった担当は、止まった行を残し、ターンを終えていても返事待ちにしない。
   const limited = derive(w.cockpit, w.log, [], '/a', facts('done', { last, workers: [agent({ terminalId: null, chat: true, session: 'sess-aws', state: 'done', stop: 'limit' })] }), NOW)
   assert.deepEqual(limited.queue.filter((x) => x.card.kind === 'stuck').map((x) => x.card.id), ['#agent:sess-aws'])
-  assert.deepEqual(row(limited).map((x) => [x.excerpt, x.agent?.ask]), [['共同作業中（担当は待機）', undefined]])
+  assert.deepEqual(row(limited).map((x) => [x.excerpt, x.agent?.ask]), [['次の 3 点を教えてください。表紙の題はこのままでよいですか？', undefined]])
   // 利用枠の停止を「対応済みにする」で隠しても、止まっているあいだは返事待ちにしない（Codex 2 巡目 1）。
   const dlog = { ops: [...w.log.ops, { op_id: 20, at: new Date(NOW).toISOString(), item_id: '#agent:sess-aws', item_rev: NOW - 25 * 60_000, type: 'dismiss' as const }] }
   const hidden = derive(w.cockpit, dlog, [], '/a', facts('done', { last, workers: [agent({ terminalId: null, chat: true, session: 'sess-aws', state: 'done', stop: 'limit' })] }), NOW)
@@ -721,40 +721,40 @@ test('一緒に作る仕事は、カードの有無に関わらず要対応に�
   term.owners = [{ id: 'o1', title: 'AWS 構成案', stream: 's2', agent: 'claude', terminal: 'term_aws' }]
   const t = row(derive(term, w.log, [], '/a', { workers: [agent({ terminalId: 'term_aws', state: 'done' })], owners: [] }, NOW))[0]!
   assert.equal(t.card.title, 'AWS 構成案')
-  assert.equal(t.excerpt, '担当「AWS 構成案」が返事を待っている')
+  assert.equal(t.excerpt, '—')
   assert.deepEqual([t.agent?.terminalId, t.agent?.chat, !!t.agent?.ask, t.card.next], ['term_aws', undefined, true, '端末から返事の本文を読めませんでした。開いて確認してください'])
   // 担当宛てに届いた worker の question は、担当自身の問いとして取り込まない（Codex 2 巡目 3）。
   const q: QuestionFact = { id: 'q1', at: NOW - 40 * 60_000, to: 'owner', text: 'A と B のどちらですか', line: 'A と B のどちらですか', stream: 's2', byOwner: false }
   const qd = derive(term, w.log, [], '/a', { workers: [agent({ terminalId: 'term_aws', state: 'working' })], owners: [], questions: [q] }, NOW)
   assert.deepEqual(qd.queue.filter((x) => x.card.id.startsWith('#ask:')).map((x) => x.card.id), ['#ask:q1'])
-  assert.deepEqual([row(qd), qd.heads.map((x) => [x.card.id, x.agent?.ask])], [[], [['#cowork:s2', undefined]]], '問いの詰まりがある間は見出しに回す（R259）')
+  assert.deepEqual(qd.cowork.map((x) => [x.card.id, x.agent?.ask]), [['#cowork:s2', undefined]])
 
-  // 任せる・見張るの担当はターンを終えても出さない。担当の様子を読めない場所（パネル・hook）でも出さない。
+  // 任せる仕事は出さない。担当の様子を読めなくても一緒に作る仕事は出す。
   w.cockpit.streams.find((x) => x.id === 's2')!.form = 'delegate'
   assert.deepEqual(row(derive(w.cockpit, w.log, [], '/a', facts('done', { last }), NOW)), [])
   w.cockpit.streams.find((x) => x.id === 's2')!.form = 'cowork'
-  assert.deepEqual(row(derive(w.cockpit, w.log, [], '/a', { workers: [] }, NOW)), [])
+  assert.deepEqual(row(derive(w.cockpit, w.log, [], '/a', { workers: [] }, NOW)).length, 1)
   assert.deepEqual(coworkSessions(w.cockpit), ['sess-aws'])
   assert.equal(lastParagraph('a\n\n  \n\nb\nc\n'), 'b c')
 })
 
-test('一緒に作る仕事に深田さんに頼むカードがある間は、「共同作業中」の行を要対応の見出しに回し、一緒に進めているに同じ仕事を重ねない。頼むカードが無い仕事と返事待ちの行は今までどおり行で出す（R259・t183）', () => {
+test('決裁カードの有無によらず、相談役は専用の段だけに出す', () => {
   const w = ws(0)
   w.cockpit.streams.find((x) => x.id === 's2')!.form = 'cowork'
   // 相談（c4）は頼むカードに数えないので外し、判断の d21 だけを残す。
   w.cockpit.cards = w.cockpit.cards.filter((x) => x.id !== 'c4')
   const facts = (state: AgentRow['state'], last?: string): OrcaFacts => ({ workers: [], owners: [{ session: 'sess-aws', kind: 'chat', state, updatedAt: NOW - 60_000, ...(last && { last }) }] })
   const s2 = (d: ReturnType<typeof derive>) => d.queue.filter((r) => r.card.stream === 's2').map((r) => r.card.id)
-  // 判断のカード d21 がある間は、要対応の行は d21 だけにし、担当の様子は見出しに回す。
+
   const asking = derive(w.cockpit, w.log, [], '/a', facts('working'), NOW)
   assert.deepEqual(s2(asking), ['d21'])
-  assert.deepEqual(asking.heads.map((r) => [r.card.id, r.excerpt, r.agent?.chat, r.agent?.session]), [['#cowork:s2', '共同作業中（担当は作業中）', true, 'sess-aws']])
+  assert.deepEqual(asking.cowork.map((r) => [r.card.id, r.excerpt, r.agent?.chat, r.agent?.session]), [['#cowork:s2', '—', true, 'sess-aws']])
   // 頼むカードが無ければ、一緒に進めているの行のまま。
   const calm = derive({ ...w.cockpit, cards: w.cockpit.cards.filter((x) => x.id !== 'd21') }, w.log, [], '/a', facts('working'), NOW)
-  assert.deepEqual([s2(calm), calm.heads], [['#cowork:s2'], []])
-  // 担当が返事を待っている行（R128）は、頼むカードがあっても要対応の行のまま出す。
+  assert.deepEqual([s2(calm), calm.cowork.length], [[], 1])
+
   const reply = derive(w.cockpit, w.log, [], '/a', facts('done', 'どちらにしますか？'), NOW)
-  assert.deepEqual([s2(reply).sort(), reply.heads], [['#cowork:s2', 'd21'], []])
+  assert.deepEqual([s2(reply), reply.replies, reply.total], [['d21'], 1, asking.total])
 })
 
 test('チャットの担当は session で引き、担当の様子を「状態不明」にしない（t183）', () => {
@@ -764,9 +764,9 @@ test('チャットの担当は session で引き、担当の様子を「状態�
   const o4 = { id: 'o4', title: '今後の展開のお見積り（agy）', stream: 's2', agent: 'antigravity', session: 'sess-agy', state: 'open' }
   const c = parseCockpit(JSON.stringify({ ...w.cockpit, owners: [o4, ...w.cockpit.owners!.filter((o) => o.stream !== 's2')] }))
   assert.deepEqual(c.owners!.find((o) => o.id === 'o4'), { id: 'o4', title: '今後の展開のお見積り（agy）', stream: 's2', agent: 'antigravity', session: 'sess-agy', state: 'open' })
-  for (const [state, word] of [['working', '作業中'], ['waiting', '入力待ち']] as const) {
-    const r = derive(c, w.log, [], '/a', { workers: [], owners: [{ session: 'sess-agy', kind: 'chat', state, updatedAt: NOW - 60_000 }] }, NOW).queue.find((x) => x.card.id === '#cowork:s2')!
-    assert.deepEqual([r.excerpt, r.agent?.chat, r.agent?.session], [`共同作業中（担当は${word}）`, true, 'sess-agy'])
+  for (const state of ['working', 'waiting'] as const) {
+    const r = derive(c, w.log, [], '/a', { workers: [], owners: [{ session: 'sess-agy', kind: 'chat', state, updatedAt: NOW - 60_000 }] }, NOW).cowork.find((x) => x.card.id === '#cowork:s2')!
+    assert.deepEqual([r.agent?.state, r.agent?.chat, r.agent?.session], [state, true, 'sess-agy'])
   }
 })
 
@@ -780,13 +780,13 @@ test('一緒に作る仕事の担当が自分の Run の worker を待ってい�
     workers, owners: [{ session: 'sess-aws', kind: 'chat', state, worktree: '/ws/aoba-aws', updatedAt: NOW - 60_000, last: text }],
     dispatches: { ctx_owner: { state: 'ready', terminal: 'structworker_aws', session: 'sess-aws' } }, ...(coordinating && { coordinating })
   })
-  // 頼むカード（r2）がある間は見出しに回る（R259）ので、見出しも合わせて引く。
-  const row = (d: ReturnType<typeof derive>) => [...d.queue, ...d.heads].find((r) => r.card.id === '#cowork:s2')!
+
+  const row = (d: ReturnType<typeof derive>) => d.cowork.find((r) => r.card.id === '#cowork:s2')!
   const job = (d: ReturnType<typeof derive>) => d.jobs.find((j) => j.id === 's2')!
 
   const busy = derive(w.cockpit, w.log, [], '/a', facts('done', { o1: ['ctx_worker'] }), NOW)
   assert.deepEqual([row(busy).excerpt, row(busy).agent?.ask, row(busy).card.next, row(busy).card.since],
-    ['共同作業中（担当は worker の作業待ち）', undefined, '担当は worker の報告を待っている。報告が届くと担当が続ける', undefined])
+    ['worker の報告が来たら PDF を差し替えます。', undefined, '担当は worker の報告を待っている。報告が届くと担当が続ける', undefined])
   assert.equal(row(busy).card.last?.text, last, '題に使っていない最後の段落も詳細から削らない（Codex 4）')
   assert.notEqual(job(busy).label.includes(REPLY_LABEL), true)
   assert.notEqual(report(w.cockpit, w.log, [], facts('done', { o1: ['ctx_worker'] }), 'ok', NOW).jobs.find((j) => j.id === 's2')!.orca.status, ORCA_STATUS.mine)
@@ -830,7 +830,7 @@ test('一緒に作る仕事の担当が自分の Run の worker を待ってい�
   term.owners = [{ id: 'o1', title: 'AWS 構成案', stream: 's2', agent: 'claude', terminal: 'term_aws' }]
   const tfacts = (coordinating: Record<string, string[]>): OrcaFacts => ({ workers: [agent({ terminalId: 'term_aws', state: 'done' })], owners: [], coordinating })
   assert.deepEqual(coworkIdle(term, tfacts({})), [{ id: 'o1', handle: 'term_aws' }])
-  assert.equal(row(derive(term, w.log, [], '/a', tfacts({ o1: ['ctx_worker'] }), NOW)).excerpt, '共同作業中（担当は worker の作業待ち）')
+  assert.equal(row(derive(term, w.log, [], '/a', tfacts({ o1: ['ctx_worker'] }), NOW)).excerpt, '—')
   assert.equal(!!row(derive(term, w.log, [], '/a', tfacts({ o1: [] }), NOW)).agent?.ask, true)
 })
 
@@ -853,12 +853,12 @@ test('hook の CLI（orcaFacts）も、作業中でない一緒に作る担当�
     orcaFacts('/ws', w.cockpit, async () => [], async () => [], async () => null, undefined, undefined, undefined, async () => [{ session: 'sess-aws', kind: 'chat' as const, state }], r).then((x) => x.facts!)
   const facts = await cli('done')
   assert.deepEqual([facts.coordinating, read], [{ o1: ['ctx_w'] }, ['run_main', 'run_owner']])
-  const excerpt = (f: OrcaFacts) => { const d = derive(w.cockpit, w.log, [], '/a', f, NOW); return [...d.queue, ...d.heads].find((r) => r.card.id === '#cowork:s2')!.excerpt }
-  assert.equal(excerpt(facts), '担当「AWS 構成案」が返事を待っている', '最後の返事を読めなければ返事待ちに倒す')
+  const excerpt = (f: OrcaFacts) => { const d = derive(w.cockpit, w.log, [], '/a', f, NOW); return d.cowork.find((r) => r.card.id === '#cowork:s2')!.excerpt }
+  assert.equal(excerpt(facts), '—', '最後の返事を読めなければ返事待ちに倒す')
   // worker を待つ担当は最後の返事を読み、報告で終わっていれば worker 待ち、問いで終わっていれば窓と同じく返事待ちにする。
   const lasts: string[] = []
   const said = (text: string) => cli('done', { ...runs, last: async (h: string) => (lasts.push(h), text) })
-  assert.equal(excerpt(await said('送りました。\n\nworker の報告が来たら差し替えます。')), '共同作業中（担当は worker の作業待ち）')
+  assert.equal(excerpt(await said('送りました。\n\nworker の報告が来たら差し替えます。')), 'worker の報告が来たら差し替えます。')
   assert.deepEqual([lasts[0], excerpt(await said('送りました。\n\n宛先はこの 2 名でよいですか？'))], ['orca_session_id:sess-aws', '宛先はこの 2 名でよいですか？'])
   assert.equal((await cli('working')).coordinating, undefined, '作業中の担当は問い合わせない')
   assert.equal((await cli('done', { ...runs, list: async () => { throw new Error('orca が無い') } })).coordinating, undefined)

@@ -436,3 +436,19 @@ test('初回に親を読めなくても、読み直しで案件・帯・窓を�
   assert.match((h.callsOf('statusBar.update').at(-1) as { tooltip: string }).tooltip, /青葉物流/)
   await waitFor(() => w.posts.at(-1)?.payload as Changed | undefined, (post) => post?.focused === root)
 })
+
+test('相談役の返事待ちを別に数え、一覧・私の番・下の帯の数をそろえる', async () => {
+  const c = structuredClone(AOBA.cockpit)
+  c.streams.find((s) => s.id === 's2')!.form = 'cowork'
+  const root = workspace({
+    '.orca/cockpit.json': JSON.stringify(c),
+    '.orca/cockpit/live/s2.json': JSON.stringify({ decided: '一覧にする', now: '何順にするか', ball: 'you', at: new Date().toISOString() })
+  })
+  const h = host(root)
+  const w = await mountWorker(main, { host: h })
+  await w.emit('workspace.changed', { context: { workspaceId: 'w1', branch: 'b', displayName: 'w', terminals: [] } })
+  const summary = (await w.request('cockpit.summary')).boards.find((b) => b.root === root)!
+  const v = await w.request('cockpit.get', { root })
+  const bar = h.callsOf('statusBar.update').at(-1) as { text: string }
+  assert.deepEqual([summary.total, summary.replies, bar.text, v.live?.s2?.now], [4, 1, '私の番 4', '何順にするか'])
+})

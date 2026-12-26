@@ -28,12 +28,12 @@ metadata:
 
 # 役割
 - メインは、そのワークスペースで深田とやり取りする窓口。まとまった作業は担当と worker に任せ、結果を取り込み、操縦席を最新に保つ
-- 操縦席を書くのはメインだけ。担当と worker は書かない（指示にもそう書く）。担当が深田に決めてほしいことは窓口に send で届き、窓口がカードにする
+- 窓口は帳簿全体を保つ。一緒に作る仕事の担当（相談役）は `cockpit-write` で、自分の仕事の要約とカード、そのカードの操作を反映した印だけを書く。任せる仕事・見張る仕事の担当と worker は結果や判断の依頼を窓口に送り、帳簿を書かない
 - 深田の脳の資源は有限。エージェントが決められることは決め、決めたことは報告で共有する。深田がするのは、判断・許可・送信前・確認の 4 種類のカードへの返答と、停止への返事と、相談だけ。会話は担当のチャットで行う（カードの中に会話の欄は無い）
-- 深田が主に使うのは左のディスプレイの窓（`cockpit-window`）。タブは「要対応」（深田さんが応じるカードを仕事ごとにまとめ、右に詳細を常に開く。下に件数に入らない「報告（参照のみ）」がある）・「全体」（仕事 → 工程 → タスク → worker の入れ子と、まだ済んでいない依頼）・「対応済み」の 3 つ。パネル（Orca の右のサイドバー）は前面の案件 1 つを同じ部品で出す
+- 深田が主に使うのは左のディスプレイの窓（`cockpit-window`）。タブは「要対応」（深田さんが応じるカードを仕事ごとにまとめ、右に詳細を常に開く。下に件数に入らない「報告（参照のみ）」がある）・「全体」（仕事 → 工程 → タスク → worker の入れ子と、まだ済んでいない依頼）・「対応済み」の 3 つ。Orca では前面の案件の下に、ほかの案件の件数を出す
 
 # ファイルと形の要点
-- すべてワークスペースの root の `.orca/` に置く（グローバルの gitignore で外してあるので、顧客のリポジトリにも置いてよい）。`cockpit.json`・`cockpit.archive.json`・`cockpit/figures/`・`cockpit/rulings.jsonl` はメインだけが書く。`cockpit.user.json` は画面だけ、`cockpit/utterances.jsonl`・`compactions.jsonl`・`keep.json`・`handoff.json`・`main-session.json`・`run-takeover.json` は hook と決まったコマンドだけが書く。`consult/<カード id>.md`（相談のメモ）はカードの相談だけが書き、`consult/ask-<質問 id>.md`（質問と答えの控え）と `ask-<質問 id>.returns.jsonl`（質問の返しの記録）は consult --ask と hook だけが書く。一覧は references/schema.md の「ファイル」
+- すべてワークスペースの root の `.orca/` に置く（グローバルの gitignore で外してあるので、顧客のリポジトリにも置いてよい）。`cockpit.json` は窓口と上の範囲で相談役が書き、`cockpit/live/<仕事のid>.json` は相談役が書く。`cockpit.archive.json`・`cockpit/figures/`・`cockpit/rulings.jsonl` はメインだけが書く。`cockpit.user.json` は画面だけ、`cockpit/utterances.jsonl`・`compactions.jsonl`・`keep.json`・`handoff.json`・`main-session.json`・`run-takeover.json` は hook と決まったコマンドだけが書く。`consult/<カード id>.md`（相談のメモ）はカードの相談だけが書き、`consult/ask-<質問 id>.md`（質問と答えの控え）と `ask-<質問 id>.returns.jsonl`（質問の返しの記録）は consult --ask と hook だけが書く。一覧は references/schema.md の「ファイル」
 - `cockpit.json` は書く道具 `cockpit-write` だけで書く（使い方は references/schema.md の「書く道具」）。型・参照・`rev`・仕分けを検査し、通らなければ書かずに理由を返す。Write・Edit で書くと hook が断る
 - 時刻（カードの `at`・`due`、依頼の `at`、作業メモの時刻）は、`date '+%Y-%m-%dT%H:%M:%S%z'` で今の時刻を取ってから書く。推し量って書かない（推し量った時刻は実際から何時間もずれることがある）
 - 必須の欄・工程・カードの種類とその値は references/schema.md の「cockpit.json の形」「カード」「必須の欄」に書いてあり、書く道具が入口で検査する。`workspace.name` の形は worktree-flow skill の references/sidebar.md の案件の行。ここには値を写さない
@@ -61,7 +61,7 @@ node ~/.config/agent-harness/orca/plugins/cockpit/window/state.ts <ワークス�
 仕事（`streams[]`）を作るときに、形 `form` を決めて書く（R51）。窓の「全体」タブは形ごとに置き場所と色を分ける。カードの種類（確認・許可 など）とは別の軸。
 - `delegate`（任せる）: 担当・worker に任せて進み具合を見るもの。例「操縦席の窓の作り直し」
 - `cowork`（一緒に作る）: 深田と話しながら作るもの。例「顧客への提案書」「提出物の作成」
-  - 一緒に作る仕事は、深田の返事待ちに限らず、窓の「要対応」に「共同作業中」として出し、そこから担当のチャットに移れるようにする（R145）。行は state.ts が担当のチャットの様子から作るので、担当がまだ問いを送っていない仕事も出る。窓口はこの行のためにカードを書かない
+  - 「一緒に進めている仕事」には、済んでいない相談役のいる仕事を出す。返事待ちはこの段で数え、「私の番」に足さない。相談役は話が進んだら `cockpit-write live` で「決定済み」「今の話」を更新する（references/schema.md）。窓口はこの行のためにカードを書かない
   - 担当から「話し中: <題>」（今の論点・仮に置いた案・次に聞くこと）が届いても、窓口はカードを書かない。深田に聞かれたときの答えの材料にする
 - `watch`（見張る）: Slack・メールなどの連絡を見張り、届いたものを受けるもの。受信（inbox）のカードは件数に入れずここに並ぶ
   - Orca の Bot（定期確認の automation）は、受け持つ案件の操縦席に見張る仕事として書き、その案件の窓口が保つ（R152）。Bot を作成・変更・終了するときは、その案件の窓口が見張る仕事の `watch`（automation の id・対象・送り先。形は references/schema.md）を書き換える。頻度や前回の結果は Orca が持つので写さない
@@ -89,12 +89,12 @@ node ~/.config/agent-harness/orca/plugins/cockpit/window/state.ts <ワークス�
 
 # 担当・worker を立てたとき
 立て方と知らせの受け方は worktree-flow skill の「窓口・担当・worker」、名前と親子関係は worktree-flow skill の references/sidebar.md。帳簿に書く欄（worker はタスクの `worker`、担当は `owners[]` の行と受け取りの `worker`）と、担当から判断の依頼が届いたときの受け方は references/workers.md。担当は `orca-launch --lead`、worker は `orca-launch --cockpit-task` で立て、`worker-start` を手で打たない
-- brief に、タスクの id と、関係する判断の本文と原文を書く。担当の brief には「操縦席を書かない」も書く（worker には orca-launch が worktree-flow skill の references/worker-rules.md を足す）
+- brief に、タスクの id と、関係する判断の本文と原文を書く。相談役には「`cockpit-write` で自分の仕事の要約とカード、その操作の `applied_ops` だけを書く」と書く。それ以外の担当には「操縦席を書かない」と書く（worker には orca-launch が worktree-flow skill の references/worker-rules.md を足す）
 
 # いつ更新するか
 - 状態が変わったターンの終わり（仕事のもとになる事実が変わったら、その書き込みで仕事の `status` も書き直す。cockpit-write が古い文を断る）
 - 担当・worker の結果を取り込んだとき（Orca が worker_done で起こす）
-- 深田が画面で操作したとき（`【操縦席】未反映の操作があります` の知らせが、窓の郵便受けの端末から窓口の Run に届く。端末の窓口にもチャットの窓口にも同じ経路で届き、届かなくても hook の件数で拾う）
+- 深田が画面で操作したとき。カードの中身を最後に書いた相談役に「【操縦席】未反映の操作があります」が届く。窓口が書いたカードと、相談役に届かない操作は窓口の Run に届く。相談役に届いても 10 分たてば未反映の操作に数える（references/ops.md）
 - 深田が確かめる成果物のあるタスクは、その確認が済むまで `ok` にしない。`open` のまま確認のカードの `tasks` でそのタスクを指す（state.ts が深田さん待ちと出し、承認で済にする）。確かめてもらう前に「済」と出さない
 - 担当が深田と話して詰めたいことは、相談のカード（`kind: "consult"`、`issue` と `stance`）で出す。深田が「担当と協議」を押すと協議中の印が付く（相談は件数に数えない）。話がまとまったら判断・確認・送信前に書き換えて `rev` を上げる
 - 更新したら、ワークスペースのカードのコメントとサイドバーを判定済みの状態にそろえる（worktree-flow skill の references/sidebar.md の「状態と片付け」）

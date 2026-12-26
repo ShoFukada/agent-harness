@@ -1,6 +1,7 @@
 // 窓の画面の操作の表（/api/<名前> の受け口）。常駐のプロセス（server.ts）が ctx を渡して作る。
 import path from 'node:path'
 import { ASK_ID, askItem, escapeAskSections, overlay, textError, unanswered, type Card, type Cockpit } from '../src/model.ts'
+import { polish } from '../src/polish.ts'
 import { clipDraft, isDraftFormat } from '../src/clip.ts'
 import type { AskDecideResult, AskResult, ClipResult, CockpitView, FocusResult, OpenResult, OpInput, RulingHit, TalkResult } from '../src/protocol.ts'
 import { ownerName } from '../src/names.ts'
@@ -285,6 +286,10 @@ export function createApi(ctx: ApiCtx): Api {
     },
     open: (b) => open(b, false),
     openurl: (b) => open(b, true),
+    async polish(b) {
+      if (typeof b.text !== 'string') throw new HttpError(400, '本文の形が違います')
+      return polish(b.text)
+    },
     async clip(b): Promise<ClipResult> {
       if (typeof b.text !== 'string' || !isDraftFormat(b.format)) throw new HttpError(400, '本文か書式の形が違います')
       return (opts.clip ?? clipDraft)(b.text, b.format)

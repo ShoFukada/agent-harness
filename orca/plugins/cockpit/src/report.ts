@@ -39,6 +39,7 @@ export type StateReport = {
   workers: { task?: string; job?: string; state: string; stop?: StopReason }[]
   checks: {
     pending_ops: number
+    lead_ops?: number[]
     /** 取り消しの猶予を過ぎ、窓口がまだ反映していない整理・棚卸しの指示の op_id。Stop の hook が、残したままターンを終えないよう差し戻す（t163）。 */
     unapplied_tidy: number[]
     /** 決めるのに「これは何か」など 5 欄が欠けたカード。 */
@@ -163,7 +164,7 @@ const PUSH_LATER_MS = 12 * 3_600_000
 const CONTEXT_KEYS = ['what', 'now', 'how', 'gain', 'cost'] as const
 const TMP = /^(file:\/\/)?(\/private)?\/(tmp|var\/folders)\//
 
-export function report(c: Cockpit, log: UserLog, archive: Card[], facts: OrcaFacts | undefined, orcaState: StateReport['orca'], now: number, plugin?: string, opts: DeriveOpts = {}): StateReport {
+export function report(c: Cockpit, log: UserLog, archive: Card[], facts: OrcaFacts | undefined, orcaState: StateReport['orca'], now: number, plugin?: string, opts: DeriveOpts & { leadTimes?: Record<number, number> } = {}): StateReport {
   const d = derive(c, log, archive, '', facts, now, opts)
   const tasks = [...d.tasks.values()]
   const running = tasks.filter((t) => t.why === 'working')
@@ -179,6 +180,8 @@ export function report(c: Cockpit, log: UserLog, archive: Card[], facts: OrcaFac
   const open = c.cards.filter((x) => x.state === 'open')
   const live = c.tasks.filter((t) => d.tasks.get(t.id)?.state !== 'ok')
   const undone = new Set(log.ops.filter((o) => o.type === 'undo' && o.undo_of != null).map((o) => o.undo_of!))
+  const pending = unappliedOps(c, log)
+  const leadOps = pending.filter((o) => (opts.leadTimes?.[o.op_id] ?? -Infinity) > now - 600_000).map((o) => o.op_id)
   return {
     workspace: c.workspace.name,
     orca: orcaState,
@@ -195,7 +198,8 @@ export function report(c: Cockpit, log: UserLog, archive: Card[], facts: OrcaFac
     requests: d.requests.map((r) => ({ id: r.req.id, title: r.req.title, state: r.state, legacy: r.legacy })),
     workers: (facts?.workers ?? []).map((w) => ({ task: w.task, job: w.job, state: w.state, stop: w.stop })),
     checks: {
-      pending_ops: unappliedOps(c, log).length,
+      pending_ops: pending.length - leadOps.length,
+      ...(leadOps.length && { lead_ops: leadOps }),
       unapplied_tidy: openTidyOps(c, log).filter((o) => Date.parse(o.at) + UNDO_GRACE_MS <= now).map((o) => o.op_id),
       missing_context: open.filter((x) => x.kind === 'decide' && !isNewCard(x) && CONTEXT_KEYS.some((k) => !String(x.context?.[k] ?? '').trim())).map((x) => x.id),
       empty_manual: open.filter((x) => x.manual && !x.manual.command?.trim() && !x.manual.steps?.some((s) => s.trim())).map((x) => x.id),

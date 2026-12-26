@@ -1,8 +1,9 @@
+import { writer } from './lead.ts'
 import { constants as fsConstants, promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { parseArchive, parseCockpit, parseUserLog, RUN_ID, VERSION, type Card, type Cockpit, type UserLog } from '../src/model.ts'
 import { workspaceNameCheck } from '../src/names.ts'
-import { checkedUtterances, lockCockpit, parseRulings, parseUtterances, readInOrca, writeAtomic } from '../src/store.ts'
+import { checkedUtterances, livePath, validSummary, lockCockpit, parseRulings, parseUtterances, readInOrca, writeAtomic } from '../src/store.ts'
 import { checkDrafts, type LintOpts } from '../src/lint.ts'
 import { checkDefer, type DeferOpts } from '../src/defer.ts'
 import { applyChange, closeTargets, deferToCheck, draftsToLint, migrateFacts, migrateV3, withBasis, type Change, type CloseCheck, type CloseTarget, type MigrateFacts, type MigrateV3, type WriteResult } from '../src/write.ts'
@@ -54,10 +55,10 @@ const save = (root: string, c: Cockpit) => writeAtomic(path.join(root, '.orca', 
  * 変更を検査して書く。check なら書かない。書いた中身が読み込みで新しい形の誤りを出すなら書かない。
  * lintOpts・deferOpts は書式の検査・先送りの検査の CLI の差し替え、orca は済にするときに読む Orca の口の差し替え（試験用）。
  */
-export async function write(root: string, change: unknown, check = false, lintOpts: LintOpts = {}, deferOpts: DeferOpts = {}, orca?: CloseOrca): Promise<WriteResult> {
+export async function write(root: string, change: unknown, check = false, lintOpts: LintOpts = {}, deferOpts: DeferOpts = {}, orca?: CloseOrca, env?: NodeJS.ProcessEnv): Promise<WriteResult> {
   // 送る文面の書式の検査（dev-standards の draft-format-lint）と先送りの検査（defer-guard.py）と、済にするタスクの worker・担当の Orca での様子は、ロックの外で済ませる。
   // ロックは 10 秒で外れるので、中で CLI を待つと並んだ書き込みを古い中身で上書きしうる。済にする対象はロックの外で読んだ帳簿で決め、足りなければ書くときに断る。
-  // タスクも担当も書かない変更は帳簿を先に読まない（済にする・受け取りを外す行はそこにしか無い）。
+  // CLI の書き手も同じ時点で見分け、ロックを取ったあとで担当が変わっていないことを確かめる。
   const rowsOf = (k: string) => (typeof change === 'object' && change !== null && Array.isArray((change as Record<string, unknown>)[k]) ? ((change as Record<string, unknown[]>)[k]!).length : 0)
   const ch = change as Change | null
   let utterances: Utterances = []
@@ -69,11 +70,14 @@ export async function write(root: string, change: unknown, check = false, lintOp
       return { errors: [(e as Error).message], warnings: [] }
     }
   }
-  const ledger = rowsOf('tasks') || rowsOf('owners') ? await readInOrca(root, '.orca/cockpit.json') : undefined
-  const targets = ledger ? closeTargets(JSON.parse(ledger) as Cockpit, change) : []
+  const ledger = env || rowsOf('tasks') || rowsOf('owners') ? await readInOrca(root, '.orca/cockpit.json') : undefined
+  const beforeLock: Cockpit | undefined = ledger ? JSON.parse(ledger) : undefined
+  const cli = orca ?? orcaCli(process.env.COCKPIT_ORCA ?? 'orca')
+  const lead = env && beforeLock ? await writer(beforeLock, cli, env) : undefined
+  const targets = beforeLock ? closeTargets(beforeLock, change) : []
   const [lint, defer, close] = await Promise.all([
     checkDrafts(draftsToLint(change), lintOpts), checkDefer(deferToCheck(change), deferOpts),
-    closeChecks(targets, orca ?? orcaCli(process.env.COCKPIT_ORCA ?? 'orca'))
+    closeChecks(targets, cli)
   ])
   // 検査だけ（--dry-run）はロックファイルも作らない（実データの .orca に何も書かずに通せるように）。
   const release = check ? async () => {} : await lockCockpit(root)
@@ -82,7 +86,10 @@ export async function write(root: string, change: unknown, check = false, lintOp
     const before: string[] = []
     parseCockpit(JSON.stringify(raw), before)
     const rulings = rowsOf('owners') ? parseRulings(await readInOrca(root, '.orca/cockpit/rulings.jsonl') ?? '') : []
-    const r = applyChange(raw, change, { rulings, utterances, log, lint, defer, notices, archive, close })
+    if (env && (JSON.stringify(beforeLock?.owners) !== JSON.stringify(raw.owners) ||
+        (lead && !raw.streams.some((s) => s.id === lead.stream && s.form === 'cowork'))))
+      throw Error('担当が変わりました。読み直してから書いてください')
+    const r = applyChange(raw, change, { lead, rulings, utterances, log, lint, defer, notices, archive, close })
     if (!r.next) return r
     const after: string[] = []
     parseCockpit(JSON.stringify(r.next), after)
@@ -194,7 +201,7 @@ export async function init(root: string, ledger: unknown, check = false, deferOp
     if (await readInOrca(root, '.orca/cockpit.json') !== undefined) return exists
     // 初めて作る帳簿は、はじめから待ちと済を事実から決める形にし、渡した状況の文を今の事実の控えで押す（Astra 4 の重大 4）。
     const now = Date.now()
-    await save(root, withBasis({ ...(c as Cockpit), facts_since: new Date(now).toISOString() }, { ops: [] }, [], now))
+    await save(root, withBasis({ ...(c as Cockpit), cards: (c.cards ?? []).map(({ by: _, ...card }) => card), facts_since: new Date(now).toISOString() }, { ops: [] }, [], now))
     return []
   } finally {
     await release()
@@ -209,6 +216,18 @@ async function readChange(arg: string): Promise<unknown> {
   return JSON.parse(text)
 }
 
+async function live(root: string, args: string[], dry: boolean) {
+  const option = (k: string) => args.includes(k) ? args[args.indexOf(k) + 1] : undefined
+  const { raw } = await readLedger(root)
+  const lead = await writer(raw, orcaCli(process.env.COCKPIT_ORCA ?? 'orca'), process.env)
+  if (!lead?.stream) throw Error('live は一緒に進めている仕事の相談役だけが書けます')
+  const id = option('--stream') ?? option('--id') ?? (args[0]?.startsWith('--') ? undefined : args[0])
+  if (id !== undefined && id !== lead.stream) throw Error(`仕事 ${id} は書けません。担当は ${lead.stream} です`)
+  const v = { decided: option('--decided'), now: option('--now'), ball: option('--ball'), at: new Date().toISOString() }
+  if (!validSummary(v)) throw Error('--decided と --now は各1行1〜100字、--ball は you か lead です')
+  if (!dry) await writeAtomic(path.join(root, livePath(lead.stream)), JSON.stringify(v) + '\n')
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2)
   const plain = args.filter((a) => !a.startsWith('--'))
@@ -217,7 +236,14 @@ if (import.meta.main) {
     console.error(e.message)
     process.exit(1)
   }
-  if (plain[0] === 'migrate-v3' && plain.length <= 2) {
+  if (process.env.ORCA_WORKER === '1' && !dry) fail(Error('worker は書けません。結果を窓口に送ってください'))
+  if (['migrate-v3', 'migrate-facts'].includes(plain[0] ?? '') && args.includes('--write')) {
+    const { raw } = await readLedger(path.resolve(plain[1] ?? '.')).catch(fail)
+    if (await writer(raw, orcaCli(process.env.COCKPIT_ORCA ?? 'orca'), process.env).catch(fail)) fail(Error('移行は窓口に依頼してください'))
+  }
+  if (plain[0] === 'live' && plain[1]) {
+    live(path.resolve(plain[1]), args.slice(args.indexOf(plain[1]) + 1), dry).then(() => console.log(dry ? '検査を通った' : '書いた'), fail)
+  } else if (plain[0] === 'migrate-v3' && plain.length <= 2) {
     const doWrite = args.includes('--write')
     if (doWrite && dry) {
       console.error('--write と --dry-run は一緒に使えない（書かずに確かめるなら --write を外す）')
@@ -248,7 +274,7 @@ if (import.meta.main) {
       console.log(dry ? '検査を通った（作っていない）' : '作った')
     }, fail)
   } else if (plain.length === 1 || plain.length === 2) {
-    readChange(plain[1] ?? '-').then((ch) => write(path.resolve(plain[0]!), ch, dry)).then((r) => {
+    readChange(plain[1] ?? '-').then((ch) => write(path.resolve(plain[0]!), ch, dry, {}, {}, undefined, process.env)).then((r) => {
       for (const w of r.warnings) console.log(`注意: ${w}`)
       if (r.errors.length) {
         console.error(`書いていない:\n${r.errors.map((e) => `  ${e}`).join('\n')}`)
@@ -257,7 +283,7 @@ if (import.meta.main) {
       console.log(dry ? '検査を通った（書いていない）' : '書いた')
     }, fail)
   } else {
-    console.error('使い方: cockpit-write <ワークスペースの root> [変更の JSON ファイル | -] [--dry-run]\n        cockpit-write init <ワークスペースの root> [帳簿の JSON ファイル | -] [--dry-run]\n        cockpit-write migrate-v3 [ワークスペースの root] [--write]\n        cockpit-write migrate-facts [ワークスペースの root] [--write]')
+    console.error('使い方: cockpit-write live <root> --decided <決定済み> --now <今の話> --ball you|lead [--stream <id>]\n        cockpit-write <ワークスペースの root> [変更の JSON ファイル | -] [--dry-run]\n        cockpit-write init <ワークスペースの root> [帳簿の JSON ファイル | -] [--dry-run]\n        cockpit-write migrate-v3 [ワークスペースの root] [--write]\n        cockpit-write migrate-facts [ワークスペースの root] [--write]')
     process.exit(2)
   }
 }

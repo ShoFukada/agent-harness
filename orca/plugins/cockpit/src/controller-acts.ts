@@ -3,7 +3,7 @@ import { copier } from './controller-copy.ts'
 import { cssEsc, type Ctx } from './controller-ctx.ts'
 import { DRAFT_FORMATS, OTHER, UNDO_GRACE_MS, type DraftFormat, type OpType } from './model.ts'
 import type { FocusResult, OpInput, TalkResult } from './protocol.ts'
-import { adminLink, chosenOption, keyOf, openedMessage, preface, talkMessage, talkVia, type VRow } from './view.ts'
+import { adminLink, selectedDraft, chosenOption, keyOf, openedMessage, preface, talkMessage, talkVia, type VRow } from './view.ts'
 
 /** 帯の印（Orca で止まった worker）を開いた結果を、担当と話すと同じ知らせにする。 */
 const focusResult = (x: FocusResult, title: string): TalkResult =>
@@ -36,6 +36,7 @@ export function acts(c: Ctx): Acts {
   async function act(type: OpType, r: VRow, extra: Partial<OpInput> = {}, label: string): Promise<void> {
     const k = keyOf(r)
     try {
+      if (type === 'sent' && r.card.draft) extra.text = selectedDraft(r, ui)?.text
       const res = await t.op({ root: r.root, item_id: r.card.id, item_rev: r.card.rev, type, ...extra })
       const op = res.view.log.ops.at(-1)!
       delete ui.picked[k]
@@ -44,7 +45,7 @@ export function acts(c: Ctx): Acts {
       if (type !== 'revert') advance(k)
       c.replace(res.view)
       ui.toast = undefined
-      ui.undos.push({ root: r.root, opId: op.op_id, itemId: r.card.id, rev: r.card.rev, label, title: r.card.title, to: r.owner.how === 'main' ? '窓口' : '担当', until: Date.now() + UNDO_GRACE_MS })
+      ui.undos.push({ root: r.root, opId: op.op_id, itemId: r.card.id, rev: r.card.rev, label, title: r.card.title, to: r.card.by ? '担当' : '窓口', until: Date.now() + UNDO_GRACE_MS })
       c.tick()
     } catch (e) {
       c.fail(e)
@@ -73,14 +74,14 @@ export function acts(c: Ctx): Acts {
     }
   }
 
-  async function decide(r: VRow, optionId?: string): Promise<void> {
+  async function decide(r: VRow): Promise<void> {
     const k = keyOf(r)
     const other = (ui.other[k] ?? '').trim()
     // 別の答えを開いている間は、その文だけで決める（空のままおすすめが決まらないように）。
     // 「直しを伝える」は片付けずに、本文つきの talk として渡す（カードは直し待ちになり、担当が書き換えると私の番に戻る。R115）。停止の別の回答だけは答えとして決める。
     if (ui.otherOpen[k] && r.card.kind !== 'stuck') return other ? act('talk', r, { text: other }, '直しを伝えました') : undefined
     if (ui.otherOpen[k]) return other ? act('decide', r, { option_id: OTHER, text: other }, `別の答えで決めました`) : undefined
-    const id = optionId ?? chosenOption(r, ui)
+    const id = chosenOption(r, ui)
     const o = r.card.options?.find((x) => x.id === id)
     if (o) return act('decide', r, { option_id: o.id }, `${r.card.kind === 'permit' ? '許可しました' : '決めました'}「${o.label}」`)
   }
@@ -145,6 +146,11 @@ export function acts(c: Ctx): Acts {
           c.toast('記録の再読を依頼しました')
         }, c.fail)
     },
+    project(el) {
+      void t.focusAgent(null, el.dataset.root).then((x) => {
+        if (!x.focused) c.toast('案件の本線を開けません。Orca の作業場所を確認してください')
+      }, c.fail)
+    },
     unseen() {
       ui.open.unseen = !ui.open.unseen
       c.draw()
@@ -157,7 +163,25 @@ export function acts(c: Ctx): Acts {
 
   /** 票の操作。 */
   const onRow: Record<string, (r: VRow, el: HTMLElement) => void> = {
-    decide: (r, el) => void decide(r, el.dataset.option),
+    decide: (r) => void decide(r),
+    async polish(r) {
+      const k = keyOf(r)
+      const { draft, rev } = r.card
+      if (!draft || !t.polish || ui.polish[k]?.state === 'running') return
+      const pending = ui.polish[k] = { rev, state: 'running' }
+      c.draw()
+      const result = await t.polish(draft.text).catch((e: Error) => ({ reason: e.message }))
+      if (ui.polish[k] !== pending || c.rows.get(k)?.card.rev !== rev) return
+      ui.polish[k] = 'reason' in result ? { rev, state: 'error', reason: result.reason }
+        : { rev, state: 'ready', ...result, selected: 'original' }
+      c.draw()
+    },
+    version(r, el) {
+      const p = ui.polish[keyOf(r)]
+      if (p?.state !== 'ready' || p.rev !== r.card.rev) return
+      p.selected = el.dataset.version === 'polished' ? 'polished' : 'original'
+      c.draw()
+    },
     talk: (r) => void talk(r),
     copyas: (r, el) => void (DRAFT_FORMATS.includes(el.dataset.format as DraftFormat) && copy(r, el.dataset.format as DraftFormat)),
     copycmd: (r) => void t.copy(r.card.manual?.command ?? '').then(() => c.toast('コマンドをコピーしました'), c.fail),

@@ -20,7 +20,7 @@ const text = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
 test('上の帯: 私の番の合計だけを出し、種類ごとの件数の帯は出さない（種類は票の語、急ぎは期限の見出しで読む。R82・R91）', () => {
   const t = text(html())
-  assert.match(t, /10 全案件の私の番/)
+  assert.match(t, /私の番 10/)
   assert.doesNotMatch(t, /許可 2 判断 3/)
   assert.doesNotMatch(html(), /class="kinds"/)
   // 狭い幅で合計を兼ねる「私の番 n」の切り替えは、上の帯の中に 1 段で置く。
@@ -48,7 +48,7 @@ test('案件で絞ると、その案件の票だけになり、右に案件の�
   const ui = { ...newUi(), filter: '/ws/aoba' }
   const h = html(model(), ui)
   const t = text(h)
-  assert.match(t, /3 青葉物流 配車アプリ の私の番/)
+  assert.match(t, /青葉物流 配車アプリ .*私の番 3/)
   assert.ok(!h.includes('class="ws"'))
   assert.ok(!h.includes('data-strip="/ws/konan'))
   assert.match(t, /あと 2 日 定例/)
@@ -63,10 +63,10 @@ test('決める: 何のため → これは何か → なぜ今 → 選択肢 �
   assert.deepEqual([...order].sort((a, b) => a - b), order)
   // 担当の名前は仕事の名前（AWS 構成案）と同じなので重ねない。
   assert.doesNotMatch(t, /担当 AWS 構成案/)
-  assert.match(html(model(), ui), /data-act="decide"[^>]*\s>推奨案で決定/)
+  assert.match(html(model(), ui), /data-act="decide"[^>]*\s>図はこのまま、本文で説明するで決める/)
   assert.match(html(model(), ui), /role="radio" aria-checked="true" data-pick="keep"/)
   ui.picked['/ws/aoba#d21'] = 'draw'
-  assert.match(html(model(), ui), /data-act="decide"[^>]*>この案で決定/)
+  assert.match(html(model(), ui), /data-act="decide"[^>]*>図に社内向けの入口を描き足すで決める/)
   assert.match(html(model(), ui), /role="radio" aria-checked="true" data-pick="draw"/)
   // 戻せない操作を含む詰まり・許すは、選ぶまで押せない（決めるはおすすめが必須の欄なので、おすすめを選んだ状態で開く）。
   assert.match(html(model(), { ...newUi(), sel: '/ws/konan#k9' }), /data-act="decide"[^>]*disabled>選択肢を選択/)
@@ -180,9 +180,9 @@ test('種類ごとの返答（R115）: 承認に当たるボタンと「直し�
     const h = html(model(), { ...newUi(), sel })
     return [...h.slice(h.indexOf('class="queue"')).matchAll(/data-act="([a-z]+)"[^>]*>([^<]+)</g)].map((m) => `${m[1]}:${m[2]}`)
   }
-  assert.deepEqual(acts('/ws/aoba#d22'), ['copy:コピーしてスレッドを開く', 'sent:送信済みにする', 'other:直しを伝える', 'skip:送信しない'])
+  assert.deepEqual(acts('/ws/aoba#d22'), ['copy:コピーしてスレッドを開く', 'sent:送信済みにする', 'other:直しを伝える', 'skip:送信しない', 'polish:Neonで磨く'])
   assert.deepEqual(acts('/ws/aoba#r5'), ['accept:承認', 'other:直しを伝える', 'url:開く'])
-  assert.deepEqual(acts('/ws/aoba#d21'), ['decide:推奨案で決定', 'other:直しを伝える'])
+  assert.deepEqual(acts('/ws/aoba#d21'), ['decide:図はこのまま、本文で説明するで決める', 'other:直しを伝える'])
   assert.deepEqual(acts('/ws/konan#p7'), ['accept:許可', 'delegate:この案件の 本番 は一任する', 'other:直しを伝える', 'skip:却下'])
   assert.deepEqual(acts('/ws/aoba#i3'), ['talk:担当と協議', 'skip:返信不要', 'url:元の連絡を開く'])
   // 手作業を頼む許す（manual）は、どこで・打つコマンド・手順を先に出し、「済ませた」を主にする（2026-11-21 に switch を頼むカードで、コマンドが無く、打ったあと押すボタンも無かった）。
@@ -194,7 +194,7 @@ test('種類ごとの返答（R115）: 承認に当たるボタンと「直し�
   const t = text(h.slice(h.indexOf('data-strip="/ws/konan#p7"')))
   const order = ['どこで ターミナル', '打つコマンド sudo darwin-rebuild switch --flake ~/.config/nix-darwin', '手順 パスワードを入れる', '済ませたあと 窓口が launchctl list で確かめる'].map((x) => t.indexOf(x))
   assert.ok(order.every((n) => n >= 0) && [...order].sort((a, b) => a - b).join() === order.join(), t)
-  assert.deepEqual(acts('/ws/konan#a4').filter((x) => x.startsWith('revert:')), ['revert:戻させる', 'revert:戻させる'])
+  assert.deepEqual(acts('/ws/konan#a4').filter((x) => x.startsWith('revert:')), ['revert:1件目を戻させる', 'revert:2件目を戻させる'])
 })
 
 test('送る前は宛先と改行を保った本文を出す。詰まりは理由と「答えれば進むか」', () => {
@@ -220,16 +220,16 @@ test('右の列: 直し待ち・顧客待ち（催促の日を過ぎたら朱）
 
 test('何もしなくてよいのは見ていないものが無いときだけ。見ていない案件・読めていない経路があればそう出す', () => {
   const empty = views().map((v) => ({ ...v, cockpit: { ...v.cockpit!, cards: [], routes: [] } }))
-  assert.match(text(html(model({}, empty))), /何もしなくてよい/)
+  assert.match(text(html(model({}, empty))), /私の番 0 ありません/)
   const t = text(html(model({ unseen: [{ name: '試し置き場', path: '/x' }] }, empty)))
-  assert.match(t, /私の番はありません。ただし見ていないものがあります/)
+  assert.match(t, /私の番 0 ありません/)
   assert.match(t, /見ていない 1/)
   // 一覧は上の帯の「見ていない n」から開き、案件の列には重ねて出さない。
   assert.ok(!/Teams 病院の情報部: .* から読めていない/.test(text(html(model()))))
   assert.match(text(html(model(), { ...newUi(), open: { unseen: true } })), /Teams 病院の情報部: .* から読めていない/)
   // 案件で絞ったときは、ほかの案件の見ていないものでその案件を警告しない。
   const f = html(model({ unseen: [{ name: '試し置き場', path: '/x' }] }, empty), { ...newUi(), filter: '/ws/hokuto' })
-  assert.match(text(f), /何もしなくてよい/)
+  assert.match(text(f), /私の番 0 ありません/)
   assert.ok(!f.includes('calm warn'))
 })
 
@@ -244,13 +244,13 @@ test('子では案件の見出しとこの場所の仕事が私の番より前�
   const v = { ...views()[0]!, here: ['s2'] }
   const panel = model({ panel: true }, [v])
   const h = html(panel)
-  assert.match(text(h), /青葉物流 配車アプリ この作業場所の仕事 AWS 構成案/)
+  assert.match(text(h), /青葉物流 配車アプリ 前にも言った AWS 構成案・担当/)
   assert.ok(h.indexOf('AWS 構成案') < h.indexOf('class="queue"'))
   assert.ok(h.indexOf('AWS 構成案') < h.indexOf('配車画面の改修'))
   assert.equal(h.match(/class="t">AWS 構成案<\/span>/g)?.length, 1)
   const noMatch = html(model({ panel: true, allTotal: 17 }, []), { ...newUi(), pane: 'side' })
-  assert.match(text(noMatch), /この作業場所には操縦席がありません 全案件の私の番 17 件/)
-  assert.ok(!noMatch.includes('data-pane='))
+  assert.match(text(noMatch), /操縦席なし。ほかの案件の私の番は下に出ます/)
+  assert.ok(noMatch.includes('data-pane='))
 })
 
 test('ファイルの文字列は HTML として解釈しない。URL と #123 は押せる形にし、「- 」は箇条にする', () => {
@@ -297,8 +297,8 @@ test('片付いた票を開いても片付ける操作は出さない。版 1 �
   const h = html(model({}, vs), { ...newUi(), sel: '/ws/aoba#r5' })
   const strip = h.slice(h.indexOf('data-strip="/ws/aoba#r5"'))
   assert.ok(!/data-act="accept"/.test(strip.slice(0, strip.indexOf('</article>'))))
-  const t = text(html(model({ unseen: [{ name: 'old', path: '/ws/old', why: 'cockpit.json を読めません: 版 1 です' }] }, [])))
-  assert.match(t, /私の番はありません。ただし見ていないものがあります old: cockpit.json を読めません: 版 1 です/)
+  const t = text(html(model({ unseen: [{ name: 'old', path: '/ws/old', why: 'cockpit.json を読めません: 版 1 です' }] }, []), { ...newUi(), open: { unseen: true } }))
+  assert.match(t, /old: cockpit.json を読めません: 版 1 です/)
 })
 
 test('コミット・ブランチ・識別子・ID は等幅にし、URL のボタンの中は触らない', () => {
@@ -326,7 +326,7 @@ test('R85: 表示のときに日本語と英数字のあいだの半角の空白
 test('パネルの詳細（判断材料・出典）は開閉を覚え、描き直しで閉じない。判断材料の残りはその中に畳む', () => {
   const k = '/ws/aoba#d21'
   const closed = html(model(), { ...newUi(), sel: k })
-  assert.match(closed, /<details class="more" data-fold="more:\/ws\/aoba#d21"><summary>詳細（判断材料・出典）<\/summary><div><dl class="ctx">/)
+  assert.match(closed, /<details class="more" data-fold="more:\/ws\/aoba#d21"><summary>根拠・原文<\/summary><div><dl class="ctx">/)
   assert.match(html(model(), { ...newUi(), sel: k, open: { [`more:${k}`]: true } }), /data-fold="more:\/ws\/aoba#d21" open>/)
 })
 
@@ -346,9 +346,9 @@ test('要対応の行の ID（追加 40）: パネルの帯の頭の行に、動
   assert.match(h, /data-sel="\/ws\/aoba#d21"[\s\S]*?<span class="meta"><span class="kind">[^<]+<\/span><span class="cid">番号<span class="cv">d21<\/span><\/span>/)
 })
 
-test('パネルは広い幅で 2 列、狭い幅で 1 列の指定を持ち、字の大きさの定義は 1 か所で 12px 以上', () => {
-  assert.match(CSS, /\.ck \.board\.panel \{ grid-template-columns:minmax\(0,3fr\) minmax\(0,2fr\)/)
-  assert.match(CSS, /max-width:760px\) \{ \.ck \.board, \.ck \.board\.panel \{ grid-template-columns:minmax\(0,1fr\)/)
+test('パネルはどの幅でも1列で、字の大きさは12px以上', () => {
+  assert.match(CSS, /\.ck \.board \{ display:grid; grid-template-columns:minmax\(0,1fr\)/)
+  assert.doesNotMatch(CSS, /\.board\.panel \{ grid-template-columns:|\.tally\b/)
   const sizes = [...CSS.matchAll(/--fs-(\w+):(\d+)px/g)]
   assert.equal(new Set(sizes.map((m) => m[1])).size, sizes.length)
   assert.ok(sizes.every((m) => Number(m[2]) >= 12))
@@ -360,4 +360,36 @@ test('文中のパスとURLを開ける。コードや相対のソースファ�
   assert.deepEqual([...html.matchAll(/data-file="([^"]+)"/g)].map((m) => m[1]), ['~/orca-pages/図.html', '/tmp/表.md', 'file:///a/b.ts:7', 'docs/説明.md', './a.html'])
   assert.match(html, /data-url="https:\/\/example.org\/x.md\?x=1&#38;b=2"/)
   assert.match(html, /<pre>cat \/a\/file.md<\/pre>/)
+})
+
+test('t270 パネルの5状態で見出しと切り替えを保ち、ほかの案件を多い順に出す', () => {
+  const v = views()[0]!
+  const summaries = [0, 1, 2].map((total) => ({ root: '/w' + total, name: '仕事' + total, state: 'ok' as const, total, replies: 1, counts: {}, errors: [] }))
+  for (const current of [v, { ...v, here: ['s2'] }, undefined, { ...v, cockpit: { ...v.cockpit!, cards: [] } }, { ...v, cockpit: undefined, errors: ['読めません'] }]) {
+    const h = html(model({ panel: true, summaries, focused: v.root }, current ? [current] : []))
+    assert.match(text(h), /前にも言った .*私の番 \d+ 案件の今・待ち \d+ .*一緒に進めている仕事 \d+ .*私の番 \d+ .*ほかの案件の私の番 3 .*仕事2 .*仕事1 .*私の番が無い案件 1/)
+    assert.equal(h.match(/role="tab"/g)?.length, 2)
+    if (!current?.cockpit) assert.match(text(h), /ありません .*ありません/)
+  }
+})
+
+test('c 古い要約より最後の問いを優先し、壊れたときは状況文、Orca 不明時だけ ball を使う', () => {
+  const v = views()[0]!
+  const stream = v.cockpit!.streams.find((s) => s.id === 's2')!
+  stream.form = 'cowork'
+  stream.status = '内容を確認中'
+  const live = { decided: '<tag>', now: '予定の相談', at: new Date(NOW - 1000).toISOString(), ball: 'you' as const }
+  v.live = { s2: live }
+  v.owners = [{ session: 'sess-aws', kind: 'chat', state: 'done', updatedAt: NOW, last: '### 次は ' + String.fromCharCode(96) + '何時' + String.fromCharCode(96) + '？' }]
+  const draw = () => html(model({ panel: true }, [v])).split('class="cowork-list"')[1]!.split('</section>')[0]!
+  assert.match(text(draw()), /返事待ち 1 .*決定済み &#60;tag&#62; 今の話 次は 何時 ？ .*の要約/)
+  assert.doesNotMatch(draw(), /予定の相談|<tag>|###/)
+  v.owners[0]!.state = 'working'
+  assert.match(text(draw()), /作業中 .*予定の相談/)
+  v.owners = undefined
+  assert.match(text(draw()), /返事待ち 1 .*予定の相談/)
+  v.live.s2 = null
+  assert.match(text(draw()), /今の話 内容を確認中 .*要約を読めません/)
+  delete v.live.s2
+  assert.doesNotMatch(draw(), /決定済み|読めません/)
 })

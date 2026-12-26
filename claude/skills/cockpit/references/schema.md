@@ -9,7 +9,8 @@ cockpit skill の SKILL.md から分けた細部。cockpit.json を作る・欄�
 
 | ファイル | 書く人 | 中身 |
 |---|---|---|
-| `cockpit.json` | メインだけ（書く道具 `cockpit-write` で） | 操縦席の本体（形の版 2）。形はこのファイルの「cockpit.json の形」と `template.json` |
+| `cockpit/live/<仕事のid>.json` | 相談役 | 決定済みのことと今の話。下の `live` で書く |
+| `cockpit.json` | 窓口と相談役（書く道具 `cockpit-write` で） | 操縦席の本体（形の版 2）。形はこのファイルの「cockpit.json の形」と `template.json` |
 | `cockpit.v2.json` | 移し替えのコマンド（`cockpit-write migrate-v3`）だけ | 版 3 の欄に移す前の控え。読まない・消さない |
 | `cockpit.user.json` | 画面（パネルと窓）だけ | 深田の操作の追記ログ。メインは読むだけ |
 | `cockpit.archive.json` | メインだけ | 片付けて 14 日を過ぎたカード。`{ "cards": [...] }` |
@@ -29,6 +30,16 @@ cockpit skill の SKILL.md から分けた細部。cockpit.json を作る・欄�
 | `cockpit/compactions.jsonl`・`keep.json`・`handoff.json` | hook と下のコマンドだけ | 圧縮の記録・再開の確認と引き継ぎの状態・引き継いだことの窓への知らせ。メインは手で書かない |
 
 ## 書く道具
+`cockpit-write` は `ORCA_AGENT_SESSION_ID` または `ORCA_TERMINAL_HANDLE` を、済んでいない `owners[]` と照合する。チャットの受け取りしか無いときは Dispatch から居場所を引く。引けなければ理由を出して断る。`ORCA_WORKER=1` の worker と、任せる仕事・見張る仕事の担当は結果を窓口に送る。
+
+相談役が書けるのは自分の `stream` のカードと、そのカードの `applied_ops` だけ。別の仕事へ移せない。カードの `by` は道具が付ける担当の id で、手で指定しない。窓口が中身を改訂すると外れ、閉じるだけなら変わらない。相談役の書き込みでは仕事の `status_basis` を更新しない。窓口が次の書き込みで状況の文を見直す。
+
+```bash
+cockpit-write live <root> --decided '便を日ごとにまとめる' --now '同じ日の便をどう並べるか' --ball you
+```
+
+`decided` と `now` はそれぞれ 1 行で 1〜100 字。`ball` は深田の番なら `you`、担当の番なら `lead`。仕事の id は書き手から決まり、`--stream` で渡すなら一致させる。道具が `at` に更新時刻を付け、4 欄をまとめて書く。作業中か返事待ちかは Orca から読み、読めないときに `ball` を使う。要約が無いか読めなければ最後の問いか仕事の `status` を出す。担当の最後のターンより前の要約には時刻を添え、返事待ちなら最後の問いを優先する。
+
 `cockpit.json` は書く道具 `cockpit-write` だけで書く。Write・Edit・MultiEdit で書こうとすると hook が断る（`COCKPIT_LEDGER_GUARD=1` のとき）。Bash から別のスクリプトで書き換えても止まらないが、窓は形の誤ったカードを 1 枚ずつ「形の誤り」として出し、残りを描画する。形の誤ったカードが 1 枚あるだけで窓の描画が止まり、ほかのカードも押せなくなるのを防ぐため。
 
 ```bash

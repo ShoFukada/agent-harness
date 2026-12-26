@@ -1,14 +1,15 @@
 // 画面が使う案件だけを読む。要求中の変更はまとめて取り直し、前面や内容が古くなった返事は描かない。
 import type { Changed, CockpitView, Summary } from './protocol.ts'
 
-export function subscribe(load: (root: string) => Promise<CockpitView>, show: (view: CockpitView | undefined, errors: string[], allTotal: number) => void) {
+export function subscribe(load: (root: string) => Promise<CockpitView>, show: (view: CockpitView | undefined, errors: string[], allTotal: number, boards: Summary['boards'], root?: string) => void) {
   let root: string | undefined
   let current: CockpitView | undefined
+  let boards: Summary['boards'] = []
   let allTotal = 0
   let errors: string[] = []
   let notes: string[] = []
   let readErrors: string[] = []
-  const draw = () => show(current, [...notes, ...errors, ...readErrors], allTotal)
+  const draw = () => show(current, [...notes, ...errors, ...readErrors], allTotal, boards, root)
   let generation = 0
   let moved = false
   let reading = false
@@ -40,21 +41,28 @@ export function subscribe(load: (root: string) => Promise<CockpitView>, show: (v
   return {
     initial(summary: Summary) {
       notes = summary.errors
+      boards = summary.boards
       // 初回の一覧より先に前面が切り替わった場合は、その知らせを優先する。
       if (moved) return
       allTotal = summary.boards.reduce((n, b) => n + b.total, 0)
       root = summary.focused
       return read()
     },
+    summaries(summary: Summary) {
+      boards = summary.boards
+      notes = summary.errors
+      draw()
+    },
     changed(change: Changed) {
       if (change.allTotal !== undefined) allTotal = change.allTotal
       if (change.focused !== undefined) {
         moved = true
         if (root !== change.focused) {
+          root = change.focused ?? undefined
           current = undefined
           readErrors = []
+          draw()
         }
-        root = change.focused ?? undefined
       } else if (!root || !change.roots.includes(root)) {
         if (change.allTotal !== undefined) draw()
         return

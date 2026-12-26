@@ -70,7 +70,7 @@ test('前面が変わってから古い案件の request が返っても、切�
   const pending = feed.initial({ focused: '/a', boards: [], errors: [] })
   await feed.changed({ roots: ['/b'], focused: '/b' })
   await pending
-  assert.deepEqual(shown, ['/b'])
+  assert.deepEqual(shown, [undefined, '/b'])
 })
 
 test('Orca の状態だけが変わったとき、案件の読み込みエラーと操作直後の版を消さない', async () => {
@@ -101,13 +101,13 @@ test('開き直したら一覧から現在の案件を取得し、最初の一�
   const reopened = open()
   await reopened.changed({ focused: '/b', roots: [] })
   await reopened.initial({ focused: '/a', boards: [], errors: [] })
-  assert.deepEqual(shown, ['/a', '/b'])
+  assert.deepEqual(shown, ['/a', undefined, '/b'])
 })
 
 test('未対応では初回の一覧を合計し、他の案件だけ変わっても全件の数を更新する', async () => {
   const totals: number[] = []
   const feed = subscribe(async (root) => ({ ...example(root), state: 'missing', cockpit: undefined }), (_, __, n) => totals.push(n))
-  const boards = [2, 3].map((total) => ({ root: '/' + total, name: '案件', state: 'ok' as const, total, counts: {}, errors: [] }))
+  const boards = [2, 3].map((total) => ({ root: '/' + total, name: '案件', state: 'ok' as const, total, replies: 0, counts: {}, errors: [] }))
   await feed.initial({ focused: '/unknown', boards, errors: [] })
   await feed.changed({ roots: ['/2'], allTotal: 4 })
   assert.deepEqual(totals, [5, 4])

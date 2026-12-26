@@ -48,6 +48,7 @@ export type WriteResult = { next?: Cockpit; errors: string[]; warnings: string[]
  * - now は待ちと済の判定に使う時刻。省くと入口で 1 回だけ読む（帳簿全体の検査どうしで時刻をずらさないため）
  */
 export type ApplyInput = {
+  lead?: Owner | null
   rulings?: Ruling[]
   utterances?: Utterance[]
   notices?: Utterance[]
@@ -781,12 +782,16 @@ const mapErrors = (card: Card, rows: Rows): string[] => (card.element_map ?? [])
  * カードの版（rev）の断り。raw は帳簿にある元の行（無ければ新しいカード）。開いたままなら全部の欄、片付ける・顧客待ちにするなら片付けで動く欄の外を
  * 「中身」とし、中身を変えたら 1 つ上げ、片付けるだけなら動かさない。
  */
-function revError(card: Card, raw: Card | undefined): string | undefined {
-  if (!raw) return card.rev < 1 ? `カード ${card.id}: rev は 1 から` : undefined
+function contentChanged(card: Card, raw: Card): boolean {
   const old = upgradeCard({ ...raw })
   const strip = (y: Card) => Object.fromEntries(Object.entries(y).filter(([k]) => k !== 'rev' && !CLOSING_FIELDS.has(k)))
   const body = (y: Card) => Object.fromEntries(Object.entries(y).filter(([k]) => k !== 'rev' && !INTAKE_FIELDS.has(k)))
-  const changed = card.state === 'open' ? !same(body(old), body(card)) : !same(strip(old), strip(card))
+  return card.state === 'open' ? !same(body(old), body(card)) : !same(strip(old), strip(card))
+}
+
+function revError(card: Card, old: Card | undefined): string | undefined {
+  if (!old) return card.rev < 1 ? `カード ${card.id}: rev は 1 から` : undefined
+  const changed = contentChanged(card, old)
   if (card.rev < old.rev) return `カード ${card.id}: rev を下げない（今 ${old.rev}）`
   // 開いたカードを閉じるときは版を動かさない（承認した版のまま閉じる）。中身も直すなら、先に rev を上げて書き、別に閉じる。
   if (old.state === 'open' && card.state !== 'open' && (changed || card.rev !== old.rev))
@@ -960,7 +965,8 @@ function ledgerErrors(c: Cockpit, next: Cockpit, ch: Change, x: Input): { errors
     ...formErrors(c, next, ch, after),
     ...closeErrors(c, next, ch, x, after)
   ]
-  const basis = basisErrors(c, next, ch, after)
+  // 相談役は状況の文を書けない。元の控えを残し、窓口が見直すまで古さの判定を保つ。
+  const basis = x.lead ? { errors: [], streams: next.streams } : basisErrors(c, next, ch, after)
   return { errors: [...errors, ...basis.errors], streams: basis.streams }
 }
 
@@ -972,13 +978,30 @@ function ledgerErrors(c: Cockpit, next: Cockpit, ch: Change, x: Input): { errors
  */
 export function applyChange(c: Cockpit, change: unknown, input: ApplyInput = {}): WriteResult {
   const x: Input = {
+    lead: input.lead ?? null,
     rulings: input.rulings ?? [], utterances: input.utterances ?? [], notices: input.notices ?? [], log: input.log ?? { ops: [] }, archive: input.archive ?? [],
     lint: input.lint ?? {}, defer: input.defer ?? {}, close: input.close ?? {}, now: input.now ?? Date.now()
   }
   if (!isObj(change)) return { errors: ['変更は JSON のオブジェクトで渡す'], warnings: [] }
   const shape = shapeErrors(c, change)
   if (shape.length) return { errors: shape, warnings: [] }
-  const ch = change as Change
+  const ch: Change = { ...change }
+  if (ch.cards) ch.cards = ch.cards.map(({ by: _, ...card }) => {
+    const old = c.cards.find((y) => y.id === card.id)
+    return old?.by ? { ...card, by: old.by } : card
+  })
+  if (x.lead) {
+    const errors = Object.keys(ch).filter((k) => !['cards', 'applied_ops'].includes(k)).map((k) => `相談役は ${k} を書けません。窓口に送ってください`)
+    const own = (id: string) => c.cards.find((y) => y.id === id)?.stream === x.lead?.stream
+    for (const card of ch.cards ?? [])
+      if (card.stream !== x.lead.stream || (c.cards.some((y) => y.id === card.id) && !own(card.id)))
+        errors.push(`カード ${card.id}: 仕事 ${x.lead.stream} のカードだけを書けます。stream は付け替えられません`)
+    for (const id of [...(ch.applied_ops ?? []), ...(ch.cards ?? []).flatMap(tidyOpsOf)]) {
+      const op = x.log.ops.find((o) => o.op_id === id)
+      if (!op || !own(op.item_id)) errors.push(`applied_ops の ${id} は仕事 ${x.lead.stream} のカードへの操作ではありません`)
+    }
+    if (errors.length) return { errors, warnings: [] }
+  }
   const stray = strayErrors(c, ch)
   if (stray.length) return { errors: stray, warnings: [] }
   const types = typeErrors(ch)
@@ -998,6 +1021,13 @@ export function applyChange(c: Cockpit, change: unknown, input: ApplyInput = {})
   // カードの検査は変更の行を読み込みと同じ形に直すので、カードを見るあとの検査（反映済み・整理の指示）より先に行う。
   const cards = (ch.cards ?? []).map((y) => cardErrors(y, c, rows, x))
   const warnings = cards.flatMap((y) => (y.warning ? [y.warning] : []))
+  for (const card of ch.cards ?? []) {
+    const old = c.cards.find((y) => y.id === card.id)
+    if (!old || contentChanged(card, old)) {
+      if (x.lead) card.by = x.lead.id
+      else delete card.by
+    }
+  }
   const accepts = appliedOpsErrors(ch.applied_ops ?? [], rows, x.log)
   const tidy = tidyApplied(c, ch, rows, x)
   const intake = intakeOf(c, ch, rows, x)

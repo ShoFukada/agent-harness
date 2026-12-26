@@ -107,7 +107,7 @@ test('選択肢を選んで「決める」と、op を送り、次の票へ進�
   assert.deepEqual(ops(s), [{ root: R, item_id: 'd21', item_rev: 1, type: 'decide', option_id: 'draw' }])
   assert.equal(s.ui.sel, `${R}#r5`)
   assert.equal(s.ui.picked[`${R}#d21`], undefined)
-  assert.deepEqual(s.ui.undos.map((u) => [u.opId, u.itemId, u.label, u.to, u.until - NOW]), [[101, 'd21', '決めました「図に社内向けの入口を描き足す」', '担当', 10_000]])
+  assert.deepEqual(s.ui.undos.map((u) => [u.opId, u.itemId, u.label, u.to, u.until - NOW]), [[101, 'd21', '決めました「図に社内向けの入口を描き足す」', '窓口', 10_000]])
   assert.ok(s.$('[data-act="undo"][data-op="101"]'))
 })
 
@@ -592,12 +592,11 @@ for (const opts of [{ panel: true }, { window: true }]) {
       const s = setup([v], opts)
       s.click(`[data-sel="${R}#d314"]`)
       const row = '[data-pick="2"]'
-      assert.ok(s.$(`${row} td:last-child > button[data-option="2"]`))
+      assert.ok(!s.$(`${row} [data-act="decide"]`))
       assert.ok(!s.$('.opts'))
-      if (way === '縦積み') s.click(`${row} [data-option="2"]`)
-      else {
+      {
         if (way === 'キー') s.key('2')
-        else s.click(`${row} td`)
+        else s.click(way === '縦積み' ? `${row} th button` : `${row} td`)
         assert.deepEqual(ops(s), [])
         assert.equal(s.$(`${row} th button`)!.getAttribute('aria-pressed'), 'true')
         assert.ok(s.doc.activeElement?.classList.contains('wide-choice'))
@@ -647,7 +646,7 @@ for (const opts of [{ panel: true }, { window: true }]) {
     const permit = open('p312')
     assert.equal(permit.querySelectorAll('.impact tr').length, 3)
     assert.ok(permit.querySelector('.wide-choice:disabled'))
-    assert.match(open('p309').textContent!, /手順1 \/ 2（次は：[\s\S]*所要時間[\s\S]*操作後[\s\S]*人の手が要る理由/)
+    assert.match(open('p309').textContent!, /人の手が要る理由[\s\S]*手順1 \/ 2（次は：[\s\S]*所要時間[\s\S]*操作後/)
     assert.equal(open('p308').querySelectorAll('.targets tbody tr').length, 2)
     const review = open('v299')
     assert.match(review.textContent!, /承認のあと[\s\S]*白紙で成果物を開く[\s\S]*差分を開く/)
@@ -660,3 +659,99 @@ for (const opts of [{ panel: true }, { window: true }]) {
     assert.doesNotMatch(report.textContent!, /戻し方：なし/)
   })
 }
+
+for (const opts of [{ window: true }, { panel: true }]) test((opts.panel ? 'パネル' : '窓') + ' Neon は押した時だけ動き、選んだ全文をコピー・送信済みに使う', async () => {
+  const v = view()
+  const d = v.cockpit!.cards.find((x) => x.id === 'd22')!
+  v.drafts = { d22: { format: 'slack', violations: [] } }
+  const original = d.draft!.text
+  const s = setup([v], opts)
+  const polished = '変更\n\n末尾まで'
+  let calls = 0
+  s.t.polish = async (text) => {
+    assert.equal(text, original)
+    calls++
+    return calls === 1 ? { reason: '失敗理由' } : { text: polished, warning: '意味が変わったおそれ' }
+  }
+  if (opts.panel) s.click('[data-sel="/ws/aoba#d22"]')
+  assert.equal(calls, 0)
+  const run = '[data-act="polish"]'
+  s.click(run)
+  assert.ok(s.$(run)?.hasAttribute('disabled'))
+  await s.flush()
+  assert.match(s.doc.body.textContent!, /失敗理由/)
+  s.click(run)
+  await s.flush()
+  assert.equal(calls, 2)
+  assert.match(s.doc.body.textContent!, /元の文[\s\S]*磨いた文[\s\S]*意味が変わったおそれ[\s\S]*末尾まで/)
+  s.click('[data-act="version"][data-version="original"]')
+  s.click('[data-act="copy"]')
+  await s.flush()
+  s.click('[data-act="version"][data-version="polished"]')
+  s.click('[data-act="copy"]')
+  await s.flush()
+  assert.deepEqual(s.clip, [original, polished])
+  s.click('[data-act="sent"]')
+  await s.flush()
+  assert.equal(ops(s)[0]?.text, polished)
+  assert.equal(d.draft!.text, original)
+  d.rev++
+  s.ctl.receive({ views: [v], focused: R })
+  s.ctl.draw()
+  assert.doesNotMatch(s.doc.body.textContent!, /末尾まで/)
+})
+
+test('全種類の新旧カードで題と状況から順に読み、末尾の先頭ボタンで返す', () => {
+  const v = view()
+  const s = setup([v], { panel: true })
+  const kinds = new Set<string>()
+  const cards = [...demoCards(), ...sample(NOW).flatMap((w) => w.cockpit.cards), { id: 't9', kind: 'talk', title: '確認中', rev: 1, next: '次の連絡を待つ' } as const]
+  for (const card of cards) {
+    v.cockpit!.cards = [{ ...card, state: 'open', stream: 's1', tasks: [], owner: 'o1' }]
+    v.log = { ops: [] }
+    s.ctl.receive({ views: [v], focused: R })
+    s.ui.sel = R + '#' + card.id
+    s.ctl.draw()
+    const item = s.$('.strip[aria-expanded="true"]')
+    if (!item) continue
+    kinds.add(card.kind)
+    assert.ok(item.querySelector('.head .meta + .title, .head .meta ~ .title'), card.id)
+    const body = item.querySelector('.body')!
+    const actions = body.querySelector('.acts')!
+    assert.equal(body.lastElementChild === actions, true, card.id)
+    assert.ok(actions.querySelector('button:first-child.pri'), card.id)
+    assert.equal(item.querySelectorAll('.acts').length, 1)
+    for (const btn of body.querySelectorAll('[data-act]')) {
+      if (!btn.closest('.acts')) assert.match(btn.getAttribute('data-act')!, /^(copycmd|copyas|url|open|pick|option)$/, card.id)
+    }
+    const order = ['何のため', '所要時間', '返事が無いとき', '根拠・原文'].map((label) => body.textContent!.indexOf(label)).filter((n) => n >= 0)
+    assert.deepEqual(order, [...order].sort((a, b) => a - b), card.id)
+  }
+  assert.deepEqual([...kinds].sort(), ['consult', 'decide', 'inbox', 'permit', 'report', 'review', 'send', 'stuck', 'talk'])
+})
+
+test('ほかの案件を押すと本線に移り、開けないときは知らせる', async () => {
+  const s = setup([view()], { panel: true })
+  const dest = '/ws/minato'
+  s.ctl.receive({ views: [view()], focused: R, summaries: [{ root: dest, name: 'みなと商事', total: 1, replies: 2, state: 'ok', counts: {}, errors: [] }] })
+  s.ctl.draw()
+  s.click('.project-link')
+  assert.deepEqual(s.calls.at(-1), ['focusAgent', null, dest])
+  s.t.focusAgent = async () => ({ focused: false })
+  s.click('.project-link')
+  await s.flush()
+  assert.match(s.ui.toast!.text, /案件の本線を開けません/)
+})
+
+for (const opts of [{ window: true }, { panel: true }]) test((opts.panel ? 'パネル' : '窓') + 'で相談役の許可の問いを一度だけ出し、その場で答える', async () => {
+  const v = view()
+  v.cockpit!.streams.find((x) => x.id === 's1')!.form = 'cowork'
+  v.workers = [{ terminalId: 'term_aoba_w1', title: '配車', state: 'blocked', stop: 'blocked', agent: 'claude', since: NOW,
+    ask: { kind: 'permit', text: '読み込んでよいですか', sig: 's1', body: ['一覧を読む'], choices: [{ n: 1, label: '今回だけ' }, { n: 2, label: '断る' }] } }]
+  const s = setup([v], opts)
+  assert.equal(s.doc.querySelectorAll('[data-act="answer"][data-choice="1"]').length, 1)
+  assert.match(s.$('.live-row')!.textContent!, /返事待ち.*一覧を読む/s)
+  s.click('.live-row [data-choice="1"]')
+  await s.flush()
+  assert.deepEqual(s.calls.filter(([a]) => a === 'answer'), [['answer', { root: R, item_id: '#cowork:s1', rev: 0, choice: 1, sig: 's1' }]])
+})

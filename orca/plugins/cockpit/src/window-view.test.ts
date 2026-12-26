@@ -472,7 +472,7 @@ test('Codex 17-1・2: 判断の記録の番号を除くのは説明の文だけ�
   })
   const send = tighten(page(m, { sel: '/ws/aoba#d22' }))
   assert.match(send, /<div class="msg">対象機種（R2、R3）を交換します<\/div>/)
-  assert.match(send, /<p class="purp">議事録をそろえる<\/p>/)
+  assert.match(text(send), /何のため 議事録をそろえる/)
   assert.match(page(m, { sel: '/ws/aoba#r5' }), /data-file="\/tmp\/仕様\(R2\)\.pdf"/)
   const panel = render({ ...m, panel: true }, { ...newUi(), sel: '/ws/aoba#d22' }, NOW, (x) => x)
   assert.match(panel, /対象機種（R2、R3）を交換します/)
@@ -657,52 +657,37 @@ test('追加 25: 見てのカードに見本（draft）があれば、窓とパ�
   }
 })
 
-test('追加 27・29: 一緒に作る仕事は要対応に 1 行。返事待ちなら先頭が「答える」（窓から担当に返事を送れる。d209）で札が付き、開くボタンは担当のチャット。全体の仕事とタスクの状態も「返事待ち（あなた）」', () => {
+test('パネルと窓で返事待ちと作業中を同じ行に出し、私の番には含めない', () => {
   const m = (state: 'working' | 'done') => aoba((v) => {
     v.cockpit!.streams.find((x) => x.id === 's2')!.form = 'cowork'
     v.cockpit!.cards = v.cockpit!.cards.filter((x) => x.stream !== 's2')
     v.owners = [{ session: 'sess-aws', kind: 'chat', state, worktree: '/ws/aoba-aws', updatedAt: NOW - 60_000, last: '構成案の下書きです。\n\n入口は社内向けにも描きますか？' }]
   })
   const asked = page(m('done'), { sel: '/ws/aoba##cowork:s2' })
-  const rowOf = (h: string) => h.match(/<[^>]*data-sel="\/ws\/aoba##cowork:s2"[\s\S]*?<\/button>/)?.[0] ?? ''
-  assert.match(rowOf(asked), /<span class="kd">答える<small>[a-z0-9]+<\/small><\/span>/)
-  assert.match(asked, /data-sel="\/ws\/aoba#r5"[^>]*>\s*<span class="kd">承認・直し<small>[a-z0-9]+<\/small><\/span>/)
-  const model = m('done')
-  const title = model.boards[0]!.v.cockpit!.streams.find((x) => x.id === 's2')!.title
-  const panel = render({ ...model, panel: true }, newUi(), NOW, (x) => x)
-  for (const [h, cls] of [[asked, 'ti'], [panel, 'title']] as const) {
-    const row = rowOf(h)
-    assert.ok(row.includes(`<span class="${cls}">${title}</span>`))
-    assert.match(row, /<span class="excerpt">入口は社内向けにも描きますか？<\/span>/)
+  const panel = render({ ...m('done'), panel: true }, newUi(), NOW, (x) => x)
+  for (const h of [asked, panel]) {
+    assert.match(text(h), /一緒に進めている仕事 1 返事待ち 1 .*今の話 入口は社内向けにも描きますか？/)
+    assert.match(h, /data-act="focus"[^>]*>担当のチャットを開く/)
+    assert.match(h, /data-ansdraft=/)
   }
-  assert.match(text(asked), /最後のやり取り 構成案の下書きです。 入口は社内向けにも描きますか？/)
-  // 返事待ちは先頭の語と 2 行目の文で言う（札を足すと同じことを 3 度言う。design-review）。担当があなたの返事を待っている行は私の番に数える（t176）。
-  assert.doesNotMatch(rowOf(asked), /class="tag miss">返事待ち（あなた）</)
   const tabN = (h: string) => Number(/data-tab="todo"[^>]*>要対応<span class="n[^"]*">(\d+)</.exec(h)![1])
   assert.match(asked, /data-act="focus"[^>]*>担当のチャットを開く</)
   const whole = text(page(m('done'), { tab: 'whole', open: { 's:s2': true } }))
   assert.match(whole, /AWS 構成案 [^状]*状況 返事待ち（あなた）/)
   assert.match(whole, /返事待ち（あなた） 構成案の図と本文/)
   const calm = page(m('working'), { sel: '/ws/aoba##cowork:s2' })
-  assert.match(rowOf(calm), /<span class="kd">確認<small>[a-z0-9]+<\/small><\/span>/)
-  assert.match(text(rowOf(calm)), /共同作業中（担当は作業中）/)
-  assert.doesNotMatch(rowOf(calm), /返事待ち/)
-  assert.equal(tabN(asked) - tabN(calm), 1, '返事待ちだけを件数に入れる')
-  assert.ok(calm.indexOf('data-sel="/ws/aoba##cowork:s2"') > calm.indexOf('一緒に進めている'), '担当が作業中の行は件数の外の欄')
-  assert.ok(asked.indexOf('data-sel="/ws/aoba##cowork:s2"') < asked.indexOf('一緒に進めている') || !asked.includes('一緒に進めている'), '返事待ちの行は要対応の欄')
+  assert.match(text(calm), /一緒に進めている仕事 1 .*作業中/)
+  assert.equal(tabN(calm), tabN(asked))
+  assert.doesNotMatch(calm, /共同作業中|担当が作業中。開くと/)
 })
 
-test('一緒に作る仕事に頼むカードがある間は、要対応の仕事の見出しに担当の様子とチャットを開くボタンを出し、一緒に進めているに同じ仕事を出さない（R259・t183）', () => {
-  const m = aoba((v) => {
+test('決裁のある仕事も上段の1行からチャットを開く', () => {
+  const h = page(aoba((v) => {
     v.cockpit!.streams.find((x) => x.id === 's2')!.form = 'cowork'
-    v.owners = [{ session: 'sess-aws', kind: 'chat', state: 'working', worktree: '/ws/aoba-aws', updatedAt: NOW - 60_000 }]
-  })
-  const h = page(m)
-  assert.ok(!h.includes('data-sel="/ws/aoba##cowork:s2"'), '共同作業中の行を別に出さない')
-  const head = h.match(/<div class="gh f-cowork">[\s\S]*?<\/div>/)?.[0] ?? ''
-  assert.match(text(head), /AWS 構成案 .*共同作業中（担当は作業中）/)
-  assert.match(head, /data-act="focus" data-key="\/ws\/aoba##cowork:s2">担当のチャットを開く<\/button>/)
-  assert.ok(h.indexOf('<div class="gh f-cowork">') < h.indexOf('data-sel="/ws/aoba#d21"'), '見出しは要対応の d21 の上')
+    v.owners = [{ session: 'sess-aws', kind: 'chat', state: 'working', updatedAt: NOW }]
+  }))
+  assert.equal(h.match(/data-act="focus" data-key="\/ws\/aoba##cowork:s2"/g)?.length, 1)
+  assert.ok(h.indexOf('一緒に進めている仕事') < h.indexOf('data-sel="/ws/aoba#d21"'))
 })
 
 const talk = (v: CockpitView, id: string) =>
@@ -719,7 +704,7 @@ test('要対応の行の札は題の横に置かず（2 行に折り返した題
   const h = page(m) + page(aoba((v) => talk(v, 'd21')))
   const rowOf = (key: string) => h.match(new RegExp(`<[^>]*data-sel="${key}"[\\s\\S]*?</button>`))?.[0] ?? ''
   for (const key of ['/ws/aoba#d22', '/ws/aoba#d21']) assert.match(rowOf(key), /<span class="tl"><span class="ti">[^<]*<\/span><\/span>/, `${key} の題の行に札が無い`)
-  assert.match(rowOf('/ws/aoba##cowork:s2'), /<span class="crumb">担当（AWS 構成案）があなたの返事を待っている・1 分前から<\/span>/)
+  assert.match(text(h), /今の話 定例では、費用の見積もり/)
   assert.match(rowOf('/ws/aoba#d22'), /<span class="crumb"><span class="tag talk">協議中<\/span><\/span>/)
   // 決める行はおすすめの行が 2 行目なので、その先頭に置く（札だけの 3 行目を作らない）。
   assert.match(rowOf('/ws/aoba#d21'), /<span class="recm"><span class="tag talk">協議中<\/span>・おすすめ: [^<]+<\/span><\/span>/)
