@@ -17,7 +17,7 @@ if printf '%s\n' "$cmd" | grep -qiE \
   cat <<'EOF'
 {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"worker とサブエージェントによる破壊的コマンド（terraform apply/destroy・AWS削除系・DROP/TRUNCATE・dropdb・dockerボリューム削除）はフックでブロックされています。必要な場合はメインセッションまたはユーザーが実行してください。"}}
 EOF
-else
+elif [[ ( "$input" == *orca* && "$input" == *browser* ) || "$input" == *[Bb][Aa][Cc][Kk][Ll][Oo][Gg]* ]]; then
   # 入口の失敗で許可にならないようにする。引数や標準エラーには入力を出さない。
   if ! printf '%s' "$input" | python3 "$(dirname "$0")/browser_backlog_guard.py"; then
     echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"Orca・Backlog の操作を確認できませんでした。担当に知らせてください。"}}'

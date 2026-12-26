@@ -128,6 +128,18 @@ def shell_reason(command, worker):
     return None
 
 
+def risky_browser_text(command):
+    # heredoc の文章で引用符が閉じないことがある。別の行や別のコマンドの語はつなげない。
+    plain = command.replace("\\\n", "").replace("'", "").replace('"', "")
+    for part in re.split(r"[\n;&|]", plain):
+        if re.search(r"\borca\b.*--browser-profile\b", part):
+            return True
+        if re.search(r"\borca\b.*\bbrowser\b.*(?:\bcookies?\b|--profile\b|"
+                     r"\btab\s+profile\s+(?:set|use-default|clone|create|delete)\b)", part):
+            return True
+    return False
+
+
 def decision(data):
     worker = os.environ.get("ORCA_WORKER") == "1"
     tool = data.get("tool_name", "Bash")
@@ -140,7 +152,7 @@ def decision(data):
         try:
             return shell_reason(command, worker)
         except ValueError:
-            if "orca" in command and "browser" in command:
+            if risky_browser_text(command):
                 return "Orca のブラウザ操作を判別できません。コマンドを分けてください。"
     return None
 

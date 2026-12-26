@@ -39,6 +39,23 @@ class DestructiveOps(unittest.TestCase):
         self.assertIsNone(decision('psql -c "select 1"', worker="1"))
 
 
+class PythonDispatch(unittest.TestCase):
+    def test_only_browser_and_backlog_depend_on_python(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fake = os.path.join(directory, "python3")
+            with open(fake, "w") as f:
+                f.write("#!/bin/sh\nexit 1\n")
+            os.chmod(fake, 0o755)
+            with patch.dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"]):
+                for worker in ("0", "1"):
+                    for command in ("git status", "orca orchestration check", "echo browser"):
+                        with self.subTest(worker=worker, command=command):
+                            self.assertIsNone(decision(command, worker=worker))
+                    self.assertEqual(decision("orca browser tab list", worker=worker), "deny")
+                    self.assertEqual(decision("orca repo set --browser-profile p1", worker=worker), "deny")
+                    self.assertEqual(decision("", worker=worker, tool_name="mcp__BACKLOG__get_issue"), "deny")
+
+
 class Browser(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -90,6 +107,20 @@ printf '%s' "$PROFILES"
         for reply in ("", "{}", '{"ok":true,"result":{"profiles":[{"id":"p1"}]}}'):
             with patch.dict(os.environ, PROFILES=reply):
                 self.assertEqual(decision(command + "--profile=p1", worker="1"), "deny")
+
+    def test_unbalanced_quotes_in_heredoc_prose_pass(self):
+        for text in ("orca browser", "orca browser tab profile list", "orca browser tab profile show --page x",
+                     "orca browser\ncookie", "orca browser tab list; echo cookie"):
+            for worker in ("0", "1"):
+                with self.subTest(text=text, worker=worker):
+                    self.assertIsNone(decision("cat <<'EOF'\nit's a \"test\n" + text + "\nEOF", worker=worker))
+
+    def test_unparseable_browser_changes_still_denied(self):
+        for command in ("orca --json browser cookie get", "orca browser 'tab' profile set-default",
+                        "orca browser tab create --profile=p2", "orca repo set --repo name:x --browser-profile p2"):
+            with self.subTest(command=command):
+                self.assertEqual(decision("echo 'broken\n" + command, worker="1"), "deny")
+        self.assertEqual(decision("echo 'broken\norca browser cookie get"), "deny")
 
     def test_reads_and_mentions_pass(self):
         for cmd in ("orca browser cookie sources", "orca browser tab profile list --json",
