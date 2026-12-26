@@ -1,5 +1,5 @@
 // 状態の CLI（window/state.ts）が出す窓口向けの報告。derive の結果から、hook とメインが読む検査（checks）と 1 行の要約を作る。
-import { busyDispatch, isSynthetic, missingFields, stageOf, timeOf, unappliedOps, openTidyOps, UNDO_GRACE_MS, unmappedElements, type Card, type CardKind, type CardView, type Cockpit, type TaskShown, type TaskState, type UserLog, type Utterance } from './model.ts'
+import { busyDispatch, isNewCard, isSynthetic, missingFields, stageOf, timeOf, unappliedOps, openTidyOps, UNDO_GRACE_MS, unmappedElements, type Card, type CardKind, type CardView, type Cockpit, type TaskShown, type TaskState, type UserLog, type Utterance } from './model.ts'
 import type { StopReason } from './protocol.ts'
 import { fmtDate, isOver } from './dates.ts'
 import { NAME_MAX, ownerName, streamName, workerName, workspaceNameCheck } from './names.ts'
@@ -19,9 +19,11 @@ export type StateReport = {
   workspace: string
   orca: 'ok' | 'skipped' | 'error'
   counts: Counts & { total: number }
-  next?: { id: string; kind: CardKind; title: string; due?: string }
+  next?: { id: string; kind: CardKind; title: string; due?: string; step?: string }
   /** 私の番のカード（件数に数えるもの）を急ぐ順に。操作を重ね、Orca で止まった worker の詰まりを足したあと。desk の朝の見回りが読む。 */
-  mine: { id: string; kind: CardKind; title: string; due?: string }[]
+  mine: { id: string; kind: CardKind; title: string; due?: string; step?: string }[]
+  /** 順番待ち。 */
+  standby: { id: string; title: string; after_card: string; step?: string }[]
   overdue: string[]
   /** 「担当と話す」を押して、同じ版のまま私の番に残っているカード（with は話し相手）。 */
   talking: { id: string; since: string; with: string }[]
@@ -167,7 +169,8 @@ export function report(c: Cockpit, log: UserLog, archive: Card[], facts: OrcaFac
   const running = tasks.filter((t) => t.why === 'working')
   const names = (xs: string[]) => (xs.length ? `（${xs.join(' / ')}）` : '')
   const mine = d.queue.filter(countedRow)
-  const next = mine[0]
+  const cards = mine.map(({ card, step }) => ({ id: card.id, kind: card.kind, title: card.title, due: card.due, ...(step && { step }) }))
+  const next = cards[0]
   const intake = tasks.filter((t) => t.why === 'intake' && now - (t.settledAt ?? 0) >= INTAKE_GRACE_MS)
   const pushDelegated = delegatedScopes(opts.rulings ?? []).has('push')
   // 見張る仕事はタスクを持たないことが多く、仕事の今は「完了」になるので、済んだかでは絞らない。
@@ -180,8 +183,9 @@ export function report(c: Cockpit, log: UserLog, archive: Card[], facts: OrcaFac
     workspace: c.workspace.name,
     orca: orcaState,
     counts: { ...d.counts, total: d.total },
-    next: next && { id: next.card.id, kind: next.card.kind, title: next.card.title, due: next.card.due },
-    mine: mine.map((r) => ({ id: r.card.id, kind: r.card.kind, title: r.card.title, due: r.card.due })),
+    next,
+    mine: cards,
+    standby: d.standby.map(({ card, step }) => ({ id: card.id, title: card.title, after_card: card.after_card!, ...(step && { step }) })),
     overdue: d.queue.filter((r) => isOver(r.card.due, now)).map((r) => r.card.id),
     talking: d.talking.map((r) => ({ id: r.card.id, since: r.talking!.since, with: r.talking!.terminal ? 'カードの相談' : r.owner.title })),
     fixing: d.fixing.map((r) => r.card.id),
@@ -193,7 +197,7 @@ export function report(c: Cockpit, log: UserLog, archive: Card[], facts: OrcaFac
     checks: {
       pending_ops: unappliedOps(c, log).length,
       unapplied_tidy: openTidyOps(c, log).filter((o) => Date.parse(o.at) + UNDO_GRACE_MS <= now).map((o) => o.op_id),
-      missing_context: open.filter((x) => x.kind === 'decide' && CONTEXT_KEYS.some((k) => !String(x.context?.[k] ?? '').trim())).map((x) => x.id),
+      missing_context: open.filter((x) => x.kind === 'decide' && !isNewCard(x) && CONTEXT_KEYS.some((k) => !String(x.context?.[k] ?? '').trim())).map((x) => x.id),
       empty_manual: open.filter((x) => x.manual && !x.manual.command?.trim() && !x.manual.steps?.some((s) => s.trim())).map((x) => x.id),
       remind_due: d.waiting.filter((r) => r.card.awaiting?.remind_at && Date.parse(r.card.awaiting.remind_at) < now).map((r) => r.card.id),
       orphan_cards: open.filter((x) => x.kind !== 'inbox' && !x.stream && !x.owner && !x.tasks?.length).map((x) => x.id),
@@ -242,6 +246,6 @@ export function report(c: Cockpit, log: UserLog, archive: Card[], facts: OrcaFac
       stale_consults: staleConsults(d.views, log, facts?.terminals)
     },
     overview: `全体: ${countsText(d.counts, d.total)}・話し中 ${d.talking.length}・顧客待ち ${d.waiting.length}・動いている worker ${running.length}${names(running.map((t) => t.task.title))}`,
-    card: `${countsText(d.counts, d.total)}${next?.card.due ? `・最短 ${fmtDate(next.card.due)}` : ''}`
+    card: `${countsText(d.counts, d.total)}${next?.due ? `・最短 ${fmtDate(next.due)}` : ''}`
   }
 }

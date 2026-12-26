@@ -63,6 +63,8 @@ export type Row = CardView & {
   agent?: AgentRow
   /** 一緒に作る仕事の題の下に出す、担当の問いか現在の様子。 */
   excerpt?: string
+  /** after_card から作る手順番号と次の題。 */
+  step?: string
   cleanup?: { text: string; reason?: string; requested: boolean }
 }
 
@@ -110,6 +112,8 @@ export type Derived = {
   views: CardView[]
   /** 私の番（届いたも含む）。期限順。必須の欄が欠けたカードは入れない。 */
   queue: Row[]
+  /** 窓口が前のカードを閉じるまで順番待ち。 */
+  standby: Row[]
   /** 頼むカードがあるので queue に入れず、要対応のその仕事の見出しに担当の様子と開くボタンを出す「共同作業中」の行（R259）。 */
   heads: Row[]
   /** 「担当と話す」を押して、同じ版のまま私の番に残っているカード。 */
@@ -407,17 +411,54 @@ function dispatchStuck(c: Cockpit, root: string, tasks: Map<string, TaskView>, w
 
 export const CLOSED_DAYS = 14
 
+// 操作で閉じて見えても、窓口が確認するまでは帳簿上 open。控えに移ったものと参照切れは待たない。
+function pendingCards(c: Cockpit): Map<string, Card> {
+  const pending = new Map<string, Card>()
+  for (const x of c.cards) {
+    if (!x.after_card || x.state !== 'open') continue
+    const prior = c.cards.find((p) => p.id === x.after_card)
+    if (prior && prior.state !== 'done') pending.set(x.id, prior)
+  }
+  return pending
+}
+
+/** 前後が一意に決まる列だけに番号を振る。控えに移った前の手順も数える。 */
+function numberSteps(rows: Row[]) {
+  const next = new Map<string, Row[]>()
+  for (const r of rows) {
+    const id = r.card.after_card
+    if (id) next.set(id, [...(next.get(id) ?? []), r])
+  }
+  for (const root of rows) {
+    if (root.card.after_card || !next.has(root.card.id)) continue
+    const chain = [root]
+    let children = next.get(root.card.id)
+    while (children?.length === 1 && chain.length < rows.length) {
+      chain.push(children[0]!)
+      children = next.get(children[0]!.card.id)
+    }
+    if (children) continue
+    chain.forEach((r, i) => {
+      const following = chain[i + 1]
+      r.step = `手順 ${i + 1} / ${chain.length}${following ? `（次は：${following.card.title}）` : ''}`
+    })
+  }
+}
+
 export function derive(c: Cockpit, log: UserLog, archive: Card[], root: string, facts: OrcaFacts | undefined, now: number, opts: DeriveOpts = {}): Derived {
   const terms = facts?.terminals && new Set(facts.terminals)
   const views = overlay(c, log, archive, terms ? (t) => terms.has(t) || !!facts?.terminalsPartial : undefined)
   const row = (v: CardView): Row => ({ ...v, root, ws: c.workspace.name, owner: ownerOf(c, v.card, facts), stream: c.streams.find((s) => s.id === v.card.stream) })
   const rows = views.map(row)
-  const written = new Set(c.cards.filter((x) => x.kind === 'stuck' && x.state === 'open').flatMap((x) => [...(x.tasks ?? []), ...(x.stream ? [x.stream] : [])]))
-  const tasks = judgeTasks(c, log, views, facts, now)
+  numberSteps(rows)
+  const pending = pendingCards(c)
+  const standby = rows.filter((r) => r.status === 'mine' && pending.has(r.card.id))
+  const written = new Set(c.cards.filter((x) => !pending.has(x.id) && x.kind === 'stuck' && x.state === 'open').flatMap((x) => [...(x.tasks ?? []), ...(x.stream ? [x.stream] : [])]))
+  const tasks = judgeTasks(c, log, views, facts, now, pending)
   // 状況の文の古さは、書く道具と同じく帳簿と操作だけから決める（Orca の様子を入れると、書き直しても窓だけが食い違い続ける。Astra 3 の小 1）。
   // 協議のタブの生死（端末の有無）も書く道具は知らないので、控えと比べるカードの状態は端末を見ない overlay で作る（Astra 4 の中 1）。
   const plain = overlay(c, log, archive)
-  const stale = staleStreams(c, judgeTasks(c, log, plain, undefined, now), plain)
+  const stale = staleStreams(c, judgeTasks(c, log, plain, undefined, now, pending), plain)
   const incomplete: Gap[] = []
   const complete = (r: Row) => {
     if (r.status !== 'mine' || r.card.state !== 'open') return true
@@ -425,14 +466,14 @@ export function derive(c: Cockpit, log: UserLog, archive: Card[], root: string, 
     if (miss.length) incomplete.push({ kind: 'card', id: r.card.id, title: r.card.title, missing: miss.map((m) => m.label), since: r.card.at ?? opts.firstSeen?.[r.card.id] })
     return !miss.length
   }
-  const mine = rows.filter((r) => r.status === 'mine' && r.card.kind !== 'report' && complete(r))
+  const mine = rows.filter((r) => r.status === 'mine' && r.card.kind !== 'report' && complete(r) && !pending.has(r.card.id))
   const dismissed = dismissedStuck(log)
   const leftover = leftoverWorkers(c, root, tasks, facts)
   // 同じ停止を端末の行と Dispatch の行で二重に出さない判定は、「済ませた」を当てる前の行で行う（済ませた端末の行の代わりに Dispatch の行が出ないように）。
   const fromAgents = stuckRows(c, root, (facts?.workers ?? []).filter((a) => !leftover.includes(a)), written)
   const fromDispatch = dispatchStuck(c, root, tasks, written, new Set(fromAgents.flatMap((r) => r.card.tasks ?? [])), dismissed)
   const found = [...mine, ...[...fromAgents, ...questionRows(c, root, facts, now)].filter((r) => !dismissed.has(`${r.card.id}@${r.card.rev}`)), ...fromDispatch]
-  const cowork = coworkRows(c, root, facts, { queue: found, all: rows, tasks, log, now })
+  const cowork = coworkRows(c, root, facts, { queue: found, all: rows.filter((r) => !pending.has(r.card.id)), tasks, log, now })
   const idle = idleTasks(c, tasks, facts, opts.taskSeen, now)
   const rest = found.filter((r) => !cowork.absorbed.has(r))
   // 深田さんに頼むカードがある仕事の「共同作業中」の行は、要対応のその仕事の見出しにまとめ、一緒に進めているに同じ仕事を重ねない（R259）。
@@ -452,11 +493,11 @@ export function derive(c: Cockpit, log: UserLog, archive: Card[], root: string, 
   const reqGaps = requests.filter((r) => r.missing.length).map((r): Gap => ({ kind: 'request', id: r.req.id, title: r.req.title, missing: r.missing, since: r.req.at }))
 
   return {
-    views, queue, heads, counts, total, tasks, closed, settled, incomplete, unsorted, requests, idle, leftover, stale,
+    views, queue, standby, heads, counts, total, tasks, closed, settled, incomplete, unsorted, requests, idle, leftover, stale,
     talking: queue.filter((r) => r.talking),
     fixing: rows.filter((r) => r.status === 'fixing').sort(byUrgency),
     waiting: rows.filter((r) => r.status === 'waiting').sort((a, b) => timeOf(a.card.awaiting?.since) - timeOf(b.card.awaiting?.since)),
-    reports: rows.filter((r) => r.status === 'mine' && r.card.kind === 'report').sort((a, b) => timeOf(b.card.at) - timeOf(a.card.at)),
+    reports: rows.filter((r) => r.status === 'mine' && !pending.has(r.card.id) && r.card.kind === 'report').sort((a, b) => timeOf(b.card.at) - timeOf(a.card.at)),
     jobs: jobViews(c, tasks, queue, rows, facts),
     gaps: [...incomplete, ...reqGaps, ...unsorted].filter(late)
   }
@@ -657,7 +698,7 @@ function leadOf(c: Cockpit, t: Task, facts: OrcaFacts | undefined): Owner | unde
  * 10. 着手できる（日付の待ちは、その日が来てもここ。済の証拠にしない）
  * facts が無い（書く道具など）と worker の様子は入れない。
  */
-export function judgeTasks(c: Cockpit, log: UserLog, views: CardView[], facts: OrcaFacts | undefined, now: number): Map<string, TaskView> {
+export function judgeTasks(c: Cockpit, log: UserLog, views: CardView[], facts: OrcaFacts | undefined, now: number, pending = pendingCards(c)): Map<string, TaskView> {
   const byTask = new Map<string, CardView[]>()
   for (const v of views) {
     if (isSynthetic(v.card.id)) continue
@@ -685,7 +726,8 @@ export function judgeTasks(c: Cockpit, log: UserLog, views: CardView[], facts: O
       out.set(t.id, { ...base, state, why, label, ...(hold && { hold }), ...(stop && { stop }) })
     const w = shownTask(t, fact)
     const live = (byTask.get(t.id) ?? []).filter((v) => v.status !== 'closed' && cardEffect(v.card, t.id) !== 'none' && v.card.kind !== 'report' && v.card.kind !== 'inbox')
-    const mine = live.filter((v) => v.status === 'mine')
+    const mine = live.filter((v) => v.status === 'mine' && !pending.has(v.card.id))
+    const standby = live.find((v) => v.status === 'mine' && pending.has(v.card.id))
     const stuck = mine.find((v) => v.card.kind === 'stuck')
     const ask = mine.find((v) => v.card.kind !== 'stuck')
     const fixing = live.find((v) => v.status === 'fixing')
@@ -700,6 +742,7 @@ export function judgeTasks(c: Cockpit, log: UserLog, views: CardView[], facts: O
     else if (w?.why === 'working') set('run', 'working', fix, fix ? `worker が${fix.label}` : 'worker が作業中')
     else if (fix) set('run', 'record', fix)
     else if (reply) set('wait', 'record', cardHold(reply, 'reply', `${reply.card.awaiting?.who ?? '相手'}の返事待ち（${reply.card.awaiting?.what ?? reply.card.title}）`))
+    else if (standby) set('idle', 'record', cardHold(standby, 'after', `順番待ち（「${pending.get(standby.card.id)!.title}」の完了待ち）`))
     else if (waitOpen(t.wait, today)) {
       const x = t.wait
       set(x.kind === 'slot' ? 'idle' : 'wait', 'record', {

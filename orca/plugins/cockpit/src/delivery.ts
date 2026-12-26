@@ -32,7 +32,20 @@ const figureOf = (c: Card) => c.figure ?? (typeof c.compare === 'string' ? c.com
 export function compact(c: Cockpit | undefined, past: Card[], now: number, proof = new Set<string>()) {
   const since = now - CLOSED_DAYS * DAY
   const live = new Set(c?.tasks.filter((t) => t.state !== 'ok').map((t) => t.id))
-  const keep = (x: Card) => Date.parse(x.resolved_at ?? '') > since || proof.has(x.id) || x.tasks?.some((id) => live.has(id))
+  // 古い手順も、進行中の列に限り番号の計算に残す。
+  const steps = new Set<string>()
+  if (c?.cards.some((x) => x.state !== 'done' && x.after_card)) {
+    const cards = new Map([...past, ...c.cards].map((x) => [x.id, x]))
+    for (const card of c.cards) {
+      if (card.state === 'done') continue
+      let id = card.after_card
+      while (id && !steps.has(id)) {
+        steps.add(id)
+        id = cards.get(id)?.after_card
+      }
+    }
+  }
+  const keep = (x: Card) => steps.has(x.id) || Date.parse(x.resolved_at ?? '') > since || proof.has(x.id) || x.tasks?.some((id) => live.has(id))
   const cockpit = c && {
     ...c,
     tasks: c.tasks.map(({ done: _done, sources: _sources, ...t }) => t),

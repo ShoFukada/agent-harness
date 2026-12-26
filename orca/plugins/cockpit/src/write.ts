@@ -1,7 +1,7 @@
 // 帳簿（cockpit.json）を書く道具の中身。窓口は Write・Edit で cockpit.json を書かず、この検査を通した変更だけを書く（R47-1）。
 // ファイルに触らない純粋な関数で、CLI（window/write.ts）が読み書きとロックを受け持つ。
 import {
-  ASK_ID, cleanupText, isCleanupOp, badFields, CHAT_HANDLE, busyDispatch, CARD_SHAPE, returnId, tidyOpsOf, cardHeadError, DRAFT_FORMATS, draftRoute, FORMAT_LABEL, FORMS, INTAKE_SHAPE, LEGACY_TASK_KEYS, missingFields, overlay, parseCockpit, REQUEST_SHAPE, RUN_ID, STATUS_MAX, TASK_MARKS, TASK_SHAPE, timeOf, unmappedElements, upgradeCard, WATCH_SHAPE, WORKER_SHAPE,
+  ASK_ID, cleanupText, isCleanupOp, badFields, CHAT_HANDLE, busyDispatch, CARD_SHAPE, returnId, tidyOpsOf, cardHeadError, DRAFT_FORMATS, draftRoute, FORMAT_LABEL, FORMS, INTAKE_SHAPE, LEGACY_TASK_KEYS, isNewCard, OPTION_COLUMNS, missingFields, overlay, parseCockpit, REQUEST_SHAPE, RUN_ID, STATUS_MAX, TASK_MARKS, TASK_SHAPE, timeOf, unmappedElements, upgradeCard, WATCH_SHAPE, WORKER_SHAPE,
   type AskRecord, type Card, type CardView, type Cockpit, type DraftCheck, type DraftFormat, type Intake, type Op, type Owner, type Request, type Ruling, type Stream, type StreamForm, type Task, type TaskMark, type TaskWorker, type UserLog, type Utterance
 } from './model.ts'
 import type { DispatchFact } from './protocol.ts'
@@ -86,10 +86,10 @@ type Keys = { top: string[]; nested: Record<string, string[]> }
 const CARD_KEYS: Keys = {
   top: ['id', 'rev', 'kind', 'title', 'state', ...Object.keys(CARD_SHAPE)],
   nested: {
-    from: ['who', 'via', 'at', 'href'], draft: ['to', 'via', 'text', 'href', 'format'], context: ['what', 'now', 'how', 'gain', 'cost'],
-    options: ['id', 'label', 'recommended', 'example', 'body'], compare: ['columns', 'rows'], background: ['text', 'quote', 'date'],
+    from: ['who', 'via', 'at', 'href'], draft: ['to', 'via', 'text', 'href', 'format', 'attachments'], context: ['what', 'now', 'how', 'gain', 'cost'],
+    situation: ['prior', 'problem', 'ask'], options: ['id', 'label', 'recommended', 'example', 'body', ...OPTION_COLUMNS], compare: ['columns', 'rows'], background: ['text', 'quote', 'date'],
     last: ['text', 'at', 'by'], done: ['what', 'why', 'undo', 'task'], awaiting: ['who', 'what', 'since', 'resumes', 'remind_at'],
-    links: ['label', 'href'], manual: ['where', 'command', 'steps', 'check'], elements: ['n', 'text'], element_map: ['n', 'task', 'request', 'skip']
+    links: ['label', 'href'], manual: ['where', 'command', 'steps', 'check', 'why_human', 'time', 'hold', 'targets'], elements: ['n', 'text'], element_map: ['n', 'task', 'request', 'skip']
   }
 }
 // 廃止した欄は「書けない欄」でなく taskErrors の廃止の文で断る（何に書き換えるかを返すため）。
@@ -132,15 +132,16 @@ function strayKeys(row: object, spec: Keys): string[] {
  * draft の本文・quote・request・reason・background.quote・深田さんの last は相手か深田さんの言葉なので見ない。
  */
 const SOFT: [string, RegExp][] = [
-  ...['ておきました', 'でおきました', 'ですね', 'ますね', 'ですよね', 'しちゃ', 'ちゃいました', 'ちゃった'].map((w): [string, RegExp] => [w, new RegExp(w)]),
+  ...['ておきました', 'でおきました', 'ですね', 'ますね', 'ですよね', 'しちゃ', 'ちゃいました', 'ちゃった', 'シームレス', '包括的', 'しましょう'].map((w): [string, RegExp] => [w, new RegExp(w)]),
   // 「誰が承認するかも記録する」の「かも」は推量ではないので、文末・「かもしれ」「かもです」の形だけを見る。
   ['かも', /かも(?=しれ|です|ね|$|[。、！!？?\s」）)])/]
 ]
 const CARD_PROSE: Keys = {
-  top: ['title', 'purpose', 'asked', 'routed', 'why', 'fallback', 'look_for', 'evidence', 'effect', 'undo', 'unblock', 'issue', 'stance', 'known', 'undecided', 'next', 'compare'],
+  top: ['title', 'purpose', 'asked', 'routed', 'why', 'fallback', 'look_for', 'evidence', 'target', 'effect', 'undo', 'unblock', 'issue', 'stance', 'known', 'undecided', 'next', 'compare'],
   nested: {
-    last: ['text'], context: ['what', 'now', 'how', 'gain', 'cost'], options: ['label', 'body', 'example'], compare: ['columns', 'rows'], done: ['what', 'why', 'undo'], awaiting: ['what', 'resumes'],
-    background: ['text'], elements: ['text'], manual: ['steps', 'check']
+    last: ['text'], context: ['what', 'now', 'how', 'gain', 'cost'], options: ['label', 'body', 'example', ...OPTION_COLUMNS], compare: ['columns', 'rows'], done: ['what', 'why', 'undo'], awaiting: ['what', 'resumes'],
+    situation: ['prior', 'problem', 'ask'], draft: ['to', 'via', 'attachments'], from: ['who', 'via'],
+    background: ['text'], elements: ['text'], manual: ['where', 'steps', 'check', 'why_human', 'time', 'hold', 'targets']
   }
 }
 const TASK_PROSE: Keys = { top: ['title', 'goal', 'next', 'done'], nested: { done: ['text'], wait: ['who', 'what', 'why'] } }
@@ -149,17 +150,21 @@ const statusError = (who: string, v: unknown) =>
   typeof v === 'string' && [...v.trim()].length > STATUS_MAX ? `${who}: status は ${STATUS_MAX} 字まで（今 ${[...v.trim()].length} 字）。窓では切らずに出すので、今どうなっていて次に何を待つかに絞って書き直す` : undefined
 const USER_BY = new Set(['私', '深田', 'user'])
 
-function prose(row: object, spec: Keys): Map<string, string> {
+function prose(row: object, spec: Keys, includeUser = false): Map<string, string> {
   const rec = row as Record<string, unknown>
   const out = new Map<string, string>()
   const put = (at: string, v: unknown) => {
     if (typeof v === 'string') out.set(at, v)
     else if (Array.isArray(v)) v.forEach((x, i) => put(`${at}[${i}]`, x))
+    else if (at === 'manual.targets' && isObj(v)) {
+      put('manual.targets.columns', v.columns)
+      put('manual.targets.rows', v.rows)
+    }
   }
   for (const k of spec.top) put(k, rec[k])
   for (const [k, keys] of Object.entries(spec.nested)) {
     const v = rec[k]
-    if (k === 'last' && isObj(v) && USER_BY.has(String(v.by))) continue
+    if (!includeUser && k === 'last' && isObj(v) && USER_BY.has(String(v.by))) continue
     const items: [string, unknown][] = Array.isArray(v) ? v.map((x, i) => [`${k}[${i}]`, x]) : [[k, v]]
     for (const [at, x] of items) if (isObj(x)) for (const j of keys) put(`${at}.${j}`, x[j])
   }
@@ -653,7 +658,7 @@ function strayErrors(c: Cockpit, ch: Change): string[] {
       const old = ((c as unknown as Record<string, { id: string }[] | undefined>)[k] ?? []).find((x) => x.id === row.id)
       const had = new Set(old ? strayKeys(old, spec) : [])
       const stray = strayKeys(row, spec).filter((x) => !had.has(x))
-      if (stray.length) errors.push(`${name} ${row.id}: 書けない欄 ${stray.join('・')}`)
+      if (stray.length) errors.push(`${name} ${row.id}: 書けない欄 ${stray.join('・')}${k === 'cards' ? CARDS_GUIDE : ''}`)
     }
   for (const a of ch.asks ?? []) {
     const stray = strayKeys(a, ASK_KEYS)
@@ -792,6 +797,66 @@ function revError(card: Card, raw: Card | undefined): string | undefined {
   return undefined
 }
 
+const CARDS_GUIDE = '（cockpit skillの references/cards.md）'
+
+/** 変更後の帳簿でたどる。一度に前後のカードを書く場合も、片方だけを書き換える場合もある。 */
+function afterError(card: Card, cards: Map<string, Card>): string | undefined {
+  if (card.after_card === card.id) return 'after_card に自分自身は指定できない'
+  const seen = new Set([card.id])
+  let id = card.after_card
+  while (id != null) {
+    if (seen.has(id)) return `after_card が ${id} で輪になる`
+    seen.add(id)
+    const before = cards.get(id)
+    if (!before) return `after_card のカード「${id}」が無い`
+    id = before.after_card
+  }
+}
+
+/** 新規と改訂だけ。返しの反映や、窓口が結果を why に追記して閉じる操作は通す。 */
+function contentErrors(card: Card, rows: Rows, input: Input): string[] {
+  const out: string[] = []
+  const cards = new Map([...input.archive, ...rows.cards].map((x) => [x.id, x]))
+  const after = afterError(card, cards)
+  if (after) out.push(after)
+  if (['decide', 'permit', 'stuck'].includes(card.kind) && !isNewCard(card)) {
+    const fields = card.kind === 'permit' && card.manual ? 'manual.why_human・manual.time'
+      : card.kind === 'stuck' ? 'situation.problem' : 'situation.problem・situation.ask'
+    out.push(`前の形のカード。新しい形で ${fields} を書く`)
+  }
+  if (card.kind === 'review') {
+    const missing = (['purpose', 'next'] as const).filter((k) => !card[k]?.trim())
+    if (missing.length) out.push(`確認に ${missing.join('・')} が無い。目的と承認後の工程を書く`)
+  }
+  if (card.kind === 'decide' && card.state === 'open' && isNewCard(card)) {
+    const retired = (['context', 'compare', 'why'] as const).filter((k) => card[k] != null)
+    if (retired.length) out.push(`${retired.join('・')} は廃止。判断材料は situation と options の3列に書く`)
+  }
+  const tasks = new Map(rows.tasks.map((t) => [t.id, t.title]))
+  for (const [at, text] of prose(card, CARD_PROSE, true)) {
+    // 日本語の助詞に続く番号も拾い、t3.medium などの英数字の語は丸ごと照合する。
+    // 「R7年度」は令和の年なので、番号と読まない。
+    const words = text.replace(/(`+)[\s\S]*?\1/g, ' ').match(/\w+(?:[.-]\w+)*(?!\w|年)/g) ?? []
+    for (const id of new Set(words)) {
+      const title = cards.get(id)?.title ?? tasks.get(id)
+      if (title != null) out.push(`${at} の「${id}」は番号を使わず題「${title}」で書く`)
+      else if (/^R\d+$/.test(id)) {
+        const decision = input.rulings.find((r) => r.id === id)
+        out.push(`${at} の「${id}」は番号を使わず「${decision?.text || decision?.dec || '前に決めたこと'}」を文で書く`)
+      }
+    }
+  }
+  card.options?.forEach((o, i) => {
+    for (const key of OPTION_COLUMNS) {
+      const value = o[key]?.trim()
+      // 「前」の最長は「約1,400行が残る」「切り替えのたびに確認」の10字。空欄は必須欄の警告に任せる。
+      if (value && [...value.replace(/\s/g, '')].length <= 10)
+        out.push(`options[${i}].${key} の「${value}」は短すぎる。何が無いかも含め、対象・条件・手間を11字以上で書く`)
+    }
+  })
+  return out.map((s) => `カード ${card.id}: ${s}${CARDS_GUIDE}`)
+}
+
 /**
  * カードの行の断り: 頭の形・語調・文面の書式・欄の形・参照・整理の指示・要素と行き先・版。開いたカードで必須の欄が欠けていれば warning で名指しする。
  * 語調と文面は渡された形で見てから、変更の行そのものを読み込みと同じ形に直す（upgradeCard。書く行も、このあとの検査もこの形を使う）。
@@ -801,13 +866,14 @@ function cardErrors(x: Card, c: Cockpit, rows: Rows, input: Input): { errors: st
   if (head) return { errors: [`カード ${x.id}: ${head}`] }
   const out: string[] = []
   const prev = c.cards.find((y) => y.id === x.id)
-  const soft = softError(`カード ${x.id}`, x, prev, CARD_PROSE)
-  if (soft) out.push(soft)
+  const writing = !prev || x.rev > prev.rev
+  const soft = writing && softError(`カード ${x.id}`, x, prev, CARD_PROSE)
+  if (soft) out.push(soft + CARDS_GUIDE)
   out.push(...draftErrors(x, prev, input.lint[x.id]))
   const card = upgradeCard(x)
   // 返しの印は読むときは配列なら受ける（python の照合と同じ）が、書くときは return_id の形だけにする。
   const bad = [...badFields(card), ...(['from_returns', 'held_returns'] as const).filter((k) => Array.isArray(card[k]) && !card[k]!.every(returnId))]
-  if (bad.length) out.push(`カード ${card.id}: ${bad.join('・')} の形が違う`)
+  if (bad.length) out.push(`カード ${card.id}: ${bad.join('・')} の形が違う${CARDS_GUIDE}`)
   if (!has(rows.streams, card.stream)) out.push(`カード ${card.id}: 仕事 ${card.stream} が無い`)
   for (const t of card.tasks ?? []) if (!has(rows.tasks, t)) out.push(`カード ${card.id}: タスク ${t} が無い`)
   if (!has(rows.owners, card.owner)) out.push(`カード ${card.id}: 担当 ${card.owner} が無い`)
@@ -821,8 +887,9 @@ function cardErrors(x: Card, c: Cockpit, rows: Rows, input: Input): { errors: st
   out.push(...mapErrors(card, rows))
   const rev = revError(card, prev)
   if (rev) out.push(rev)
-  const miss = card.state === 'open' ? missingFields(card) : []
-  return { errors: out, ...(miss.length > 0 && { warning: `カード ${card.id}: 必須の欄が欠けているので窓に出ない（${miss.map((m) => m.key).join('・')}）。30 分のうちに埋める` }) }
+  if (writing && !rev && !bad.length) out.push(...contentErrors(card, rows, input))
+  const miss = writing && card.state === 'open' && !bad.length && !out.length ? missingFields(card) : []
+  return { errors: out, ...(miss.length > 0 && { warning: `カード ${card.id}: 必須の欄が欠けているので窓に出ない（${miss.map((m) => m.key).join('・')}）。30 分のうちに埋める${CARDS_GUIDE}` }) }
 }
 
 /** 要素のあるカードへの「これでよい」は、全部の要素に行き先を書いてから取り込む（一部だけタスクにして通るのを防ぐ。9.2）。 */

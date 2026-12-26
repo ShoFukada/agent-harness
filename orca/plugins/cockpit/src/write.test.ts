@@ -26,6 +26,11 @@ const aoba = (): Cockpit => {
 const aobaNamed = (): Cockpit => ({ ...aoba(), workspace: { ...aoba().workspace, name: '青葉物流｜配車アプリ' } })
 const freshLedger = (): Cockpit => ({ ...aobaNamed(), main: { agent: 'claude', terminal: '', run_id: 'run_m' } })
 const card = (c: Cockpit, id: string) => structuredClone(c.cards.find((x) => x.id === id)!)
+// 旧判断を改訂するテストで使う新しい形。個々の案の検査は card-rewrite.test.ts で行う。
+const revised = (c: Cockpit): Card => ({
+  id: 'd21', rev: 2, kind: 'decide', state: 'open', title: card(c, 'd21').title, stream: 's2',
+  situation: { problem: '図が未確定', ask: '図を足すか' }
+})
 const utter = [{ id: 'u1', at: '2026-11-21T09:00:00+09:00' }, { id: 'u2', at: '2026-11-21T09:10:00+09:00' }, { id: 'u3', at: '2026-11-21T09:20:00+09:00' }]
 
 test('書く道具: 全体の置き換え・知らない欄・形の違う欄・無い参照を断り、理由を返す', () => {
@@ -97,23 +102,24 @@ test('書く道具: 前の形（tidy_op）の報告は、帳簿の値のまま�
 
 test('書く道具: 中身を変えたら rev を 1 上げる。片付けるだけなら rev はそのまま（「これでよい」の版の照合を保つ）', () => {
   const c = aoba()
-  const edited = { ...card(c, 'd21'), title: '図を描き足すか' }
+  const edited = { ...revised(c), rev: 1, title: '図を描き足すか' }
   assert.match(applyChange(c, { cards: [edited] }).errors[0]!, /rev を 2 にする/)
   assert.ok(applyChange(c, { cards: [{ ...edited, rev: 2 }] }).next)
   const closed: Card = { ...card(c, 'd21'), state: 'done', resolved_by: 'user', resolved_at: '2026-11-21T10:00:00+09:00', resolved_option: 'keep', why: '結果: 図はこのまま送った' }
   assert.ok(applyChange(c, { cards: [closed] }).next)
   assert.match(applyChange(c, { cards: [{ ...closed, rev: 2 }] }).errors[0]!, /片付けるときは rev を 1 のまま/)
   // 話し中を終えるために、開いたまま rev だけ上げるのは受ける。
-  assert.ok(applyChange(c, { cards: [{ ...card(c, 'd21'), rev: 2 }] }).next)
+  const current = { ...c, cards: [{ ...revised(c), rev: 1 }] }
+  assert.ok(applyChange(current, { cards: [revised(c)] }).next)
 })
 
 test('書く道具: 必須の欄が欠けたカードは書くが名指しする。op の消し込みとカードの更新を 1 回で書く', () => {
   const c = aoba()
-  const thin: Card = { id: 'd40', rev: 1, kind: 'decide', state: 'open', title: '新しい判断', stream: 's1' }
+  const thin: Card = { id: 'd40', rev: 1, kind: 'decide', state: 'open', title: '新しい判断', stream: 's1', situation: {} }
   const log = { ops: [7, 8].map((op_id) => ({ op_id, at: '2026-11-21T01:00:00.000Z', item_id: 'd21', item_rev: 1, type: 'talk' as const })) }
   const r = applyChange(c, { cards: [thin], applied_ops: [7, 8] }, { log })
   assert.ok(r.next)
-  assert.match(r.warnings.join('\n'), /カード d40: 必須の欄が欠けている.*purpose/)
+  assert.match(r.warnings.join('\n'), /カード d40: 必須の欄が欠けている.*situation.problem/)
   assert.deepEqual(r.next!.applied_ops, [1, 7, 8])
   assert.equal(r.next!.cards.length, c.cards.length + 1)
 })
@@ -234,7 +240,7 @@ test('書く道具: 入れ子の知らない欄と、形の違うタスクの欄
   assert.match(applyChange(c, { intake: { throug: 'u1' } as never }, { utterances: utter }).errors.join('\n'), /intake: 書けない欄 throug/)
   assert.match(applyChange(c, { tasks: [{ ...c.tasks[0]!, done: 3 as never }] }).errors.join('\n'), /タスク t1: done の形が違う/)
   assert.match(applyChange(c, { tasks: [{ ...c.tasks[0]!, owner: 'o1' } as never] }).errors.join('\n'), /タスク t1: 書けない欄 owner/)
-  const d = card(c, 'd21')
+  const d = revised(c)
   assert.match(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', cc: 'c' } as never }] }).errors.join('\n'), /カード d21: 書けない欄 draft.cc/)
   assert.deepEqual(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', format: 'teams' } }] }, { lint: { d21: { format: 'teams', violations: [] } } }).errors, [])
   assert.match(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', format: 'unknown' } as never }] }).errors.join('\n'), /カード d21: draft の形が違う/)
@@ -380,14 +386,14 @@ test('書く道具: カードとタスクの人が読む欄の柔らかい言い
   const err = applyChange(c, { cards: [soft] }).errors.join('\n')
   assert.match(err, /カード d21: 柔らかい言い回し purpose「かも」・last\.text「ておきました」・options\[0\]\.label「ですね」/)
   // 相手と深田さんの言葉（draft の本文・quote・深田さんの last）は原文のまま書ける。
-  const quoted = { ...card(c, 'd21'), rev: 2, quote: '任せてもいいかも', draft: { to: '田中さん', text: '送っておきましたね', format: 'mail' as const }, last: { text: '決める感じですね', by: '私' } }
+  const quoted = { ...revised(c), quote: '任せてもいいかも', draft: { to: '田中さん', text: '送っておきましたね', format: 'mail' as const }, last: { text: '決める感じですね', by: '私' } }
   assert.ok(applyChange(c, { cards: [quoted] }, { lint: { d21: { format: 'mail', violations: [] } } }).next)
   // 元からある文の書き戻し（片付けるだけ）は止めない。
   const old = aoba()
   old.cards.find((x) => x.id === 'd21')!.purpose = '図を足すかも'
   assert.ok(applyChange(old, { cards: [{ ...card(old, 'd21'), state: 'done', resolved_by: 'user', resolved_at: '2026-11-21T10:00:00+09:00', resolved_option: 'keep' }] }).next)
   // 推量でない「かも」（〜するかも記録する）は通す。選択肢の具体例と比較表は窓口の文なので見る（Codex 高 1・中 3）。
-  assert.ok(applyChange(c, { cards: [{ ...card(c, 'd21'), rev: 2, purpose: '誰が承認するかも記録する' }] }).next)
+  assert.ok(applyChange(c, { cards: [{ ...revised(c), purpose: '誰が承認するかも記録する' }] }).next)
   const ex = { ...card(c, 'd21'), rev: 2, options: [{ id: 'a', label: '直す', example: '直しておきました' }], compare: { columns: ['案'], rows: [['送るかも']] } }
   assert.match(applyChange(c, { cards: [ex] }).errors.join('\n'), /options\[0\]\.example「ておきました」・compare\.rows\[0\]\[0\]「かも」/)
   assert.match(applyChange(c, { cards: [{ ...card(c, 'd21'), rev: 2, purpose: '延期かも、先方に確かめる' }] }).errors.join('\n'), /purpose「かも」/)
@@ -435,7 +441,7 @@ test('書く道具（R161・R162）: 新しい・開き直した・本文か宛�
   // 推せない経路は format をそのまま使う。
   assert.ok(applyChange(c, { cards: [m1({ to: 'a', href: 'https://github.com/o/r/issues/1', text: 't', format: 'mail' })] }, { lint: { m1: ok('mail') } }).next)
   // 見て（review）の draft も同じく検査する。
-  const r5 = { ...card(c, 'r5'), rev: 2, draft: { to: '見本', text: 'x' } }
+  const r5 = { ...card(c, 'r5'), rev: 2, next: '送信前の確認に進む', draft: { to: '見本', text: 'x' } }
   assert.match(applyChange(c, { cards: [r5] }).errors.join('\n'), /カード r5: draft.format が無い/)
   assert.ok(applyChange(c, { cards: [{ ...r5, draft: { ...r5.draft, format: 'teams' as const } }] }, { lint: { r5: ok('teams') } }).next)
 })

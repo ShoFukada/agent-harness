@@ -3,7 +3,7 @@ import type { Ruling } from './model.ts'
 
 /**
  * その案件で一任された許可の単位（R95・R173）。深田が「この案件では一任する」を押して窓口が記録した、有効な（置き換えられていない）
- * permission の判断（allow が true）の scope。cockpit skill の cards.md の N1 と同じ見分け方。
+ * permission の判断（allow が true）の scope。cockpit skill の card-cases.md の「一任とpushの許可」 と同じ見分け方。
  */
 export const delegatedScopes = (rulings: Ruling[]): Set<string> => {
   const replaced = new Set(rulings.flatMap((r) => r.supersedes ?? []))

@@ -130,9 +130,13 @@ export const cleanupText = (o: Owner) => `${CLEANUP}${o.stream}/${o.id}）。こ
 /** 連絡を拾う経路（Slack・Teams・メール）。見張りが読んだ時刻を書く。止まっていれば画面が「見ていない」と出す。 */
 export type Route = { id: string; label: string; read_at?: string; error?: string; stale_minutes?: number }
 
-/** 利用者に頼む手作業。command か steps のどちらかは書く（state.ts の checks が名指しする）。 */
-export type Manual = { where?: string; command?: string; steps?: string[]; check?: string }
-export type Option = { id: string; label: string; recommended?: boolean; example?: string; body?: string }
+type CardTable = { columns: string[]; rows: string[][] }
+/** 利用者に頼む手作業。command か steps のどちらかは書く。 */
+export type Manual = {
+  where?: string; command?: string; steps?: string[]; check?: string
+  why_human?: string; time?: string; hold?: string; targets?: CardTable
+}
+export type Option = { id: string; label: string; recommended?: boolean; example?: string; body?: string; what_happens?: string; pros?: string; risk_and_effort?: string }
 export type Link = { label: string; href: string }
 export type DecisionContext = { what?: string; now?: string; how?: string; gain?: string; cost?: string }
 export const CONTEXT_FIELDS: [keyof DecisionContext, string][] = [
@@ -143,7 +147,7 @@ export const CONTEXT_FIELDS: [keyof DecisionContext, string][] = [
 export const FORMAT_LABEL = { slack: 'Slack', teams: 'Teams', mail: 'メール', line: 'LINE' } as const
 export type DraftFormat = keyof typeof FORMAT_LABEL
 export const DRAFT_FORMATS = Object.keys(FORMAT_LABEL) as DraftFormat[]
-export type Draft = { to: string; via?: string; text: string; href?: string; format?: DraftFormat }
+export type Draft = { to: string; via?: string; text: string; href?: string; format?: DraftFormat; attachments?: string[] }
 /** 書式の検査（dev-standards の draft-format-lint）が返す違反の 1 件。 */
 export type LintViolation = { line: number; rule: string; text: string; fix: string }
 /** カードの文面を format の書式で検査した結果。error は検査の CLI を起動できなかった・出力が読めなかった理由（fail closed で扱う）。 */
@@ -213,6 +217,9 @@ export type Card = {
    */
   draft?: Draft
 
+  situation?: { prior?: string; problem?: string; ask?: string }
+  /** 窓口がこのカードを閉じてから要対応に出す。 */
+  after_card?: string
   /** decide: なぜ今決めるか。 */
   why?: string
   context?: DecisionContext
@@ -220,7 +227,7 @@ export type Card = {
   /** 返事が無いときにどうするか。 */
   fallback?: string
   figure?: string
-  compare?: { columns: string[]; rows: string[][] } | string
+  compare?: CardTable | string
   background?: { text: string; quote?: string; date?: string }
 
   /** review: 依頼の原文。 */
@@ -260,6 +267,7 @@ export type Card = {
 
   /** 協議の行に出す最後のやり取りと、次に待つもの。 */
   last?: { text: string; at?: string; by?: string }
+  /** 確認では承認後に進む工程。 */
   next?: string
 
   /** report: したこと。理由と戻し方つき。 */
@@ -597,23 +605,28 @@ export const WATCH_SHAPE: Shape = (v) =>
 /** カードの相談の返しの id（<カード id>-<連番>）。連番の数字は返しを保存する consult_returns.py（python の \d）と同じく Unicode の十進数字を受ける。 */
 export const RETURN_ID = /^[A-Za-z0-9_]+-\p{Nd}+$/u
 export const returnId: Shape = (v) => str(v) && RETURN_ID.test(v as string)
+const table: Shape = (v) => isObj(v) && strs(v.columns) && list(strs)(v.rows)
+const manualText = ['where', 'command', 'check', 'why_human', 'time', 'hold']
+export const OPTION_COLUMNS = ['what_happens', 'pros', 'risk_and_effort'] as const
+
 /** 画面と状態の計算が読むカードの欄の形。種類・状態・id は parseCockpit が先に断る。 */
 export const CARD_SHAPE: Record<string, Shape> = {
-  ...Object.fromEntries(['at', 'created_at', 'due', 'stream', 'owner', 'purpose', 'asked', 'routed', 'why', 'fallback', 'figure', 'request', 'request_id', 'href', 'diff', 'target', 'effect', 'undo',
+  ...Object.fromEntries(['at', 'created_at', 'after_card', 'due', 'stream', 'owner', 'purpose', 'asked', 'routed', 'why', 'fallback', 'figure', 'request', 'request_id', 'href', 'diff', 'target', 'effect', 'undo',
     'scope', 'reason', 'since', 'unblock', 'next', 'quote', 'issue', 'stance', 'resolved_at', 'resolved_option', 'resolved_text'].map((k) => [k, str])),
   reply: (v) => v === 'needed' || v === 'none',
   resolved_at_inferred: (v) => typeof v === 'boolean', closed_without_review: (v) => typeof v === 'boolean',
   resolved_by: (v) => v === 'user' || v === 'owner',
   answerable: (v) => typeof v === 'boolean',
-  manual: (v) => obj([], ['where', 'command', 'check'])(v) && ((v as Manual).steps === undefined || strs((v as Manual).steps)),
+  manual: (v) => isObj(v) && obj([], manualText)(v) && (v.steps === undefined || strs(v.steps)) && (v.targets === undefined || table(v.targets)),
   tasks: strs, look_for: strs, evidence: strs, known: strs, undecided: strs,
   // 返しの照合は python と同じく配列の値をそのまま使う（1 つの書き間違いで欄ごと落とさない）。書く道具は形を別に確かめる。
   from_returns: Array.isArray, held_returns: Array.isArray,
   from: obj(['who'], ['via', 'at', 'href']),
-  draft: (v) => obj(['to', 'text'], ['via', 'href'])(v) && ((v as Draft).format === undefined || DRAFT_FORMATS.includes((v as Draft).format!)),
+  draft: (v) => isObj(v) && (v.attachments === undefined || strs(v.attachments)) && obj(['to', 'text'], ['via', 'href'])(v) && ((v as Draft).format === undefined || DRAFT_FORMATS.includes((v as Draft).format!)),
+  situation: obj([], ['prior', 'problem', 'ask']),
   context: obj([], CONTEXT_FIELDS.map(([k]) => k)),
-  options: list((v) => obj(['id', 'label'], ['example', 'body'])(v) && ((v as { recommended?: unknown }).recommended === undefined || typeof (v as { recommended?: unknown }).recommended === 'boolean')),
-  compare: (v) => str(v) || (isObj(v) && strs(v.columns) && list(strs)(v.rows)),
+  options: list((v) => obj(['id', 'label'], ['example', 'body', ...OPTION_COLUMNS])(v) && ((v as { recommended?: unknown }).recommended === undefined || typeof (v as { recommended?: unknown }).recommended === 'boolean')),
+  compare: (v) => str(v) || table(v),
   background: obj(['text'], ['quote', 'date']),
   last: obj(['text'], ['at', 'by']),
   done: list(obj(['what'], ['why', 'undo', 'task'])),
@@ -656,7 +669,7 @@ export function dropBadFields(cards: Card[], where: string): string[] {
     const m = rec.manual
     for (const k of bad) delete rec[k]
     if (bad.includes('manual'))
-      rec.manual = isObj(m) ? Object.fromEntries(Object.entries(m).filter(([k, x]) => (k === 'steps' ? strs(x) : ['where', 'command', 'check'].includes(k) && str(x)))) : {}
+      rec.manual = isObj(m) ? Object.fromEntries(Object.entries(m).filter(([k, x]) => (k === 'steps' ? strs(x) : k === 'targets' ? table(x) : manualText.includes(k) && str(x)))) : {}
     if (bad.length) out.push(`${where}のカード ${c.id}「${c.title}」の ${bad.join('・')} の形が違うので、その欄を出さずに表示しています`)
   }
   return out
@@ -1021,20 +1034,19 @@ type Need = [key: string, label: string, ok: (c: Card) => boolean]
 export const permitEffect = (c: Pick<Card, 'effect' | 'context'>) => (c.effect?.trim() ? c.effect : c.context?.gain)
 export const permitTarget = (c: Pick<Card, 'target' | 'context'>) => (c.target?.trim() ? c.target : c.context?.what)
 
-const COMMON_NEEDS: Need[] = [
-  // 並びは窓で見せる順（何のためを題の直下に置く。info-needs 3.10）。
-  ['purpose', '何のため', (c) => has(c.purpose)],
-  ['stream', 'どの仕事の話か', (c) => has(c.stream)],
-  ['why|due', 'なぜ今・期限', (c) => has(c.why) || has(c.due)],
-  ['fallback', '返事が無いとき', (c) => has(c.fallback)],
-  // 出典は、資料・原文・依頼の原文・成果物のほか、送る前の元のスレッド・届いた連絡・いきさつの原文でも足りる。
-  ['links|quote|request|href', '出典', (c) => has(c.links) || has(c.quote) || has(c.request) || has(c.href) || has(c.draft?.href) || has(c.from?.href) || has(c.background?.quote)]
-]
+const purpose: Need = ['purpose', '何のため', (c) => has(c.purpose)]
+const stream: Need = ['stream', 'どの仕事の話か', (c) => has(c.stream)]
+const fallback: Need = ['fallback', '返事が無いとき', (c) => has(c.fallback)]
+const source: Need = ['links|quote|request|href', '出典', (c) => has(c.links) || has(c.quote) || has(c.request) || has(c.href) || has(c.draft?.href) || has(c.from?.href) || has(c.background?.quote)]
+const recommend: Need = ['options.recommended', 'おすすめ 1 つ', (c) => c.options?.filter((o) => o.recommended).length === 1]
+const problem: Need = ['situation.problem', '起きた問題', (c) => has(c.situation?.problem)]
+const unblock: Need = ['unblock', '何をすれば進むか', (c) => has(c.unblock)]
+const undo: Need = ['undo', '戻し方', (c) => has(c.undo)]
 const KIND_NEEDS: Partial<Record<CardKind, Need[]>> = {
   decide: [
     ...CONTEXT_FIELDS.map(([k, l]): Need => [`context.${k}`, l, (c) => has(c.context?.[k])]),
     ['options', '選択肢 2 つ以上と各案の具体例', (c) => (c.options?.length ?? 0) >= 2 && c.options!.every((o) => has(o.example))],
-    ['options.recommended', 'おすすめ 1 つ', (c) => c.options?.filter((o) => o.recommended).length === 1]
+    recommend
   ],
   review: [
     ['href|draft.text', '成果物', (c) => has(c.href) || has(c.draft?.text)], ['look_for', '見てほしい点', (c) => has(c.look_for)],
@@ -1043,7 +1055,7 @@ const KIND_NEEDS: Partial<Record<CardKind, Need[]>> = {
   permit: [
     ['effect|context.gain', '何が変わるか', (c) => has(permitEffect(c))],
     ['target|context.what', '対象', (c) => has(permitTarget(c))],
-    ['undo', '戻し方', (c) => has(c.undo)]
+    undo
   ],
   send: [
     ['draft.to', '宛先', (c) => has(c.draft?.to)], ['draft.via', '経路', (c) => has(c.draft?.via)], ['draft.text', '本文', (c) => has(c.draft?.text)],
@@ -1051,22 +1063,54 @@ const KIND_NEEDS: Partial<Record<CardKind, Need[]>> = {
     ['draft.href', '元のスレッド', (c) => c.draft?.format === 'line' || has(c.draft?.href)]
   ],
   consult: [['issue', '論点', (c) => has(c.issue)], ['stance', '担当の今の考え', (c) => has(c.stance)]],
-  stuck: [['reason', '何で止まっているか', (c) => has(c.reason)], ['unblock', '何をすれば進むか', (c) => has(c.unblock)]]
+  stuck: [['reason', '何で止まっているか', (c) => has(c.reason)], unblock]
 }
-/** 手作業の頼みは、何のためと手作業の欄だけで足りる（cards.md「深田の手作業を頼む」）。 */
+/** 新旧の手作業で共通の必須欄。 */
 const MANUAL_NEEDS: Need[] = [
-  ['purpose', '何のため', (c) => has(c.purpose)],
+  purpose,
   ['manual.where', 'どこで', (c) => has(c.manual?.where)],
   ['manual.command|steps', 'コマンドか手順', (c) => has(c.manual?.command) || has(c.manual?.steps)],
   ['manual.check', '済ませたあと窓口が確認すること', (c) => has(c.manual?.check)]
 ]
+
+export function isNewCard(c: Card): boolean {
+  return c.situation != null || !!c.options?.some((o) => o.what_happens != null) || c.manual?.why_human != null || c.manual?.time != null
+}
+
+function needsOf(c: Card): Need[] {
+  if (!ASKING.includes(c.kind)) return []
+  if (c.kind === 'permit' && c.manual) return isNewCard(c) ? [
+    stream, ...MANUAL_NEEDS,
+    ['manual.why_human', '人の手が要る理由', (x) => has(x.manual?.why_human)],
+    ['manual.time', '所要時間', (x) => has(x.manual?.time)], fallback
+  ] : MANUAL_NEEDS
+  if (c.kind === 'stuck' && isNewCard(c)) return [stream, problem, unblock, fallback]
+  if ((c.kind === 'decide' || c.kind === 'permit') && isNewCard(c)) {
+    const needs: Need[] = [stream, problem, ['situation.ask', c.kind === 'permit' ? '許可が要る理由' : '決めること', (x) => has(x.situation?.ask)]]
+    if (c.kind === 'permit') needs.push(['target', '実行すること', (x) => has(x.target)], ['effect', '影響範囲と増える権限', (x) => has(x.effect)], undo)
+    else needs.push(['options', '選択肢 2 つ以上', (x) => (x.options?.length ?? 0) >= 2])
+    if (c.kind === 'decide' || c.options) {
+      const labels = { what_happens: '選ぶとどうなるか', pros: '良い点', risk_and_effort: 'リスクと手間' }
+      c.options?.forEach((o, i) => {
+        for (const key of OPTION_COLUMNS) needs.push([`options[${i}].${key}`, `案${i + 1}の${labels[key]}`, () => has(o[key])])
+      })
+      needs.push(recommend)
+    }
+    return [...needs, fallback, source]
+  }
+  const common: Need[] = [stream]
+  if (c.kind === 'send') common.unshift(['purpose|quote', '送る目的か相手の発言', (x) => has(x.purpose) || has(x.quote)])
+  else if (c.kind !== 'consult') common.unshift(purpose)
+  // なぜ今は、状況の枠が無い前の形だけに求める。
+  if (['decide', 'permit', 'stuck'].includes(c.kind)) common.push(['why|due', 'なぜ今・期限', (x) => has(x.why) || has(x.due)])
+  if (c.kind !== 'consult') common.push(fallback)
+  return [...common, source, ...(KIND_NEEDS[c.kind] ?? [])]
+}
 
 /**
  * 確認依頼の必須の欄のうち、欠けているもの（R46-4）。深田さんに頼む種類（ASKING）だけを見る。欠けたカードは窓の要対応に出さず、
  * state.ts の checks.incomplete_cards で窓口に名指しする。key は窓口が直す欄、label は画面に出す名前。
  */
 export function missingFields(c: Card): { key: string; label: string }[] {
-  if (!ASKING.includes(c.kind)) return []
-  const needs = c.kind === 'permit' && c.manual ? MANUAL_NEEDS : [...COMMON_NEEDS, ...(KIND_NEEDS[c.kind] ?? [])]
-  return needs.filter(([, , ok]) => !ok(c)).map(([key, label]) => ({ key, label }))
+  return needsOf(c).filter(([, , ok]) => !ok(c)).map(([key, label]) => ({ key, label }))
 }

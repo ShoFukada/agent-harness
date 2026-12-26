@@ -50,7 +50,7 @@ const CASES: Case[] = [
       streams: [{ ...row(c, 'streams', 's1'), qq: 1 }],
       owners: [{ ...row(c, 'owners', 'o1'), ww: 1 }]
     }),
-    errors: ['カード d21: 書けない欄 foo・options[0].bar', 'タスク t1: 書けない欄 baz', '依頼 q1: 書けない欄 zap', '仕事 s1: 書けない欄 qq', '担当 o1: 書けない欄 ww']
+    errors: ['カード d21: 書けない欄 foo・options[0].bar（cockpit skillの references/cards.md）', 'タスク t1: 書けない欄 baz', '依頼 q1: 書けない欄 zap', '仕事 s1: 書けない欄 qq', '担当 o1: 書けない欄 ww']
   },
   { name: '質問の行の形', change: () => ({ asks: [{ id: 'x1', card: '', from_returns: ['ask2-1'], notify: [{}], extra: 1 }] }), errors: ['質問 x1: id は ask<数>・card は文字列・from_returns は x1-<数> の配列・notify は { return_id: x1-<数>, task?, message_id? } の配列・書けない欄 extra'] },
   { name: 'intake の書けない欄', change: () => ({ intake: { through: 'u1', throug: 'x' } }), input: { utterances: utter }, errors: ['intake: 書けない欄 throug'] },
@@ -99,16 +99,16 @@ const CASES: Case[] = [
       }]
     }),
     input: { log: tidyLog },
-    errors: ['カード z1: 柔らかい言い回し title「ておきました」。業務文書の語調（体言止め・短い動詞）に直す（R84）', 'カード z1: element_map の形が違う', 'カード z1: 仕事 s9 が無い', 'カード z1: タスク t9 が無い', 'カード z1: 担当 o9 が無い', 'カード z1: 依頼 q9 が無い', 'カード z1: tidy_op は前の形。tidy_ops: [3] で書く', 'カード z1: tidy_ops の 9 は cockpit.user.json の整理・棚卸しの指示（type が tidy の操作）に無い', 'カード z1: 要素の番号は 1 から（0）', 'カード z1: element_map の 5 に当たる要素が無い', 'カード z1: 要素 5 の行き先のタスク t8 が無い', 'カード z1: 要素 5 の行き先の依頼 q8 が無い', 'カード z1: 要素 0 の行き先 q1#4 に当たる済の条件が無い', 'カード z1: rev は 1 から']
+    errors: ['カード z1: 柔らかい言い回し title「ておきました」。業務文書の語調（体言止め・短い動詞）に直す（R84）（cockpit skillの references/cards.md）', 'カード z1: element_map の形が違う（cockpit skillの references/cards.md）', 'カード z1: 仕事 s9 が無い', 'カード z1: タスク t9 が無い', 'カード z1: 担当 o9 が無い', 'カード z1: 依頼 q9 が無い', 'カード z1: tidy_op は前の形。tidy_ops: [3] で書く', 'カード z1: tidy_ops の 9 は cockpit.user.json の整理・棚卸しの指示（type が tidy の操作）に無い', 'カード z1: 要素の番号は 1 から（0）', 'カード z1: element_map の 5 に当たる要素が無い', 'カード z1: 要素 5 の行き先のタスク t8 が無い', 'カード z1: 要素 5 の行き先の依頼 q8 が無い', 'カード z1: 要素 0 の行き先 q1#4 に当たる済の条件が無い', 'カード z1: rev は 1 から']
   },
-  { name: 'カード: 欄の形と、報告でないカードの tidy_ops', change: (c) => ({ cards: [{ ...row(c, 'cards', 'd21'), rev: 2, tidy_ops: [3], evidence: 'x' }] }), input: { log: tidyLog }, errors: ['カード d21: evidence の形が違う', 'カード d21: tidy_ops は結果の報告（kind: report）にだけ書く', 'applied_ops の 3 は整理・棚卸しの指示。結果の報告のカード（kind: report、tidy_ops に 3）を同じ書き込みで書く（何も無かったときも「見つけたもの 0 件」の報告。cockpit skill の references/tidy.md）'] },
+  { name: 'カード: 欄の形と、報告でないカードの tidy_ops', change: (c) => ({ cards: [{ ...row(c, 'cards', 'd21'), rev: 2, tidy_ops: [3], evidence: 'x' }] }), input: { log: tidyLog }, errors: ['カード d21: evidence の形が違う（cockpit skillの references/cards.md）', 'カード d21: tidy_ops は結果の報告（kind: report）にだけ書く', 'applied_ops の 3 は整理・棚卸しの指示。結果の報告のカード（kind: report、tidy_ops に 3）を同じ書き込みで書く（何も無かったときも「見つけたもの 0 件」の報告。cockpit skill の references/tidy.md）'] },
   { name: 'カード: rev を下げる', change: (c) => ({ cards: [{ ...row(c, 'cards', 'd22'), rev: 1 }] }), errors: ['カード d22: rev を下げない（今 2）'] },
   { name: 'カード: 中身を変えて片付ける', change: (c) => ({ cards: [{ ...row(c, 'cards', 'd21'), state: 'done', title: '別の題' }] }), errors: ['カード d21: 片付けるときは rev を 1 のまま、中身を変えない（中身を直すなら、開いたまま rev を上げて書いてから片付ける）'] },
   { name: 'カード: rev を上げて片付ける', change: (c) => ({ cards: [{ ...row(c, 'cards', 'd21'), state: 'done', rev: 2 }] }), errors: ['カード d21: 片付けるときは rev を 1 のまま、中身を変えない（上げると「これでよい」の版の照合から外れる）'] },
   { name: 'カード: 中身を変えて rev を上げない', change: (c) => ({ cards: [{ ...row(c, 'cards', 'd21'), title: '別の題' }] }), errors: ['カード d21: 中身を変えたら rev を 2 にする（古い版に押された操作を効かせないため）'] },
   { name: 'カード: rev を 2 つ上げる', change: (c) => ({ cards: [{ ...row(c, 'cards', 'd21'), rev: 3 }] }), errors: ['カード d21: rev は 1 ずつ上げる（今 1）'] },
   { name: 'カード: 顧客待ちのまま rev だけ上げる', change: (c) => ({ cards: [{ ...row(c, 'cards', 'w1'), rev: 3 }] }), errors: ['カード w1: 片付けるだけなら rev は 2 のまま（上げると「これでよい」の版の照合から外れる）'] },
-  { name: 'カード: 必須の欄の欠けは書いて名指しする', change: () => ({ cards: [{ id: 'd40', rev: 1, kind: 'decide', state: 'open', title: '新しい判断', stream: 's1' }] }), errors: [], warnings: ['カード d40: 必須の欄が欠けているので窓に出ない（purpose・why|due・fallback・links|quote|request|href・context.what・context.now・context.how・context.gain・context.cost・options・options.recommended）。30 分のうちに埋める', '案件の名前「青葉物流 配車アプリ」が「<顧客>｜<案件>」（社内は「社内｜<案件>」）の形になっていない。cockpit-write に { "workspace": { "name": "…" } } を渡して直す（R165）'], written: true },
+  { name: 'カード: 必須の欄の欠けは書いて名指しする', change: () => ({ cards: [{ id: 'd40', rev: 1, kind: 'decide', state: 'open', title: '新しい判断', stream: 's1', situation: {} }] }), errors: [], warnings: ['カード d40: 必須の欄が欠けているので窓に出ない（situation.problem・situation.ask・options・options.recommended・fallback・links|quote|request|href）。30 分のうちに埋める（cockpit skillの references/cards.md）', '案件の名前「青葉物流 配車アプリ」が「<顧客>｜<案件>」（社内は「社内｜<案件>」）の形になっていない。cockpit-write に { "workspace": { "name": "…" } } を渡して直す（R165）'], written: true },
   // applied_ops と整理の指示
   {
     name: '反映済み: 無い操作と、行き先の無い要素への「これでよい」',
