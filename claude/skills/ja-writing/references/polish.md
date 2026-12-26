@@ -1,10 +1,10 @@
 # 仕上げ（`polish`、頼まれたときだけ）
 
-深田がNeonでの日本語の仕上げを明示的に頼んだときと、`polish.py`・`yomiyasu`を保守するときに読む。通常の文書作成や指示文の編集では通さない。
+深田がNeonでの日本語仕上げを明示的に頼んだときと、`polish.py`・`yomiyasu`を保守するときに読む。通常の文書作成や指示文の編集では通さない。
 
 ## 手で通す手順
 
-1. 本文を完成させてから`--diff`で差分を得る（元ファイルは書き換わらない。`polish.py file > file`はファイルを空にするので使わない）
+1. 本文を完成させてから`--diff`で差分を得る（元ファイルは書き換わらない。`polish.py file > file`はファイルが空になるため使わない）
    ```bash
    # sandbox の外（窓口・担当）
    python3 ~/.config/agent-harness/claude/skills/ja-writing/polish.py --diff <file>
@@ -17,5 +17,5 @@
 
 ## 保守メモ
 
-- `polish.py`は実行時に`SKILL.md`の`# 書き方の規則`節と`~/.local/share/yomiyasu`（1章「基本原則」と`doc-type` / `audience: client`に応じた参照）を読み込んで役割表の`polish`に渡す
-- `yomiyasu`を上げるときは`nix flake update yomiyasu`のあと`JA_YOMIYASU_DIR=$(nix flake archive --json | jq -r .inputs.yomiyasu.path) python3 ~/.config/agent-harness/claude/hooks/ja-review_test.py`を通し、`darwin-rebuild switch`で反映する
+- `polish.py`は実行時に`SKILL.md`の`# 書き方の規則`節と`~/.local/share/yomiyasu`（1章「基本原則」と`doc-type` / `audience: client`に応じた文書）を読み込んで役割表の`polish`に渡す
+- `yomiyasu`を更新するときは`nix flake update yomiyasu`のあと`JA_YOMIYASU_DIR=$(nix flake archive --json | jq -r .inputs.yomiyasu.path) python3 ~/.config/agent-harness/claude/hooks/ja-review_test.py`を通し、`darwin-rebuild switch`で反映する

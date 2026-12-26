@@ -18,7 +18,7 @@ def resume_request(root):
     return "\n".join([
         "",
         "## 再開の確かめ（⑥。通るまで orca orchestration send / worker-start・orca-launch は止まる）",
-        "確かめは `%s resume %s` が標準入力の JSON で行う（手順は cockpit skill の references/resume.md）。照合するのは ID・許可の対象と値・却下した案・パス。JSON の形:" % (KEEPER, root),
+        "確かめは `%s resume %s` に標準入力で JSON を渡す（手順は cockpit skill の references/resume.md）。コマンドが ID・許可の対象と値・却下した案・パスを照合する。JSON の形:" % (KEEPER, root),
         '{"next": "次にやること 1〜3 文", "rulings": [守る判断の ID を全部], "permissions": [{"id", "scope", "allow"} 有効な許可・禁止を全部],'
         ' "workers": [済んでいないタスクの worker.task_id（Orca の最初の Task の id）], "paths": [編集の途中のファイルの絶対パス]}',
         "有効な判断の ID: %s" % ("・".join(ids) or "なし"),
@@ -200,9 +200,9 @@ def resume(root, data):
         save_keep(root, keep)
     append_jsonl(path_of(root, "compactions.jsonl"), {"type": "resume", "at": iso(), "session": v.get("session"), "ok": not issues, "issues": issues, "failures": failures})
     if not issues:
-        print("照合を通りました。worker への指示を再開できます")
+        print("照合に通りました。worker への指示を再開できます")
         return
-    print("照合が合いません（%d 回目）。記録（compaction-keep.py rulings）・操縦席・作業メモを読み直して出し直す:" % failures)
+    print("照合に通りませんでした（%d 回目）。記録（compaction-keep.py rulings）・操縦席・作業メモを読み直して出し直す:" % failures)
     for i in issues:
         print("- " + i)
     if failures >= 2:

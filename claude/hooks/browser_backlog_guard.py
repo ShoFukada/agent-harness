@@ -60,7 +60,7 @@ def browser_reason(words, args, worker, different_host):
         if words[1:2] in (["get"], ["list"]) or words == ["cookies"]:
             return "Cookie の値が出力されるため、取得を止めました。"
         if worker and len(words) > 1 and words[1] != "sources":
-            return "worker は Cookie を取り込み・更新・書き込みできません。担当に依頼してください。"
+            return "worker は Cookie の取り込み・更新・書き込みはできません。担当に依頼してください。"
     if not worker:
         return None
     if words[:2] == ["tab", "profile"] and len(words) > 2 and words[2] not in ("list", "show"):
@@ -146,7 +146,7 @@ def decision(data):
     if worker and re.fullmatch(r"mcp__.*backlog.*__.*", tool, re.I):
         action = tool.rsplit("__", 1)[-1].lower().removeprefix("backlog_")
         if not action.startswith(("get_", "list_", "search_", "count_")):
-            return "worker は Backlog の読み取りだけが可能です。書き込みは担当に依頼してください。"
+            return "worker は Backlog の読み取りだけ行えます。書き込みは担当に依頼してください。"
     if tool == "Bash":
         command = (data.get("tool_input") or {}).get("command", "")
         try:

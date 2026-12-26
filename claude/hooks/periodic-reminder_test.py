@@ -485,14 +485,14 @@ class Version3Checks(unittest.TestCase):
         codex = self.v3_prompt(checks, reminder=self.codex_reminder, TMPDIR=tmp)
         self.assertNotIn("【操縦席】", codex)
         first = self.v3_prompt(checks, TMPDIR=tmp)
-        self.assertIn("線を越えて動いていないタスク: t12（3 時間）\n", first)
+        self.assertIn("確認日が来たか、目安の時間が経っても動いていないタスク: t12（3 時間）\n", first)
         self.assertIn("workspace_name 1 件（dev-standards）", first)
         again = self.v3_prompt(checks, TMPDIR=tmp)
-        self.assertNotIn("線を越えて動いていないタスク", again)
+        self.assertNotIn("確認日が来たか、目安の時間が経っても動いていないタスク", again)
         self.assertIn("workspace_name 1 件（dev-standards）", again)
         # タスクが動いて since が変わり、また線を越えたら、もう 1 回流す
         moved = self.v3_prompt({"idle_tasks": [{"task": "t12", "since": "2026-11-22T13:00:00+09:00", "hours": 2}]}, TMPDIR=tmp)
-        self.assertIn("線を越えて動いていないタスク: t12（2 時間）\n", moved)
+        self.assertIn("確認日が来たか、目安の時間が経っても動いていないタスク: t12（2 時間）\n", moved)
 
     git_ahead_by_one = Cockpit.git_ahead_by_one
 

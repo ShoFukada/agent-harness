@@ -435,11 +435,11 @@ def on_prompt(root, inp):
     if ok:
         write_json(path_of(root, "handoff.json"), {"at": attempt, "reason": reason})
         out({"decision": "block",
-             "reason": "このチャットの記憶が崩れてきたため（%s）、同じワークスペースの新しい%sに引き継ぎました。"
-                       "いまの発言は新しい窓口に渡してあります。Orca のチャットの一覧から新しいチャットを開いてください。"
+             "reason": "このチャットが前の内容を正しく保ちにくくなったため（%s）、同じワークスペースの新しい%sに引き継ぎました。"
+                       "いまの発言は新しい窓口に渡しました。Orca のチャットの一覧から新しいチャットを開いてください。"
                        % (reason, "Gemini のチャット" if agent == "antigravity" else "チャット")})
     else:
-        print("【引き継ぎ】%s ため新しいチャットへの引き継ぎを試みたが失敗した（%s）。このチャットのまま続いている。記録の元は .orca/cockpit/（state.md・rulings.jsonl・utterances.jsonl）" % (reason, detail))
+        print("【引き継ぎ】%sため新しいチャットへの引き継ぎを試みたが失敗した（%s）。現在のチャットで続いている。元の記録は .orca/cockpit/（state.md・rulings.jsonl・utterances.jsonl）にある" % (reason, detail))
         with locked(root):
             taken = bind_main(root, inp, True, takeover_text)
         print("\n".join(order_lines(root) + taken))
@@ -459,7 +459,7 @@ THIN = """この要約は 1.5k トークン以内で書く。次の記録は圧�
 - 判断の記録 .orca/cockpit/rulings.jsonl（決定・制約・許可・却下した案）
 - 深田さんの発言の記録 .orca/cockpit/utterances.jsonl（直近 10 件を流す）
 作業中のことだけを具体的に書く。落とさないもの: いま触っているファイルの絶対パス・リンク・タスクと項目の ID・担当と worker の dispatch id・実行中のジョブの ID・直前のエラー文言の原文。
-撤回・置き換え済みの判断を生きたものとして書かない。却下した案を次の一手に書かない。見出しは CLAUDE.md の Compact instructions に従う。"""
+撤回・置き換え済みの判断を有効なものとして書かない。却下した案を次の一手に書かない。見出しは CLAUDE.md の Compact instructions に従う。"""
 
 
 def on_precompact(root, inp):
@@ -517,7 +517,7 @@ def on_session_start(root, inp):
             save_keep(root, keep)
             text = fit(reassembly(root, "前のチャットからの引き継ぎ（%s）" % h.get("reason", "")) + [
                 ("\n## 最初のメッセージ\n最初のメッセージは、前のチャットで受けた深田さんのこの日の最初の発言（原文）。そのターンで hook が窓口の Run を引き継ぎ"
-                 "、答えるのは再開の確かめを通ったあと。", None, 0),
+                 "。窓口は再開の確かめを通ってから答える。", None, 0),
                 (resume_request(root), None, 0)])
             out({"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}})
             return
@@ -605,7 +605,7 @@ def on_posttool(root, inp):
     if busy:
         out({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
              "【窓口】このターンでツールを %d 回呼び、別々のファイルを %d 件読んだ。窓口の作業の出し方（subagent・worker・担当）は"
-             "役割の文書 roles/main.md にある。すぐ終わる確認ならこのまま続けて差し支えない" % (mine["tools"], len(reads))}})
+             "役割の文書 roles/main.md にある。すぐ終わる確認ならこのまま続けてよい" % (mine["tools"], len(reads))}})
 
 
 # ---------- 帳簿を書く道具に限る（操縦席 版 3） ----------

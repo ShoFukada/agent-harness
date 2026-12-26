@@ -278,7 +278,7 @@ def on_thread_prompt(root, inp, kind, tid, card_id, stream_id=None):
                 lines += ["- " + ruling_line(r) for r in new]
             if card_id and card.get("rev") != base.get("rev"):
                 if kind == "card":
-                    lines.append("【相談】カード %s の rev が %s から %s に変わった。今のカードは compaction-keep.py consult-context %s %s の出力にあり、"
+                    lines.append("【相談】カード %s の rev が %s から %s に変わった。最新のカードは compaction-keep.py consult-context %s %s で読める。"
                                  "相談のメモの「前提のカード」は前の rev のまま" % (card_id, base.get("rev"), card.get("rev"), root, card_id))
                 else:  # 質問の相手はコマンドを使えないので、今のカードをそのまま渡す
                     lines.append("【質問】カード %s の rev が %s から %s に変わった。今のカード:\n%s"
@@ -717,7 +717,7 @@ def check_return(v, owner, ask, ops=None):
     if "replaces" in v and not (isinstance(v["replaces"], str) and re.fullmatch(r"%s-\d+" % re.escape(owner), v["replaces"])):
         return None, "replaces は保留された返しの return_id（%s-<連番>）" % owner
     if not (isinstance(v.get("rulings_seen"), str) and re.fullmatch(r"R\d+", v["rulings_seen"])):
-        return None, "rulings_seen に、読んだ最後の判断の id（R80 の形）を書く"
+        return None, "rulings_seen には読んだ最後の判断の id（R80 の形）を書く"
     for key in ("decisions", "requests", "open", "affects"):
         if not isinstance(v.get(key, []), list):
             return None, "%s は配列" % key
@@ -764,7 +764,7 @@ def on_ask_stop(root, ask_id, inp):
         if added:
             notify_main(root, ask_id, row, True)
     if err and not inp.get("stop_hook_active"):
-        out({"decision": "block", "reason": "【質問】返しを保存できなかった: %s。役割の「窓口への返し」の形で、返事の末尾に書き直す" % err})
+        out({"decision": "block", "reason": "【質問】返しを保存できなかった: %s。役割の「窓口への返し」の形で返事の末尾に書き直す" % err})
 
 
 def sent_id(stdout):

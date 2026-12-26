@@ -93,7 +93,7 @@ case "$event" in
       # カードの相談（claude/bin/consult --card）が圧縮・再開・/clear のあとに、古い前提のまま話を続けないようにする（設計 10.2 の「始め方と再開」）
       if [ -n "${CONSULT_CARD:-}" ] && [ "$source" != startup ]; then
         card="${CONSULT_CARD##*#}"; croot="${CONSULT_CARD%#*}"
-        printf '\n【相談】カード %s の相談の続き（圧縮・再開・/clear のあと）。前提の元: 相談のメモ %s/.orca/consult/%s.md と、%s/compaction-keep.py consult-context %s %s の出力（カードの今の rev と関係する判断）。続け方は役割の「再開」\n' \
+        printf '\n【相談】カード %s の相談の続き（圧縮・再開・/clear のあと）。前提の確認先: 相談のメモ %s/.orca/consult/%s.md と、%s/compaction-keep.py consult-context %s %s の出力（カードの今の rev と関係する判断）。続け方は役割の「再開」\n' \
           "$card" "$croot" "$card" "$(dirname "$0")" "$croot" "$card"
         # チャットの相談は役割を system prompt に持たず最初の指示で受けるので、圧縮・再開・/clear のあとに流し直す
         if [ -n "${ORCA_STRUCTURED_SESSION:-}" ]; then
@@ -126,7 +126,7 @@ case "$event" in
       args=(--memo "/private/tmp/claude-$(id -u)/$slug/$session/scratchpad/state.md" scratchpad/state.md)
     fi
     printf '%s\n' "$head" | "$(dirname "$0")/compaction-keep.py" start-context "${args[@]}" 2>/dev/null ||
-      printf '%s\n\n【記録】作業メモと操縦席の記録を組めなかった（%s/compaction-keep.py start-context が失敗）\n' "$head" "$(dirname "$0")"
+      printf '%s\n\n【記録】作業メモと操縦席の記録をまとめられなかった（%s/compaction-keep.py start-context が失敗）\n' "$head" "$(dirname "$0")"
     ;;
   UserPromptSubmit)
     session=$(echo "$input" | jq -r '.session_id // "unknown"')
@@ -183,7 +183,7 @@ case "$event" in
         printf '%s %s\n' "$root" "$key" >> "$idle_seen"; printf '%s、' "$label"
       done)
       [ -n "$idle_new" ] &&
-        printf '\n【操縦席】線を越えて動いていないタスク: %s\n' "${idle_new%、}"
+        printf '\n【操縦席】確認日が来たか、目安の時間が経っても動いていないタスク: %s\n' "${idle_new%、}"
       # 承認・照合・範囲の変更の抜け（設計 9.2・9.4・9.5）。要素は { card, missing[] }・{ request, when[] }・{ ruling, task }
       unmapped=$(pick '[(.checks.unmapped_elements // [])[] | "\(.card)（要素 \((.missing // []) | map(tostring) | join("・"))）"] | join("、")')
       [ -n "$unmapped" ] &&
@@ -223,7 +223,7 @@ case "$event" in
         printf '\n【操縦席】進行中のタスクが無いのに、ワークスペースの root に %s がある。push の一任は判断の記録に無い\n' "$left"
       fi
     )
-    [ -n "${notes:-}" ] && printf '%s\n\n（上の行の扱いは cockpit skill の references/checks.md にある。行の頭の語で引く）\n' "$notes"
+    [ -n "${notes:-}" ] && printf '%s\n\n（上の行の扱いは cockpit skill の references/checks.md にある。行の先頭の語で引く）\n' "$notes"
     ;;
   Stop)
     # 深田さんに頼む・聞くことをチャットにだけ書くと、窓だけ見て進められない（2026-11-16 にマージの進め方と switch を窓に出し忘れた）。
