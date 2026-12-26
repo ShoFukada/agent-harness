@@ -133,6 +133,17 @@ printf '%s' "$PROFILES"
 
 
 class Backlog(unittest.TestCase):
+    def test_worker_restrictions_also_cover_orca_names(self):
+        for suffix in ("", "-orca-ab12cd"):
+            for server in ("tldv", "xmcp", "notion", "beeper"):
+                name = f"mcp__{server}{suffix}__get_item"
+                self.assertIsNone(decision("", tool_name=name))
+                self.assertEqual(decision("", worker="1", tool_name=name), "deny")
+            prefix = f"mcp__backlog{suffix}__"
+            self.assertIsNone(decision("", worker="1", tool_name=prefix + "get_issue"))
+            self.assertEqual(decision("", worker="1", tool_name=prefix + "add_issue"), "deny")
+            self.assertIsNone(decision("", worker="1", tool_name=f"mcp__context7{suffix}__get"))
+
     def test_worker_writes_only(self):
         for tool in ("add_issue", "update_issue_comment", "delete_wiki", "mark_notification_as_read",
                      "reset_unread_notification_count", "backlog_add_issue_comment"):

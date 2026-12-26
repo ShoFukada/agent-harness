@@ -254,7 +254,7 @@ class PreToolOutput(Base):
 
     def test_browser_and_backlog_through_the_shared_guard(self):
         guard = os.path.join(HERE, "deny-destructive-ops.sh")
-        self.settings({"PreToolUse": [{"matcher": "^(Bash|mcp__.*[Bb]acklog.*__.*)$",
+        self.settings({"PreToolUse": [{"matcher": "^(Bash|mcp__.*[Bb]acklog.*__.*|mcp__(tldv|xmcp|notion|beeper)(-orca-[A-Za-z0-9_-]+)?__.*)$",
                                       "hooks": [{"type": "command", "command": guard}]}]})
         self.inp["toolCall"]["args"]["CommandLine"] = "orca browser cookie get"
         with patch.dict(os.environ, ORCA_WORKER="0"):
@@ -267,6 +267,12 @@ class PreToolOutput(Base):
             self.assertEqual(self.run_hook("PreToolUse", self.inp)["decision"], "deny")
             args["ToolName"] = "get_issue"
             self.assertIsNone(self.run_hook("PreToolUse", self.inp))
+            args["ServerName"] = "backlog-orca-ab12cd"
+            self.assertIsNone(self.run_hook("PreToolUse", self.inp))
+            args["ToolName"] = "update_issue"
+            self.assertEqual(self.run_hook("PreToolUse", self.inp)["decision"], "deny")
+            args.update(ServerName="notion-orca-ab12cd", ToolName="search")
+            self.assertEqual(self.run_hook("PreToolUse", self.inp)["decision"], "deny")
 
     def test_the_real_package_manager_guard_denies_pip(self):
         guard = os.path.join(HERE, "guard-package-manager.sh")

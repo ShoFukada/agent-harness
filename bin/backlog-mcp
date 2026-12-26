@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+
+PROJECTS = ("minato/minato-aidx", "minato/ticket", "hokuto/hokuto-ticket-ai")
+PACKAGE = "backlog-mcp-server@0.26.1"
+
+
+def project_root():
+    # linked worktree に .env が無くても、元のリポジトリの .git は共通。
+    git = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                         capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
+    if not git.returncode:
+        common = Path(git.stdout.strip()).resolve()
+        for project in PROJECTS:
+            root = Path.home().resolve() / "medurance" / project
+            if common == root / ".git":
+                return root
+    sys.exit("backlog-mcp: 対象外の作業場所です。許可された3案件のリポジトリかworktreeで起動してください。")
+
+
+def credentials(root):
+    values = {}
+    try:
+        with (root / ".env").open(encoding="utf-8-sig") as src:
+            for line in src:
+                match = re.match(r"^\s*(?:export\s+)?(BACKLOG_DOMAIN|BACKLOG_API_KEY)\s*=(.*)", line)
+                if match:
+                    parts = shlex.split(match[2], comments=True)
+                    if len(parts) != 1 or not parts[0].strip() or "\0" in parts[0]:
+                        raise ValueError
+                    values[match[1]] = parts[0]
+    except (OSError, ValueError):
+        sys.exit("backlog-mcp: 案件ルートの.envを読めないか、Backlogの設定が不正です。")
+    if len(values) != 2:
+        sys.exit("backlog-mcp: 案件ルートの.envにBACKLOG_DOMAINとBACKLOG_API_KEYが必要です。")
+    return values
+
+
+def main():
+    env = credentials(project_root())
+    # 案件の .npmrc・node_modules・他の .env を npx やサーバーに読ませない。
+    os.chdir("/")
+    env.update(HOME=str(Path.home()), PATH=os.environ["PATH"], LOG_LEVEL="silent", npm_config_logs_max="0")
+    if not shutil.which("npx"):
+        sys.exit("backlog-mcp: npxが見つかりません。")
+    # MCP の通信は標準入出力。子プロセスの診断に認証情報が含まれても Orca のログへ流さない。
+    with open(os.devnull, "w") as sink:
+        os.dup2(sink.fileno(), 2)
+    os.execvpe("npx", ["npx", "--yes", "--ignore-scripts", PACKAGE], env)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError):
+        sys.exit("backlog-mcp: 起動に失敗しました。git・node・npxを確認してください。")
