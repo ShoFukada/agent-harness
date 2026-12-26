@@ -52,11 +52,12 @@ export function createApi(ctx: ApiCtx): Api {
 
   async function open(b: Record<string, unknown>, web: boolean): Promise<OpenResult> {
     const { active, path } = await ctx.active()
+    if (b.at && active !== b.at) return { opened: false, reason: '作業場所が切り替わりました' }
     if (web && !str(b.url)) return { opened: false, reason: 'http と https の URL だけ開きます' }
     const ws = knownWs(b.root ?? (web ? path : undefined))
     const row = rowOf(ws.root)
     return openTarget({
-      ws, orca, rows: ctx.snap().ps, active: active && rowOf(active)?.path, window: true, pagesDir: opts.pagesDir,
+      ws, orca, dir: opts.dir, rows: ctx.snap().ps, active: active && rowOf(active)?.path, window: true, pagesDir: opts.pagesDir,
       roots: async () => row ? descendants(ctx.snap().ps, row).map((r) => r.path) : [ws.root],
       editor: orca.openFile
     }, { root: ws.root, cardId: str(b.cardId), external: b.external === true, ...(web ? { url: str(b.url) } : { path: str(b.path) }) })

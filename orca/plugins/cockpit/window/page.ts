@@ -3,11 +3,13 @@ import { mount } from '../src/controller.ts'
 import type { WindowView } from '../src/protocol.ts'
 
 const token = document.querySelector<HTMLMetaElement>('meta[name="cockpit-token"]')!.content
+const at = new URLSearchParams(location.search).get('at')
+const scope = at === null ? '' : 'at=' + encodeURIComponent(at)
 let lost = false
 let last: WindowView | undefined
 
 async function post<T>(url: string, body: unknown): Promise<T> {
-  const r = await fetch(url, {
+  const r = await fetch(scope ? url + '?' + scope : url, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-cockpit-token': token },
     body: JSON.stringify(body)
@@ -33,10 +35,24 @@ const ctl = mount({
   askDecide: (root, ask, answer, how) => post('/api/askdecide', { root, ask, answer, ...how }),
   askTab: (root, ask) => post('/api/asktab', { root, ask }),
   answer: (input) => post('/api/answer', input)
-}, { window: true })
+}, scope ? { panel: true } : { window: true })
+
+const notice = document.createElement('div')
+document.body.append(notice)
+function width() {
+  if (scope && !document.hidden) void post('/api/width', { width: innerWidth }).catch(() => {})
+}
+if (scope) addEventListener('resize', width)
 
 function show(): void {
   if (!last) return
+  if (scope) {
+    const missing = !last.boards.length
+    const app = notice.previousElementSibling as HTMLElement
+    app.hidden = missing
+    notice.textContent = missing ? last.errors.join('。') : ''
+    if (missing) return
+  }
   ctl.receive({ views: last.boards, focused: last.focused, unseen: last.unseen, live: last.live, errors: [...last.errors, ...(lost ? ['常駐のプロセスに繋がりません'] : [])] })
   ctl.draw()
 }
@@ -44,7 +60,12 @@ function show(): void {
 let es: EventSource | undefined
 function connect(): void {
   es?.close()
-  es = new EventSource(`/events?token=${encodeURIComponent(token)}`)
+  es = new EventSource(`/events?token=${encodeURIComponent(token)}&${scope}`)
+  if (scope) {
+    width()
+    es.addEventListener('measure', width)
+    es.onopen = width
+  }
   es.onmessage = (e) => {
     last = JSON.parse(e.data) as WindowView
     lost = false

@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { markdown } from '../src/markdown.ts'
 import type { OpenInput, OpenResult } from '../src/protocol.ts'
-import { splitLine } from '../src/store.ts'
+import { splitLine, writeAtomic } from '../src/store.ts'
 import { adminLink, esc } from '../src/view.ts'
 import type { Ws } from './boards.ts'
 import { localPage } from './local-page.ts'
@@ -26,6 +26,7 @@ type Context = {
   editor: Orca['openFile']
   pagesDir?: string
   window?: boolean
+  dir?: string
 }
 
 const failed = (reason: string): OpenResult => ({ opened: false, reason })
@@ -68,12 +69,27 @@ table{border-collapse:collapse}th,td{border:1px solid #cad2dc;padding:.4em .7em}
   return dest
 }
 
+export async function arrangeEnabled(dir: string): Promise<boolean> {
+  try { return JSON.parse(await fs.readFile(path.join(dir, 'arrange.json'), 'utf8'))?.enabled === true }
+  catch { return false }
+}
+
+// パネルと窓は別プロセス。枠を作るのは常駐側だけにし、明示的に開いたページを次の巡回に渡す。
+export async function requestedPage(dir: string, root: string) {
+  const file = path.join(dir, 'open-page.json')
+  try {
+    const p = JSON.parse(await fs.readFile(file, 'utf8'))
+    if (p.root === root && typeof p.id === 'string' && Date.now() - p.at < 30_000) return { file, id: p.id as string }
+  } catch {}
+}
+
 async function tab(c: Context, url: string, profile: string | undefined, light: boolean): Promise<OpenResult> {
   if (!c.active) return failed('前面の作業場所を確認できませんでした')
   const run = (...args: string[]) => c.orca.browser([...args, '--worktree', `path:${c.active}`])
-  const list = await run('tab', 'list').catch(() => undefined)
+  const arrange = c.dir && await arrangeEnabled(c.dir)
+  const list = arrange ? { tabs: [] } : await run('tab', 'list').catch(() => undefined)
   if (!Array.isArray(list?.tabs)) return failed('ブラウザのタブを確認できませんでした')
-  const existing = list.tabs.some((t) => !t.openerBrowserPageId && !t.browserPageId?.startsWith('popup-'))
+  const existing = arrange || list.tabs.some((t) => !t.openerBrowserPageId && !t.browserPageId?.startsWith('popup-'))
   // 既存枠では作成時に --focus を渡すとチャット側に入り、--split だと右にもう一枠できる。
   // 手元の資料は空のページを明るくしてから開く。開いたあとに変えると、読み込みの時に配色を読むページが暗いまま残る。
   const created = await run('tab', 'create', '--url', light ? 'about:blank' : url, ...(profile ? ['--profile', profile] : []),
@@ -88,6 +104,7 @@ async function tab(c: Context, url: string, profile: string | undefined, light: 
     catch { return failed('タブを作りましたが、ページを開けませんでした') }
   }
   try {
+    if (arrange && c.dir) await writeAtomic(path.join(c.dir, 'open-page.json'), JSON.stringify({ root: c.active, id, at: Date.now() }))
     if (existing) await run('tab', 'switch', '--page', id, '--focus')
     if (c.window) await c.orca.reveal?.()
   } catch {

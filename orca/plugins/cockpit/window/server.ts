@@ -1,7 +1,7 @@
 // 操縦席の窓の常駐のプロセス。127.0.0.1 だけで待ち受けてページを配り、focus.json（パネルの worker が書く）と、
 // 操縦席のあるワークスペースの .orca/ を見張って、変わったらページに SSE で送る。launchd が起動する（configuration.nix）。
 import { execFile } from 'node:child_process'
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { promises as fsp, watch, type FSWatcher } from 'node:fs'
 import http from 'node:http'
 import { stripTypeScriptTypes } from 'node:module'
@@ -10,8 +10,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { clipDraft } from '../src/clip.ts'
 import type { draftLinter } from '../src/lint.ts'
+import { related } from '../src/delivery.ts'
+import { workspaceStreams } from './orca-state.ts'
 import { recordFirstSeen, recordTaskSeen } from '../src/store.ts'
 import { orcaCli, type Orca } from './orca-cli.ts'
+import { arranger } from './arrange.ts'
 import { createApi } from './api.ts'
 import { HttpError } from './actions.ts'
 import { createBoards, type Ws } from './boards.ts'
@@ -99,7 +102,20 @@ export function createServer(opts: Options) {
   /** stallwatch が書く alerts.json の、Orca の監督の外で止まったもの。 */
   let alerts: string[] = []
   let focus: Focus = {}
-  const clients = new Set<http.ServerResponse>()
+  const clients = new Map<http.ServerResponse, string | null>()
+  let arrangement: ReturnType<typeof setInterval> | undefined
+  let warning = ''
+  const arrange = arranger({
+    dir: opts.dir, port: () => port, browser: orca.browser,
+    measure(root) {
+      for (const [res, at] of clients) if (at === root) res.write('event: measure\ndata: {}\n\n')
+    },
+    warn(message) {
+      warning = message
+      if (message) console.error(message)
+      broadcast()
+    }
+  })
   let poll: ReturnType<typeof setInterval> | undefined
   let focusWatcher: FSWatcher | undefined
   let focusTimer: ReturnType<typeof setTimeout> | undefined
@@ -111,7 +127,10 @@ export function createServer(opts: Options) {
   const jsCache = new Map<string, { mtime: number; code: string }>()
   const sig = signals({ orca, dir: opts.dir, broadcast })
   const boards = createBoards({
-    ...opts, refreshed: broadcast, added: sig.soon,
+    ...opts, refreshed: () => {
+      broadcast()
+      if (!boards.snap.error) void arrange.prune(boards.snap.ps.map(r => r.path)).catch(() => console.error('タブの一覧を整理できません'))
+    }, added: sig.soon,
     changed: async (ws) => {
       await sig.auto(ws)
       broadcast()
@@ -123,15 +142,34 @@ export function createServer(opts: Options) {
     }
   })
   const { wss, reload, sync, cockpitView, knownWs, refreshOrca, liveTerminal, openedChat } = boards
-  const windowView = () => boards.windowView(focus.path, alerts)
+  const fixedRoot = (at: string) => {
+    if (!boards.snap.ps.some(r => r.path === at)) return
+    const root = boards.followRoot(at)
+    return root && wss.get(root)?.files.cockpit ? root : undefined
+  }
+  async function windowView(at: string | null) {
+    const errors = warning ? [warning] : []
+    if (at === null) return boards.windowView(focus.path, [...alerts, ...errors])
+    const root = fixedRoot(at)
+    if (!root) return { boards: [], unseen: [], live: 0, errors: ['この作業場所の操縦席が見つかりません', ...errors] }
+    const ws = knownWs(root)
+    const facts = related(ws.files.cockpit, ws.files.log, boards.facts(ws))
+    const v = await cockpitView(root, true)
+    const { ps, terms, ownerPaths } = boards.snap
+    const here = at !== root && v.cockpit ? workspaceStreams(v.cockpit, root, at, ps, terms, facts, ownerPaths.get(root)) : undefined
+    const worktreeName = here && (ps.find(row => row.path === at)?.displayName || path.basename(at))
+    return { focused: root, boards: [{ ...v, ...facts, here, worktreeName }], unseen: [], live: 0, errors }
+  }
   const asks = askTabs<Ws>({ orca, dir: opts.dir, workspaces: () => wss.values(), inQueue, reload, broadcast, stopped: () => stopped })
 
   function broadcast(): void {
     if (!clients.size) return
     clearTimeout(sendTimer)
     sendTimer = setTimeout(async () => {
-      const data = `data: ${JSON.stringify(await windowView())}\n\n`
-      for (const res of clients) res.write(data)
+      for (const at of new Set(clients.values())) {
+        const data = `data: ${JSON.stringify(await windowView(at))}\n\n`
+        for (const [res, target] of clients) if (target === at) res.write(data)
+      }
     }, 30)
   }
 
@@ -162,6 +200,7 @@ export function createServer(opts: Options) {
     let next: Focus = {}
     try {
       next = JSON.parse(await fsp.readFile(path.join(opts.dir, 'focus.json'), 'utf8'))
+      if (!next || typeof next !== 'object' || Array.isArray(next)) return {}
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`focus.json: ${(e as Error).message}`)
       return {}
@@ -193,12 +232,16 @@ export function createServer(opts: Options) {
   const tailnet = opts.tailnetHosts ?? []
   const hosts = () => [`127.0.0.1:${port}`, `localhost:${port}`, ...tailnet]
   const origins = () => [`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...tailnet.map((h) => `https://${h}`)]
-  const tokenOk = (got: unknown) =>
-    typeof got === 'string' && got.length === token.length && timingSafeEqual(Buffer.from(got), Buffer.from(token))
+  // at を外したり差し替えたりしても、固定ページのトークンでほかの案件を操作できない。
+  const pageToken = (at: string | null) => at === null ? token : createHmac('sha256', token).update(at).digest('base64url')
+  const tokenOk = (got: unknown, at: string | null) => {
+    const expected = pageToken(at)
+    return typeof got === 'string' && Buffer.byteLength(got) === expected.length && timingSafeEqual(Buffer.from(got), Buffer.from(expected))
+  }
 
-  function page(): string {
+  function page(at: string | null): string {
     return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="cockpit-token" content="${token}"><title>操縦席</title></head><body><script type="module" src="/window/page.ts"></script></body></html>`
+<meta name="cockpit-token" content="${pageToken(at)}"><title>操縦席</title></head><body><script type="module" src="/window/page.ts"></script></body></html>`
   }
 
   async function js(rel: string): Promise<string> {
@@ -238,6 +281,7 @@ export function createServer(opts: Options) {
         if (!boards.refreshing && boards.snap.at === at) {
           boards.replacePs(rows)
           await sync(rows)
+          await arrange.prune(rows.map(r => r.path))
         }
       }
       if (stopped) return
@@ -265,21 +309,22 @@ export function createServer(opts: Options) {
     if (!hosts().includes(req.headers.host ?? '')) return json(403, { error: 'host が違います' })
     const url = new URL(req.url ?? '/', `http://${req.headers.host}`)
 
+    const at = url.searchParams.get('at')
     if (req.method === 'GET') {
-      if (url.pathname === '/') return reply(200, 'text/html; charset=utf-8', page())
+      if (url.pathname === '/') return reply(200, 'text/html; charset=utf-8', page(at))
       if (url.pathname === '/favicon.ico') return reply(204, 'image/x-icon', '')
       const rel = url.pathname.slice(1)
       if (SERVED.has(rel)) return reply(200, 'text/javascript; charset=utf-8', await js(rel))
       if (url.pathname === '/events') {
-        if (!tokenOk(url.searchParams.get('token'))) return json(403, { error: 'トークンが違います' })
+        if (!tokenOk(url.searchParams.get('token'), at)) return json(403, { error: 'トークンが違います' })
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
         req.socket.setTimeout(0)
-        clients.add(res)
+        clients.set(res, at)
         req.on('close', () => {
           clients.delete(res)
           if (!clients.size) stopPolling()
         })
-        res.write(`data: ${JSON.stringify(await windowView())}\n\n`)
+        res.write(`data: ${JSON.stringify(await windowView(at))}\n\n`)
         startPolling()
         return
       }
@@ -287,12 +332,34 @@ export function createServer(opts: Options) {
     }
 
     const name = url.pathname.startsWith('/api/') ? url.pathname.slice(5) : ''
-    if (req.method !== 'POST' || !Object.hasOwn(api, name)) return json(404, { error: 'ありません' })
+    if (req.method !== 'POST' || (!Object.hasOwn(api, name) && !(at !== null && name === 'width'))) return json(404, { error: 'ありません' })
     if (!origins().includes(req.headers.origin ?? '')) return json(403, { error: 'origin が違います' })
-    if (!tokenOk(req.headers['x-cockpit-token'])) return json(403, { error: 'トークンが違います' })
+    if (!tokenOk(req.headers['x-cockpit-token'], at)) return json(403, { error: 'トークンが違います' })
     if (!String(req.headers['content-type']).startsWith('application/json')) return json(415, { error: 'JSON で送ってください' })
     try {
-      return json(200, await api[name]!(await body(req)))
+      const b = await body(req)
+      if (at !== null) {
+        if (name === 'width') {
+          if (typeof b.width === 'number') arrange.width(at, b.width)
+          return json(200, {})
+        }
+        const root = fixedRoot(at)
+        const deny = () => json(403, { error: 'この操縦席の案件ではありません' })
+        if (!root) return deny()
+        if (name === 'focus') {
+          const ws = knownWs(root)
+          if (b.worktree && (typeof b.worktree !== 'string' || fixedRoot(b.worktree) !== root)) return deny()
+          if (b.terminalId && b.terminalId !== ws.files.cockpit?.main?.terminal &&
+            !ws.files.cockpit?.owners?.some(owner => owner.terminal === b.terminalId) &&
+            !boards.facts(ws).workers.some(w => w.terminalId === b.terminalId)) return deny()
+        } else if (name !== 'clip' && name !== 'polish' && b.root !== root) return deny()
+        if (name === 'open' || name === 'openurl') {
+          const { cockpit, archive } = knownWs(root).files
+          if (b.cardId && ![...cockpit!.cards, ...archive].some(c => c.id === b.cardId)) return deny()
+          b.at = at
+        }
+      } else delete b.at
+      return json(200, await api[name]!(b))
     } catch (e) {
       const err = e as Error & { code?: string; status?: number }
       const status = err instanceof HttpError ? err.status : err.code === 'conflict' ? 409 : err.code === 'invalid_params' ? 400 : err instanceof SyntaxError ? 400 : 500
@@ -325,6 +392,7 @@ export function createServer(opts: Options) {
       await readAlerts()
       await new Promise<void>((resolve) => server.listen(opts.port, opts.host ?? '127.0.0.1', resolve))
       port = (server.address() as { port: number }).port
+      arrangement = setInterval(() => void arrange.tick(), 1000)
       askSweep = setInterval(() => void sweepTick().catch((e) => console.error(`質問のタブ: ${(e as Error).message}`)), POLL_MS)
       return port
     },
@@ -333,13 +401,15 @@ export function createServer(opts: Options) {
     async close(): Promise<void> {
       stopped = true
       clearInterval(askSweep)
+      clearInterval(arrangement)
+      await arrange.stop()
       // 回っている回の sync が作った見張りも、下で閉じる。
       await ticking?.catch(() => undefined)
       stopPolling()
       focusWatcher?.close()
       for (const t of [focusTimer, sendTimer, refreshTimer]) clearTimeout(t)
       boards.close()
-      for (const res of clients) res.end()
+      for (const res of clients.keys()) res.end()
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
   }

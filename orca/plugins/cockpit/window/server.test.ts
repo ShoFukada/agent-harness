@@ -1768,3 +1768,34 @@ test('窓の配信と操作の返事は同じ案件の中身を返し、追記�
   assert.deepEqual(board(next, b), board(first, b))
   assert.deepEqual(await post('op', { ...op, root: child }), { status: 409, body: { error: '表示中のワークスペースが変わりました。もう一度押してください' } })
 })
+
+test('固定ページは子の案件だけを配り、前面が変わっても他案件への操作を断る', async () => {
+  const { a, b, child, rows } = workspaces()
+  const { port, origin, setFocus, post } = await start(rows, a)
+  const query = '?at=' + encodeURIComponent(child)
+  const html = await (await fetch(origin + '/' + query)).text()
+  const token = html.match(/name="cockpit-token" content="([^"]+)"/)![1]!
+  const stream = listen(port, token + '&' + query.slice(1))
+  const view = await stream.until(v => !!board(v, a))
+  assert.deepEqual(view.boards.map(v => v.root), [a])
+  setFocus(b)
+  const headers = { 'x-cockpit-token': token }
+  assert.equal((await post('op' + query, { root: b, item_id: 'r5' }, headers)).status, 403)
+  assert.equal((await post('op', { root: b, item_id: 'r5' }, headers)).status, 403)
+  assert.equal((await post('op' + query, { root: a, item_id: 'r5', item_rev: 1, type: 'accept' }, headers)).status, 200)
+  await stream.until(v => v.focused === a && !!board(v, a)?.log.ops.length)
+  assert.ok(stream.got.every(v => !board(v, b)))
+})
+
+test('未知の作業場所の固定ページは理由だけを返し、案件を操作できない', async () => {
+  const { a, rows } = workspaces()
+  const { port, origin, post } = await start(rows, a)
+  const query = '?at=' + encodeURIComponent(path.join(a, 'unknown'))
+  const html = await (await fetch(origin + '/' + query)).text()
+  const token = html.match(/name="cockpit-token" content="([^"]+)"/)![1]!
+  const stream = listen(port, token + '&' + query.slice(1))
+  const view = await stream.until(v => !!v.errors.length)
+  assert.deepEqual(view.boards, [])
+  assert.match(view.errors[0]!, /見つかりません/)
+  assert.equal((await post('op' + query, { root: a, item_id: 'r5' }, { 'x-cockpit-token': token })).status, 403)
+})

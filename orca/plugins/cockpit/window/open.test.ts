@@ -185,3 +185,15 @@ esac
     else process.env.ORCA_TAB_ID = old
   }
 })
+
+test('自動配置中は操縦席しかなくても分割せず、作ったページを常駐側に渡す', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'open-arrange-'))
+  writeFileSync(path.join(dir, 'arrange.json'), '{"enabled":true}')
+  const { c, calls } = setup(['seat'])
+  const result = await openTarget({ ...c, dir }, local)
+  assert.equal(result.opened, true)
+  assert.ok(!calls.flat().includes('--split'))
+  assert.equal(calls.at(-1)?.[1], 'switch')
+  const page = JSON.parse(readFileSync(path.join(dir, 'open-page.json'), 'utf8'))
+  assert.deepEqual([page.root, page.id], [root, 'new-1'])
+})
