@@ -86,7 +86,7 @@ def neon_home(real_home=None, root=None):
     home = os.path.join(root or workdir_root(), NEON_HOME)
     dst = os.path.join(home, ".gemini")
     os.makedirs(home, exist_ok=True)
-    # Neon は並行に呼ばれる（ja-review と consult など）。並べ直しを直列にしないと、片方の掃除がもう片方の作りかけの
+    # Neon は並行に呼ばれる（polish.py と consult など）。並べ直しを直列にしないと、片方の掃除がもう片方の作りかけの
     # symlink を消し、os.replace が落ちる
     with open(os.path.join(home, ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

@@ -37,12 +37,11 @@ Claude に hook を足せば agy でも同じものが動く。agy 専用の検�
   PreInvocation で systemMessage にして返す。道具の後には必ずモデルの呼び出しが来るので、書いた直後の検査の指摘も
   同じターンのうちに届く。前のターンのモデル向けの控えは新しい発言に持ち越さない。失敗した道具（error が空でない）には
   PostToolUse を呼ばない（Claude Code も失敗した道具には呼ばない）
-- Stop → Stop。agy の Stop には最後の返答が無いので、会話記録の最後の返答を last_assistant_message に入れる。差し戻した
-  （continue を返した）かを会話ごとに控え、次の Stop の stop_hook_active にする。そのターンに書き込めた write_file・edit_file
-  を turn_writes（{"tool_input": Claude の形の入力, "original": 書き込む前の本文}の一覧）にして渡す（ja-review.py が
-  transcript の代わりに読む。agy の会話記録は Claude の形でないため）。書き込む前の本文は PreToolUse で読んで控える
-  （無いと HEAD との差分で決まり、利用者が先に直した未 commit の行まで書き直しの対象になる）。Claude の Stop に当たる
-  終わり方（NO_TOOL_CALL）のときだけ呼ぶ
+- write_file・edit_file は PreToolUse で書き込む前の本文を控え、PostToolUse の tool_response.originalFile に渡す。
+  ja-review が HEAD との差分に頼ると、利用者が先に直した未 commit の行まで空白を詰めてしまうため
+- Stop → Stop。Claude の Stop に当たる終わり方（NO_TOOL_CALL）のときだけ呼ぶ。agy の Stop には最後の返答が無いので、
+  会話記録の最後の返答を last_assistant_message に入れる。差し戻した（continue を返した）かを会話ごとに控え、
+  次の Stop の stop_hook_active にする
 - 利用者向けの知らせ（systemMessage）は、モデルに見せない user_markdown にして次の PreInvocation で出す
 
 permission_mode は default を渡す。llm-call-guard は許可の画面が出ない mode では止める理由を変えるだけなので、どちらでも
@@ -663,10 +662,8 @@ def on_post_tool(inp):
     if call.get("name") in WRITE_TOOLS and payload["tool_input"].get("file_path"):
         state = load_state(conversation)
         before = (state.get("before") or {}).pop(str(inp.get("stepIdx", "")), None)
-        state["writes"] = (state.get("writes") or []) + [{"tool_input": payload["tool_input"], "original": before}]
         save_state(conversation, state)
         if before is not None:
-            # 書いた直後の hook（ja-review post）も、変えた行を前の本文から決められるように Claude の toolUseResult の形で渡す
             response = {"originalFile": before}
     o = run_event("PostToolUse", dict(payload, tool_response=response), target=payload["tool_name"])
     keep_for_later(conversation, o, model=True)
@@ -680,8 +677,7 @@ def on_stop(inp):
     base = common(inp, "Stop")
     state = load_state(conversation)
     o = run_event("Stop", dict(base, stop_hook_active=bool(state.get("continued")),
-                               last_assistant_message=last_reply(rows_of(base["transcript_path"])),
-                               turn_writes=state.get("writes") or []))
+                               last_assistant_message=last_reply(rows_of(base["transcript_path"]))))
     state = load_state(conversation)
     state["continued"] = bool(o["block"])
     save_state(conversation, state)

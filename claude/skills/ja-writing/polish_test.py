@@ -30,13 +30,13 @@ class Rules(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="ja-polish-test-")
         self.addCleanup(shutil.rmtree, self.dir, True)
-        self.addCleanup(setattr, polish._REVIEW, "RULES_MD", polish._REVIEW.RULES_MD)
+        self.addCleanup(setattr, polish.ja_rules, "RULES_MD", polish.ja_rules.RULES_MD)
 
     def use(self, text):
         path = os.path.join(self.dir, "SKILL.md")
         with io.open(path, "w", encoding="utf-8") as fh:
             fh.write(text)
-        polish._REVIEW.RULES_MD = path
+        polish.ja_rules.RULES_MD = path
 
     def test_prompt_carries_the_vocabulary_rules(self):
         prompt, problem = polish.build_prompt("本文")
@@ -97,7 +97,7 @@ class Rules(unittest.TestCase):
         self.assertNotIn("文の組み立て方:", prompt)
 
     def test_missing_file_is_reported(self):
-        polish._REVIEW.RULES_MD = os.path.join(self.dir, "nonexistent.md")
+        polish.ja_rules.RULES_MD = os.path.join(self.dir, "nonexistent.md")
         prompt, problem = polish.build_prompt("本文")
         self.assertIn("読めない", problem)
         self.assertNotIn("文の組み立て方:", prompt)
@@ -108,6 +108,65 @@ class Rules(unittest.TestCase):
             prompt, problem = polish.build_prompt("本文")
         self.assertIn("yomiyasu", problem)
         self.assertIn("文の組み立て方:", prompt)
+
+    def test_section_is_read_from_the_skill(self):
+        section = polish.ja_rules.rules()
+        self.assertIn("文の組み立て方", section)
+        self.assertNotIn("# 仕上げ", section)
+
+    def test_missing_rules_file_yields_no_rules(self):
+        polish.ja_rules.RULES_MD = "/nonexistent/SKILL.md"
+        self.assertEqual(polish.ja_rules.rules(), "")
+        self.assertNotIn("文の組み立て方", polish.ja_rules.prompt_rules()[0])
+
+
+class Audience(unittest.TestCase):
+    """顧客向けの印があれば口語を業務文書に直させ、社内の印なら語調を保たせ、印が無ければ本文から判断させる。"""
+
+    def test_frontmatter_marks_a_client_document(self):
+        prompt, _ = polish.build_prompt("---\ntitle: 提案\naudience: client\n---\n\nいちばん安い案です。")
+        self.assertIn("顧客・社外の読み手に渡す業務文書です", prompt)
+        self.assertNotIn("元の語調を保ち", prompt)
+
+    def test_html_meta_marks_a_client_document(self):
+        self.assertEqual(polish.ja_rules.audience('<title>報告</title>\n<meta name="audience" content="client">'), "client")
+
+    def test_deck_data_audience_marks_the_reader(self):
+        self.assertEqual(polish.ja_rules.audience('<div class="deck" data-audience="みなと商事株式会社さま向け">'), "client")
+        self.assertEqual(polish.ja_rules.audience('<div class="deck" data-audience="internal">'), "internal")
+
+    def test_internal_marker_keeps_the_tone(self):
+        prompt, _ = polish.build_prompt("<!-- audience: internal -->\nざっくり直しました。")
+        self.assertIn("元の語調を保ち", prompt)
+        self.assertNotIn("規則の「業務文書の語調」に従って", prompt)
+
+    def test_unmarked_text_is_judged_from_its_content(self):
+        prompt, _ = polish.build_prompt("株式会社〇〇 御中\n\nざっくり見積もりました。")
+        self.assertIn("読み手を本文から判断してください", prompt)
+
+    def test_audience_in_a_later_paragraph_is_not_a_marker(self):
+        self.assertIsNone(polish.ja_rules.audience("本文\n\naudience: client と書くと顧客向けになる"))
+
+    def test_meta_attributes_in_either_order(self):
+        self.assertEqual(polish.ja_rules.audience('<meta content="client" name="audience">'), "client")
+        self.assertEqual(polish.ja_rules.audience("<META NAME='audience' CONTENT='client' />"), "client")
+
+    def test_markers_in_code_or_quotes_are_examples(self):
+        for text in (
+            "# 手順書\n\n顧客向けには次の印を付ける。\n\n```html\n<!-- audience: client -->\n```\n",
+            "# 手順書\n\n印は `<meta name=\"audience\" content=\"client\">` と書く。\n",
+            "# 手順書\n\n> <!-- audience: client -->\n",
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(polish.ja_rules.audience(text))
+
+    def test_frontmatter_is_read_only_inside_the_first_block(self):
+        text = "---\ntitle: 手順\n---\n\n設定の例:\n\n---\naudience: client\n---\n\nちゃんと動く。\n"
+        self.assertIsNone(polish.ja_rules.audience(text))
+        self.assertEqual(polish.ja_rules.audience("---\ntitle: 提案\naudience: 'client'\n---\n本文\n"), "client")
+
+    def test_the_rules_carry_the_business_register(self):
+        self.assertIn("業務文書の語調", polish.ja_rules.rules())
 
 
 class Wrapping(unittest.TestCase):
@@ -245,8 +304,8 @@ class Output(Agy):
         self.assertFalse(os.path.exists(first[1]["cwd"]))
 
     def test_missing_rules_are_announced_but_do_not_stop_the_run(self):
-        self.addCleanup(setattr, polish._REVIEW, "RULES_MD", polish._REVIEW.RULES_MD)
-        polish._REVIEW.RULES_MD = "/nonexistent/SKILL.md"
+        self.addCleanup(setattr, polish.ja_rules, "RULES_MD", polish.ja_rules.RULES_MD)
+        polish.ja_rules.RULES_MD = "/nonexistent/SKILL.md"
         self.succeed("整えた本文")
         code, out, err = self.run_main([], stdin="元の本文")
         self.assertEqual((code, out), (0, "整えた本文\n"))

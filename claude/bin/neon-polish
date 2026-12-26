@@ -48,7 +48,7 @@ def main(argv):
     p.add_argument("file", help="仕上げる文章（/tmp/claude-<uid> の中）")
     p.add_argument("--diff", action="store_true", help="元テキストとの unified diff を出す")
     p.add_argument("--audience", choices=("client", "internal"))
-    p.add_argument("--doc-type", choices=polish._REVIEW.ja_yomiyasu.DOC_TYPES)
+    p.add_argument("--doc-type", choices=polish.ja_yomiyasu.DOC_TYPES)
     a = p.parse_args(argv[1:])
     try:
         text = read_file(a.file, limit=polish.MAX_CHARS * 4).decode("utf-8")  # UTF-8 は 1 字が最大 4 バイト

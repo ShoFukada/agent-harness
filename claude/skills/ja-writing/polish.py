@@ -7,8 +7,8 @@
   polish.py --audience client <file>   顧客・社外の業務文書として、口語を業務文書の語に直させる
   polish.py --doc-type proposal <file> 文書の種類（yomiyasu の 13 種類）の規則を足す
 
-規則は ja-review hook と同じものを渡す（同じディレクトリの SKILL.md の「書き方の規則」節と、
-yomiyasu の基本原則・文書の種類・顧客向けなら書き手と読み手）。読めない規則は stderr に断ってから外す。
+同じディレクトリの SKILL.md の「書き方の規則」節と、yomiyasu の基本原則・文書の種類に応じた規則を渡す。
+顧客向けなら書き手と読み手の規則も足す。読めない規則は stderr に断ってから外す。
 仕上げた後に yomiyasu_diff で許可・義務の言い方、文の種類、数値の変化と、原文に無い人や担当の追加を探し、
 見つかれば stderr に種類を出す（本文は出す。採るかは差分を見て決める）。
 
@@ -22,21 +22,23 @@ cwd は呼び出しごとの使い捨ての空ディレクトリにして projec
 
 import argparse
 import difflib
-import importlib.util
 import json
-import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "bin"))
+CLAUDE_DIR = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(CLAUDE_DIR / "hooks"))
+sys.path.insert(0, str(CLAUDE_DIR / "bin"))
 import agy_launch  # noqa: E402
+import ja_rules  # noqa: E402
+import ja_yomiyasu  # noqa: E402
 
 MODEL = "gemini-4-neon-high"
 PRINT_TIMEOUT = "4m"
 KILL_AFTER = 300
 MAX_CHARS = 200000
-HOOKS_DIR = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "hooks")
 
 FENCE_RE = re.compile(r"\A```[^\n]*\n(.*)\n```\Z", re.S)
 STRUCTURAL = ("#", "-", "*", ">", "|", "`", "+", "1.")
@@ -57,23 +59,11 @@ PROMPT = """あなたは日本語の仕上げ役です。渡された文章の�
 """
 
 
-def _load_review():
-    # 読み手の印と語調の指示は仕上げの hook と同じものを使う（2 か所で判定がずれないように）
-    path = os.path.join(HOOKS_DIR, "ja-review.py")
-    spec = importlib.util.spec_from_file_location("ja_review", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_REVIEW = _load_review()
-
-
 def build_prompt(text, audience=None, doc_type=None):
     """(agy に渡すプロンプト, 規則を同梱できなかった理由。すべて同梱できたら None)"""
-    aud = audience or _REVIEW.audience(text)
-    block, problems = _REVIEW.prompt_rules(aud, doc_type or _REVIEW.ja_yomiyasu.detect_doc_type(text))
-    return PROMPT % (_REVIEW.TONE[aud], block, text), "、".join(problems) or None
+    aud = audience or ja_rules.audience(text)
+    block, problems = ja_rules.prompt_rules(aud, doc_type or ja_yomiyasu.detect_doc_type(text))
+    return PROMPT % (ja_rules.TONE[aud], block, text), "、".join(problems) or None
 
 
 def parse_agy(returncode, output):
@@ -147,7 +137,7 @@ def main(argv):
     parser.add_argument("--model", default=MODEL, help="agy に渡すモデル（既定: %s）" % MODEL)
     parser.add_argument("--audience", choices=("client", "internal"),
                         help="読み手（client は顧客・社外の業務文書）。省略時は本文の印か中身で判断させる")
-    parser.add_argument("--doc-type", choices=_REVIEW.ja_yomiyasu.DOC_TYPES,
+    parser.add_argument("--doc-type", choices=ja_yomiyasu.DOC_TYPES,
                         help="文書の種類。省略時は本文の doc-type: の印かファイル名で決め、決まらなければ渡さない")
     args = parser.parse_args(argv)
 
@@ -174,7 +164,7 @@ def run(text, name, show_diff=False, audience=None, doc_type=None, model=MODEL):
                          % (len(text), MAX_CHARS))
         return 1
 
-    doc_type = doc_type or _REVIEW.ja_yomiyasu.detect_doc_type(text, name)
+    doc_type = doc_type or ja_yomiyasu.detect_doc_type(text, name)
     prompt, problem = build_prompt(text, audience, doc_type)
     if problem:
         sys.stderr.write("規則を同梱できなかった（%s）。読めた規則だけで仕上げる\n" % problem)
@@ -182,7 +172,7 @@ def run(text, name, show_diff=False, audience=None, doc_type=None, model=MODEL):
     if polished is None:
         sys.stderr.write("agy の呼び出しに失敗した（未実行・timeout・認証切れのいずれか）\n")
         return 1
-    risks = _REVIEW.ja_yomiyasu.meaning_risks(text, polished, doc_type)
+    risks = ja_yomiyasu.meaning_risks(text, polished, doc_type)
     if risks:
         sys.stderr.write("yomiyasu_diff が意味の変わる恐れを見つけた: %s。差分で確かめる\n"
                          % ", ".join(sorted(set(risks))))

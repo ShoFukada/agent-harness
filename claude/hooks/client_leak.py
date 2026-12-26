@@ -46,7 +46,7 @@ MAX_HITS = 3
 
 
 def deck_audience(html):
-    """deck の data-audience を client / internal に読み替える（ja-review の語調の判定もこれを使う）。無ければ None。"""
+    """deck の data-audience を client / internal に読み替える（polish.py の語調の判定もこれを使う）。無ければ None。"""
     for tag in DATA_AUDIENCE_TAG_RE.findall(html):
         attrs = {k.lower(): v for k, v in ATTR_RE.findall(tag)}
         value = attrs.get("data-audience", "").strip()

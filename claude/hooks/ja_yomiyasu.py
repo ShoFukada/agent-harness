@@ -41,8 +41,8 @@ DOC_TYPE_RE = re.compile(
     r"|<!--\s*doc-type:\s*([a-z]+)\s*-->")
 # 16 文書で 89 件のうち、箇条書きの比率・ラベルの行のコロン・太字の数で 4 割を占め、業務文書では普通の書き方なので出さない
 LINT_SKIP = {"excess_list", "trailing_colon", "excess_bold", "bold_label_list"}
-# 書き直しを捨てる意味の変化。否定は「無い→ない」も変化と数えるので使わない（否定の数は ja-review の safe() が見る）
-REJECT_KINDS = {"modality", "sentence_type", "number"}
+# polish.py で知らせる意味の変化。否定は「無い→ない」も変化と数えるので使わない
+RISK_KINDS = {"modality", "sentence_type", "number"}
 TOOL_TIMEOUT = 20
 HTML_RE = re.compile(r"<(?:!doctype|html|body|p|div|section|article|table|li)\b", re.I)
 
@@ -169,7 +169,7 @@ def lint(text, timeout=None):
 
 
 def meaning_risks(original, rewritten, doc_type=None, timeout=None):
-    """書き直しを捨てる理由になる意味の変化の種類。動かせなければ None（判定しない）。"""
+    """仕上げの前後で意味が変わった恐れのある箇所の種類。動かせなければ None（判定しない）。"""
     if not os.path.isfile(os.path.join(root(), "scripts", "yomiyasu_diff.py")):
         return None
     if HTML_RE.search(original or ""):
@@ -185,7 +185,7 @@ def meaning_risks(original, rewritten, doc_type=None, timeout=None):
             found = _run("yomiyasu_diff.py", args + ["before.md", "after.md"], None, workdir, timeout)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-    kinds = [r.get("kind") for r in found.get("meaning_risks", []) if r.get("kind") in REJECT_KINDS]
+    kinds = [r.get("kind") for r in found.get("meaning_risks", []) if r.get("kind") in RISK_KINDS]
     if found.get("added_actors"):
         kinds.append("added_actors")
     return kinds

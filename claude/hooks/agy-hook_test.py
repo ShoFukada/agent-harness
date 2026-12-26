@@ -422,20 +422,16 @@ class Prompts(Base):
 
 
 class Writes(Base):
-    """PostToolUse の指摘は次のモデルの呼び出しで返し、書き込めたファイルは Stop に渡す（H3）。"""
+    """書き込み前の本文を PostToolUse に渡し、指摘は次のモデルの呼び出しで返す。"""
 
     def setUp(self):
         Base.setUp(self)
         self.settings({"PreToolUse": [group("pre")],
                        "PostToolUse": [group("post", matcher="Write|Edit|MultiEdit"), group("anytool")],
-                       "Stop": [group("stop")], "UserPromptSubmit": [group("prompt")]})
+                       "UserPromptSubmit": [group("prompt")]})
         self.run_hook("PreInvocation", self.recorded("pre-invocation-0.json"))
 
-    def stop_input(self):
-        self.run_hook("Stop", self.recorded("stop.json"))
-        return self.calls("stop")[-1]["input"]
-
-    def test_successful_writes_and_edits_reach_stop_in_claude_form(self):
+    def test_successful_writes_and_edits_reach_post_in_claude_form(self):
         write = self.recorded("post-write_file.json")
         edit = self.recorded("post-edit_file-multiline.json")
         self.assertEqual(self.run_hook("PostToolUse", write), {})
@@ -443,13 +439,14 @@ class Writes(Base):
         self.run_hook("PostToolUse", self.recorded("post-run_command-exit127.json"))
         failed = self.recorded("post-edit_file-multiline.json", error="target not found")
         self.run_hook("PostToolUse", failed)
-        writes = self.stop_input()["turn_writes"]
-        self.assertEqual([w["tool_input"]["file_path"] for w in writes],
+        posts = [c["input"] for c in self.calls("post")]
+        self.assertEqual([p["tool_name"] for p in posts], ["Write", "Edit"])
+        self.assertEqual([p["tool_input"]["file_path"] for p in posts],
                          [write["toolCall"]["args"]["Path"], edit["toolCall"]["args"]["Path"]])
-        self.assertEqual(writes[0]["tool_input"]["content"], "abc")
-        self.assertEqual(writes[1]["tool_input"]["new_string"], "L1\nLINE-TWO\nL3")
-        self.assertEqual([w["original"] for w in writes], [None, None], "PreToolUse を通っていない書き込みは前の本文が分からない")
-        self.assertEqual([c["input"]["tool_name"] for c in self.calls("post")], ["Write", "Edit"])
+        self.assertEqual(posts[0]["tool_input"]["content"], "abc")
+        self.assertEqual(posts[1]["tool_input"]["new_string"], "L1\nLINE-TWO\nL3")
+        self.assertEqual([p["tool_response"].get("originalFile") for p in posts], [None, None],
+                         "PreToolUse を通っていない書き込みは前の本文が分からない")
         self.assertEqual(len(self.calls("anytool")), 3, "失敗した道具には PostToolUse を呼ばない（exit 127 でも error は空）")
 
     def test_the_text_before_each_write_is_read_at_pre_tool_use(self):
@@ -465,9 +462,6 @@ class Writes(Base):
             with open(pre["toolCall"]["args"]["Path"], "w", encoding="utf-8") as f:
                 f.write("agy が書いた本文\n")
             self.run_hook("PostToolUse", dict(pre, error=""))
-        writes = self.stop_input()["turn_writes"]
-        self.assertEqual([(w["tool_input"]["file_path"], w["original"]) for w in writes],
-                         [(target, "利用者が直した本文\n"), (os.path.join(self.work, "new.md"), "")])
         self.assertEqual([c["input"]["tool_response"] for c in self.calls("post")],
                          [{"originalFile": "利用者が直した本文\n"}, {"originalFile": ""}])
 
@@ -499,14 +493,6 @@ class Writes(Base):
         out = self.run_hook("PreInvocation", self.recorded("pre-invocation-0.json", initialNumSteps=7))
         self.assertEqual(out, {"injectSteps": [
             {"systemMessage": {"systemMessage": "", "metadata": {"user_markdown": "利用者向け"}}}]})
-
-    def test_a_new_prompt_starts_a_new_list(self):
-        self.run_hook("PostToolUse", self.recorded("post-write_file.json"))
-        with open(os.path.join(DATA, "transcript-rec.jsonl"), encoding="utf-8") as f:
-            again = dict(json.loads(f.readline()), step_index=6)
-        self.use_transcript("transcript-rec.jsonl", [again])
-        self.run_hook("PreInvocation", self.recorded("pre-invocation-0.json", initialNumSteps=7))
-        self.assertEqual(self.stop_input()["turn_writes"], [])
 
 
 class Stops(Base):
@@ -549,11 +535,12 @@ class Stops(Base):
         self.assertEqual(self.calls("stop"), [])
 
     def test_a_stop_notice_is_shown_to_the_user_next_time(self):
-        self.reply("stop", {"systemMessage": "ja-review: 1 ファイルを書き直した"})
+        notice = "利用者向けの知らせ"
+        self.reply("stop", {"systemMessage": notice})
         self.assertEqual(self.run_hook("Stop", self.recorded("stop.json")), {"decision": ""})
         out = self.run_hook("PreInvocation", self.recorded("pre-invocation-1.json"))
         self.assertEqual(out["injectSteps"][-1],
-                         {"systemMessage": {"systemMessage": "", "metadata": {"user_markdown": "ja-review: 1 ファイルを書き直した"}}})
+                         {"systemMessage": {"systemMessage": "", "metadata": {"user_markdown": notice}}})
 
 
 class SyncSkills(Base):
