@@ -18,7 +18,7 @@
 | 見直していないタスク | `affected_tasks` | タスクの完了条件を直すか判断のカードに載せ、`reviewed_for` に判断の id を足す |
 | 反映していないカードの相談の返し | `unreflected_returns` | references/consult.md「カードの相談」の手順で、同じ return_id が記録と帳簿に無いかを確かめてから反映する |
 | 帳簿の直し | `periodic-reminder.sh` の `LEDGER_FIXES` | references/schema.md で検査の名前を引き、その欄の行のとおりに直す |
-| プラグインの古い写し（「orca plugin update」を含む行） | `plugin` | メインが `orca plugin update local.cockpit` を打つ。権限が増えて `approval_required` になったら、承認を深田に頼む許可のカードを出す |
+| プラグインの古い写し（「orca plugin update」を含む行） | `plugin` | メインが `orca plugin update local.cockpit` を打つ。「symlink not allowed in plugin content」で断られたら、プラグインのフォルダの中の `node_modules` を消す（テストの依存は `orca/` に入れる）。権限が増えて `approval_required` になったら、承認を深田に頼む許可のカードを出す |
 | プラグインの承認待ち・止まり（それ以外の `plugin` の行） | `plugin` | 深田に Orca で操縦席のプラグインを承認してもらう許可のカードを出す（開発用の読み込みが残っているなら、先に `orca plugin dev unload <dir>` で外す。外すと本物の承認も外れるので、そのあとに頼む）。承認するかは深田が選ぶ |
 | 【見張り】止まっているもの | stallwatch の `alerts.json` | 原因を確かめて直す。深田にしか直せないもの（ログイン・承認）は、許可か判断のカードにして窓に出す |
 | ワークスペースの root に push していない commit・変更がある（一任あり） | `push_check`・`push_delegated` | 深田の変更も含めて中身を確かめ、窓口が commit・push して報告する。許可のカードは出さない |

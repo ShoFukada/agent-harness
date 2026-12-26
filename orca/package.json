@@ -1,0 +1,8 @@
+{
+  "name": "orca-plugin-tests",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "happy-dom": "^21.0.4"
+  }
+}

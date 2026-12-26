@@ -290,7 +290,7 @@ bin/cockpit-write init <root> < cockpit.json      # 操縦席を初めて作る�
 | `src/style.ts` | CSS（明暗のトークン、container query で 1440・760 未満・520 未満を切り替える） |
 | `src/controller.ts` | クリックやキーボード入力を操作につなぐ。パネルと窓のページが共有する。画面の組み立てとイベントの結線だけを持つ |
 | `src/controller-*.ts` | 操作の中身。`-acts`（票の返答のボタンの表）・`-nav`（選ぶ・タブ・移る）・`-asks`（窓から質問する）・`-tidy`（整理・棚卸し）・`-copy`（送る文面のコピー）・`-ctx`（共有する文脈 `Ctx`）。窓で使うので `window/server.ts` の `SERVED` にも載せる |
-| `src/controller.test.ts` | 偽のDOM（happy-dom、`pnpm install` で入る）で窓とパネルを押し、送る操作・選ぶ行・知らせを確かめる |
+| `src/controller.test.ts` | 偽のDOM（happy-dom、`orca/` で `pnpm install` すると入る）で窓とパネルを押し、送る操作・選ぶ行・知らせを確かめる |
 | `src/worker.ts` | 全案件の変更をパネルに知らせ、前面の案件の下の帯を更新し、前面が変わるたびに `focus.json` を書く |
 | `src/panel.ts`・`src/feed.ts` | パネルが前面の案件だけを取り寄せる。読み込みの途中で案件が変わったら古い返事を使わない |
 | `src/delivery.ts` | 案件の集計、送る中身の絞り込みと Orca の返事の上限の検査 |
@@ -408,14 +408,15 @@ IBM Plex Sans JP（Mac に入れておく）を第一に、無ければヒラギ
 ### 開発
 
 ```sh
-pnpm install                # テストが使う偽の DOM（happy-dom）を入れる
+(cd ../.. && pnpm install)  # テストが使う偽の DOM（happy-dom）を orca/node_modules に入れる
 orca plugin test .          # model・write・state・view・worker と、窓の常駐のプロセスのテスト
 orca plugin check . && orca plugin validate .
 COCKPIT_PORT=47299 node --disable-warning=ExperimentalWarning fixtures/demo.ts $TMPDIR/ckdemo   # 架空の 4 案件で窓を手元で動かす
 node window/state.ts <ワークスペースの root>   # hook と窓口が読む判定済みの状態
 ```
 
-- `orca plugin dev load .` は本物の `local.cockpit` を置き換える。worktree で触るときは、上のテストと別のポートの窓で確かめ、読み込んだら報告の前に `orca plugin dev unload <dir>` で外す
+- テストの依存は `orca/package.json` に足す。このフォルダの中に `node_modules` があると、`orca plugin install`・`update` が「symlink not allowed in plugin content」で断る
+- `orca plugin dev load .` は本物の `local.cockpit` を置き換える。worktree で触るときは、上のテストと別のポートの窓で確かめ、読み込んだら報告の前に `orca plugin dev unload <dir>` で外す。外すと本物の承認も外れるので、深田の承認が 1 回要る
 - `local.cockpit` が承認待ち・止まっている・開発用に置き換わっているときは、窓の上の帯に理由を出す（`window/orca-state.ts` の `pluginProblem`）
 - HTML パネルは `orca plugin shot --act` で操作できないので、操作の流れは窓のページ（同じ controller）をブラウザで確かめる
 - worker と窓の常駐プロセスのテストは `fs.watch` を使う。ファイルの見張りを止める sandbox の中では EMFILE で落ちるので、sandbox の外で回す

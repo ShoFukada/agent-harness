@@ -253,7 +253,7 @@ Claude Codeの `~/.claude/` に張る道具です。並びは `~/.claude/` と�
 ## テスト
 
 ```sh
-(cd orca/plugins/cockpit && pnpm install && orca plugin test .)
+(cd orca && pnpm install && cd plugins/cockpit && orca plugin test .)
 python3 bin/orca_launch_test.py
 python3 bin/stallwatch_test.py
 python3 bin/worktree_files_test.py
