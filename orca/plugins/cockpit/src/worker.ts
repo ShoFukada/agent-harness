@@ -223,17 +223,6 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
   }
   const ensure = () => ready ?? focus(orca.host.call('workspace.readContext').then((ctx) => ctx?.workspaceId))
 
-  // 作業場所やエージェントが変わらない間も、前面を確認できた時刻を残す。
-  const heartbeat = setInterval(async () => {
-    try {
-      const before = ready
-      const ctx = await orca.host.call('workspace.readContext')
-      if (disposed || before !== ready) return
-      if (!ready || ctx?.workspaceId !== workspaceId) await focus(ctx?.workspaceId)
-      else await writeFocus()
-    } catch { /* 確認できない間は古い時刻を更新しない */ }
-  }, 30_000)
-
   orca.events.on('workspace.changed', async ({ context }) => {
     await focus(context?.workspaceId)
     announce(undefined, true)
@@ -350,7 +339,7 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
     await ensure()
     const ws = boards.knownWs(input.root)
     return openTarget({
-      ws, active, dir: cockpitDir(), rows: worktrees, orca: source(signal),
+      ws, active, rows: worktrees, orca: source(signal),
       async roots(file) {
         // 絶対パスなら同じプロジェクトの担当の worktree も許す。
         const roots = [ws.root]
@@ -418,7 +407,6 @@ export function startWorker(orca: OrcaWorkerApi, source: (signal?: AbortSignal) 
 
   return () => {
     disposed = true
-    clearInterval(heartbeat)
     clearTimeout(timer)
     clearTimeout(coworkTimer)
     boards.close()

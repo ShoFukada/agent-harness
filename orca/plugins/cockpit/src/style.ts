@@ -38,6 +38,7 @@ body { margin:0; }
 .ck .project button:disabled { color:var(--ink3); }
 .ck .place, .ck .live-info, .ck .live-line b { font-size:var(--fs-xs); color:var(--ink2); }
 .ck .project-link { width:100%; border:0; border-bottom:1px solid var(--rule2); background:none; padding:8px 0; text-align:left; }
+.ck .project-link span + span { max-width:70%; overflow-wrap:anywhere; white-space:normal; }
 .ck .project-link:hover { background:var(--sunk); }
 .ck .section-title { display:flex; justify-content:space-between; gap:8px; align-items:baseline; flex-wrap:wrap; font-size:var(--fs-l); margin:16px 0 8px; }
 .ck .section-title span { color:var(--f-cowork); font-size:var(--fs-s); }

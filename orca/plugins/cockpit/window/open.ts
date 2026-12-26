@@ -86,7 +86,8 @@ export async function requestedPage(dir: string, root: string) {
 async function tab(c: Context, url: string, profile: string | undefined, light: boolean): Promise<OpenResult> {
   if (!c.active) return failed('前面の作業場所を確認できませんでした')
   const run = (...args: string[]) => c.orca.browser([...args, '--worktree', `path:${c.active}`])
-  const arrange = c.dir && await arrangeEnabled(c.dir)
+  const dir = c.dir ?? process.env.COCKPIT_DIR ?? path.join(os.homedir(), 'Library/Application Support/cockpit')
+  const arrange = await arrangeEnabled(dir)
   const list = arrange ? { tabs: [] } : await run('tab', 'list').catch(() => undefined)
   if (!Array.isArray(list?.tabs)) return failed('ブラウザのタブを確認できませんでした')
   const existing = arrange || list.tabs.some((t) => !t.openerBrowserPageId && !t.browserPageId?.startsWith('popup-'))
@@ -104,7 +105,7 @@ async function tab(c: Context, url: string, profile: string | undefined, light: 
     catch { return failed('タブを作りましたが、ページを開けませんでした') }
   }
   try {
-    if (arrange && c.dir) await writeAtomic(path.join(c.dir, 'open-page.json'), JSON.stringify({ root: c.active, id, at: Date.now() }))
+    if (arrange) await writeAtomic(path.join(dir, 'open-page.json'), JSON.stringify({ root: c.active, id, at: Date.now() }))
     if (existing) await run('tab', 'switch', '--page', id, '--focus')
     if (c.window) await c.orca.reveal?.()
   } catch {

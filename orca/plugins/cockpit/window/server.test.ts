@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
@@ -1783,6 +1784,9 @@ test('固定ページは子の案件だけを配り、前面が変わっても�
   assert.equal((await post('op' + query, { root: b, item_id: 'r5' }, headers)).status, 403)
   assert.equal((await post('op', { root: b, item_id: 'r5' }, headers)).status, 403)
   assert.equal((await post('op' + query, { root: a, item_id: 'r5', item_rev: 1, type: 'accept' }, headers)).status, 200)
+  await new Promise(r => setTimeout(r, 180))
+  assert.ok(stream.got.every(v => !board(v, a)?.log.ops.length))
+  setFocus(a, { active: child })
   await stream.until(v => v.focused === a && !!board(v, a)?.log.ops.length)
   assert.ok(stream.got.every(v => !board(v, b)))
 })
@@ -1798,4 +1802,101 @@ test('未知の作業場所の固定ページは理由だけを返し、案件�
   assert.deepEqual(view.boards, [])
   assert.match(view.errors[0]!, /見つかりません/)
   assert.equal((await post('op' + query, { root: a, item_id: 'r5' }, { 'x-cockpit-token': token })).status, 403)
+})
+
+async function pinned(origin: string, at: string) {
+  const query = '?at=' + encodeURIComponent(at)
+  const html = await (await fetch(origin + '/' + query)).text()
+  const token = html.match(/name="cockpit-token" content="([^"]+)"/)![1]!
+  const read = async () => {
+    const r = await viaHost(Number(new URL(origin).port), 'GET', '/events' + query + '&token=' + token, {})
+    return JSON.parse(r.text.split('\n\n')[0]!.slice(6)) as WindowView
+  }
+  return { query, token, read }
+}
+
+test('8 固定の名前は at とポートが合う Host と Origin だけ許す', async () => {
+  const { a, b, rows } = workspaces()
+  const { port, origin } = await start(rows, a)
+  const { query, token } = await pinned(origin, a)
+  const host = 'w' + createHash('sha256').update(a).digest('hex').slice(0, 8) + '.localhost:' + port
+  const get = (p: string, h = host) => viaHost(port, 'GET', p, { host: h })
+  const page = await get('/' + query)
+  assert.equal(page.status, 200)
+  assert.ok(page.text.includes('/window/page.ts' + query))
+  assert.equal((await get('/window/page.ts' + query)).status, 200)
+  assert.equal((await get('/window/page.ts')).status, 403)
+  assert.equal((await get('/?at=' + encodeURIComponent(b))).status, 403)
+  assert.equal((await get('/')).status, 403)
+  assert.equal((await get('/' + query, host + '1')).status, 403)
+  const post = (origin: string) => viaHost(port, 'POST', '/api/width' + query, { host, origin, 'x-cockpit-token': token }, { width: 300 })
+  assert.equal((await post('http://' + host)).status, 200)
+  assert.equal((await post('http://w00000000.localhost:' + port)).status, 403)
+})
+
+test('9 ほかの案件は件数だけ配る', async () => {
+  const { a, b, rows } = workspaces()
+  const { origin } = await start(rows, b)
+  const v = await (await pinned(origin, b)).read()
+  assert.ok(v.summaries?.some(x => x.root === a && x.total > 0 && !('cards' in x)))
+  assert.deepEqual(v.boards.map(x => x.root), [b])
+})
+
+test('10 帳簿なしも missing の骨組みを返す', async () => {
+  const { bare, rows } = workspaces()
+  const { origin } = await start(rows, bare)
+  const v = await (await pinned(origin, bare)).read()
+  assert.equal(board(v, bare)?.state, 'missing')
+  assert.ok(v.summaries?.length)
+})
+
+test('11 親子でない担当の会話と端末を開き、別の作業場所は断る', async () => {
+  const { a, b, c, rows } = workspaces()
+  writeFileSync(path.join(a, '.orca/cockpit.json'), cockpit('案件A', { owners: [
+    { id: 'one', title: '担当', session: 'one' }, { id: 'two', title: '端末', terminal: 'term_w1' }
+  ] }))
+  rows.find(r => r.path === b)!.agents.push(agent('t:w1'))
+  rows.find(r => r.parentWorktreeId === 'r::a')!.agents = []
+  const { origin, post, port, s } = await start(rows, a, undefined, [{ session: 'one', worktree: b, kind: 'chat', state: 'working' }])
+  await listen(port, s.token).until(ready)
+  const { query, token } = await pinned(origin, a)
+  const focus = (worktree?: string, terminalId?: string) => post('focus' + query, { worktree, terminalId }, { 'x-cockpit-token': token })
+  assert.equal((await focus(b)).body.focused, true)
+  assert.equal((await focus(b, 'term_w1')).body.focused, true)
+  assert.equal((await focus(c)).status, 403)
+  assert.equal((await focus(b, 'term_other')).status, 403)
+})
+
+test('12 壊れた帳簿の理由が残る', async () => {
+  const { a, rows } = workspaces()
+  writeFileSync(path.join(a, '.orca/cockpit.json'), '{')
+  const { origin } = await start(rows, a)
+  const v = await (await pinned(origin, a)).read()
+  assert.match(v.errors.join(), /cockpit.json/)
+  assert.ok(board(v, a))
+})
+
+test('12 Orca に繋がらない理由が残る', async () => {
+  const { a, rows } = workspaces()
+  const { origin, orca } = await start(rows, a)
+  orca.ps = async () => { throw Error('offline') }
+  const v = await (await pinned(origin, a)).read()
+  assert.match(v.errors.join(), /Orca に繋がりません/)
+})
+
+test('13 60秒以内の再接続で一覧を読み直さず、古ければ同時接続でも1回', async t => {
+  const { a, rows } = workspaces()
+  const { origin, orca } = await start(rows, a)
+  let reads = 0
+  orca.ps = async () => { reads++; return rows }
+  const { read } = await pinned(origin, a)
+  for (let i = 0; i < 3; i++) {
+    await read()
+    await new Promise(r => setTimeout(r, 60))
+  }
+  assert.equal(reads, 1)
+  const later = Date.now() + 60_001
+  t.mock.method(Date, 'now', () => later)
+  await Promise.all([read(), read()])
+  assert.equal(reads, 2)
 })

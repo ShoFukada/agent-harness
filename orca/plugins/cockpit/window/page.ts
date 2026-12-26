@@ -53,7 +53,7 @@ function show(): void {
     notice.textContent = missing ? last.errors.join('。') : ''
     if (missing) return
   }
-  ctl.receive({ views: last.boards, focused: last.focused, unseen: last.unseen, live: last.live, errors: [...last.errors, ...(lost ? ['常駐のプロセスに繋がりません'] : [])] })
+  ctl.receive({ views: last.boards, summaries: last.summaries, focused: last.focused, unseen: last.unseen, live: last.live, errors: [...last.errors, ...(lost ? ['常駐のプロセスに繋がりません'] : [])] })
   ctl.draw()
 }
 

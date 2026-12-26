@@ -200,6 +200,7 @@ export type FocusResult = { focused: boolean; how?: string }
 
 /** 常駐のプロセスが窓のページに SSE で送る全体。 */
 export type WindowView = {
+  summaries?: BoardSummary[]
   /** Orca の前面のワークスペース（worker の worktree なら操縦席のある親）。 */
   focused?: string
   /** 操縦席のある案件の全部。 */

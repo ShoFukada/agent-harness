@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -9,13 +10,12 @@ import { arranger } from './arrange.ts'
 function setup(left = false, right = false) {
   const dir = mkdtempSync(path.join(tmpdir(), 'arrange-'))
   const save = (file: string, value: unknown) => writeFileSync(path.join(dir, file), JSON.stringify(value))
-  const focus = (active = '/a', at = new Date().toISOString()) => save('focus.json', { active, at })
-  focus()
+  const focus = (active = '/a') => { state.root = active }
   save('arrange.json', { enabled: true })
   const writes: string[] = [], logs: string[] = []
   const groups = new Map([['mid', ['term', 'chat']]])
-  const types: Record<string, string> = { term: 'terminal', chat: 'agent-session', seat: 'browser', md: 'markdown', web: 'browser', diff: 'file', file: 'file' }
-  const state = { front: true, ratio: .5, direction: 'horizontal', active: 'chat', fail: false, wrong: false, switch: false, profile: 'low', activeDocs: 'md' }
+  const types: Record<string, string> = { term: 'terminal', chat: 'agent-session', seat: 'browser', md: 'markdown', web: 'browser', diff: 'file', file: 'file', copy: 'file' }
+  const state = { front: true, root: '/a', hostId: 'local', activeGroup: 'mid', failMove: '', afterMove: '', recent: ['term', 'chat'], url: '', ratio: .5, direction: 'horizontal', active: 'chat', fail: false, wrong: false, switch: false, profile: 'low', activeDocs: 'md' }
   if (left) groups.set('left', ['seat'])
   if (right) groups.set('docs', ['md'])
   const leaf = (groupId: string) => ({ type: 'leaf', groupId })
@@ -24,20 +24,27 @@ function setup(left = false, right = false) {
     if (state.fail) throw Error('authToken=private')
     if (state.switch) focus('/b')
     const body = groups.has('docs') ? split(leaf('mid'), leaf('docs')) : leaf('mid')
-    return { worktree: 'id', activeGroupId: 'mid', tabGroupLayout: groups.has('left') ? split(leaf('left'), body) : body,
-      tabGroups: [...groups].map(([id, tabOrder]) => ({ id, tabOrder: [...tabOrder], activeTabId: id === 'mid' ? state.active : id === 'docs' ? state.activeDocs : 'seat' })),
+    const layout = groups.has('between') ? split(leaf('mid'), split(leaf('between'), leaf('docs'))) : body
+    return { worktree: 'id', activeGroupId: state.activeGroup, tabGroupLayout: groups.has('left') ? split(leaf('left'), layout) : layout,
+      tabGroups: [...groups].map(([id, tabOrder]) => ({ id, recentTabIds: id === 'mid' ? state.recent : [], tabOrder: [...tabOrder], activeTabId: id === 'mid' ? state.active : id === 'docs' ? state.activeDocs : tabOrder[0] })),
       tabs: state.wrong ? null : [...groups.values()].flat().map(id => ({ id: id === 'term' ? 'pane' : id, parentTabId: id === 'term' ? id : undefined, type: types[id],
-        browserPageId: 'page-' + id, mode: id === 'diff' ? 'diff' : undefined, url: id === 'seat' ? 'http://127.0.0.1:47231/?at=' + encodeURIComponent(worktree) : 'https://example.org' })) }
+        filePath: ['file', 'copy'].includes(id) ? '/same' : undefined, browserPageId: 'page-' + id, mode: id === 'diff' ? 'diff' : undefined, url: id === 'seat' ? state.url || 'http://127.0.0.1:47231/?at=' + encodeURIComponent(worktree) : 'https://example.org' })) }
   }
-  const make = () => arranger({ dir, port: () => 47231, front: async () => state.front, warn: message => logs.push(message),
+  const make = () => arranger({ dir, port: () => 47231, warn: message => logs.push(message),
     browser: async args => {
       if (args[1] === 'profile') return { profiles: [{ label: '確認専用', id: state.profile }] }
       assert.ok(args.includes('low') && args.includes('left'))
       writes.push('seat')
-      groups.set('left', ['seat'])
+      state.url = args[args.indexOf('--url') + 1]!
+      if (groups.get('docs')?.includes('web')) groups.get('docs')!.push('seat')
+      else groups.set(groups.has('docs') ? 'between' : 'left', ['seat'])
       return { browserPageId: 'page-seat' }
     },
     rpc: async (method, p) => {
+      if (method === 'window.list') {
+        assert.deepEqual(p, {})
+        return { windows: [{ focused: state.front, view: { activeWorkspace: { hostId: state.hostId, workspaceKey: 'repo::' + state.root } } }] }
+      }
       if (method === 'session.tabs.list') return list(String(p.worktree))
       if (method === 'layout.apply') {
         const cmd = p.command as { type: string; ratios: { ratio: number }[] }
@@ -47,15 +54,27 @@ function setup(left = false, right = false) {
       } else {
         const id = String(p.tabId)
         if (method === 'session.tabs.move') {
-          assert.equal(p.targetGroupId, 'docs')
           writes.push(id)
+          if (state.failMove === id) throw Error('denied')
+          if (id === 'file' && groups.get('docs')?.includes('copy')) throw Error('tab_exists')
           for (const group of groups.values()) if (group.includes(id)) group.splice(group.indexOf(id), 1)
-          groups.get('docs')!.push(id)
+          if (id === 'seat') {
+            assert.deepEqual([p.kind, p.targetGroupId, p.splitDirection], ['split', 'mid', 'left'])
+            groups.delete('between')
+            groups.set('left', [id])
+            state.activeGroup = 'left'
+          } else {
+            assert.equal(p.targetGroupId, 'docs')
+            groups.get('docs')!.push(id)
+          }
+          if (state.afterMove) focus(state.afterMove)
           if (state.active === id) state.active = 'term'
         } else {
           assert.equal(method, 'session.tabs.activate')
           writes.push('activate ' + id)
-          if (groups.get('docs')!.includes(id)) state.activeDocs = id
+          focus(String(p.worktree))
+          state.activeGroup = groups.get('docs')?.includes(id) ? 'docs' : 'mid'
+          if (state.activeGroup === 'docs') state.activeDocs = id
           else state.active = id
         }
       }
@@ -69,7 +88,7 @@ for (const left of [false, true]) for (const right of [false, true]) test(`枠�
   await a.tick()
   a.width('/a', 975)
   await a.tick()
-  assert.deepEqual(writes, [...(left ? [] : ['seat']), ...(right ? [] : ['openEditorTab']), ...(left && right ? [] : ['setGroupRatios'])])
+  assert.deepEqual(writes, [...(left ? [] : right ? ['seat', 'seat', 'activate chat'] : ['seat']), ...(right ? [] : ['openEditorTab']), ...(left && right ? [] : ['setGroupRatios'])])
   if (!left || !right) assert.equal(state.ratio, .2)
   state.ratio = .3
   a.width('/a', 500)
@@ -132,7 +151,7 @@ test('閉じた資料は戻ったときに作る', async () => {
   assert.deepEqual(writes, ['openEditorTab'])
 })
 
-test('停止、背面、古い・壊れた・無い focus、切替中、未知の形、上下分割、接続失敗では変更しない', async () => {
+test('停止、背面、リモート、切替中、未知の形、上下分割、接続失敗では変更しない', async () => {
   const { dir, save, focus, groups, a, state, writes, logs } = setup(false, true)
   groups.get('mid')!.push('web')
   rmSync(path.join(dir, 'arrange.json'))
@@ -143,12 +162,9 @@ test('停止、背面、古い・壊れた・無い focus、切替中、未知�
   state.front = false
   await a.tick()
   state.front = true
-  focus('/a', new Date(0).toISOString())
+  state.hostId = 'remote'
   await a.tick()
-  writeFileSync(path.join(dir, 'focus.json'), '{')
-  await a.tick()
-  rmSync(path.join(dir, 'focus.json'))
-  await a.tick()
+  state.hostId = 'local'
   focus()
   for (const key of ['switch', 'wrong', 'fail'] as const) {
     state[key] = true
@@ -202,7 +218,7 @@ test('Unix ソケットのエラーと不正な JSON に含まれる認証情報
   const fake = net.createServer(socket => {
     socket.once('data', data => {
       const m = JSON.parse(data.toString())
-      assert.equal(m.method, 'session.tabs.list')
+      assert.equal(m.method, 'window.list')
       assert.equal(m.authToken, authToken)
       socket.end(++count === 1 ? JSON.stringify({ id: m.id, ok: false, error: authToken }) + '\n' : authToken + '\n')
     })
@@ -210,7 +226,7 @@ test('Unix ソケットのエラーと不正な JSON に含まれる認証情報
   await new Promise<void>(resolve => fake.listen(endpoint, resolve))
   t.after(() => fake.close())
   save('runtime.json', { authToken, transports: [{ kind: 'unix', endpoint }] })
-  const a = arranger({ dir, port: () => 47231, front: async () => true, warn: msg => logs.push(msg),
+  const a = arranger({ dir, port: () => 47231, warn: msg => logs.push(msg),
     browser: async () => assert.fail(), runtimeFile: path.join(dir, 'runtime.json') })
   await Promise.all([a.tick(), a.tick()])
   assert.equal(count, 1)
@@ -218,4 +234,114 @@ test('Unix ソケットのエラーと不正な JSON に含まれる認証情報
   assert.equal(count, 2)
   assert.equal(logs.length, 1)
   assert.doesNotMatch(logs.join(), /authToken|private-key-for-test/)
+})
+
+test('1・8 window.list だけで前面を決め、作業場所別の名前で開く', async () => {
+  const { a, state, save } = setup()
+  save('focus.json', { active: '/other', at: 'old' })
+  await a.tick()
+  assert.equal(state.url, 'http://w' + createHash('sha256').update('/a').digest('hex').slice(0, 8) + '.localhost:47231/?at=%2Fa')
+})
+
+test('2 move の直後に切り替えたら activate で引き戻さない', async () => {
+  const { a, state, groups, writes } = setup(true, true)
+  groups.get('mid')!.push('file')
+  state.active = 'file'
+  state.afterMove = '/b'
+  await a.tick()
+  assert.deepEqual(writes, ['file'])
+  assert.equal(state.root, '/b')
+})
+
+test('3 Web と同居した操縦席を左へ出し、資料の選択と幅を戻す', async () => {
+  const { a, state, groups, writes } = setup(false, true)
+  groups.get('docs')!.push('web')
+  state.activeGroup = 'docs'
+  await a.tick()
+  a.width('/a', 975)
+  await a.tick()
+  assert.deepEqual(writes, ['seat', 'seat', 'activate md', 'setGroupRatios'])
+  assert.deepEqual(groups.get('left'), ['seat'])
+})
+
+test('3 未記録の中央の操縦席だけ直し、手で戻した操縦席は黙って残す', async () => {
+  const { a, make, groups, logs, writes } = setup(false, true)
+  groups.set('between', ['seat'])
+  await a.tick()
+  assert.deepEqual(groups.get('left'), ['seat'])
+  groups.delete('left')
+  groups.set('between', ['seat'])
+  await make().tick()
+  assert.deepEqual(writes, ['seat', 'activate chat'])
+  assert.deepEqual(logs, [])
+})
+
+test('4 重複は移さず記録し、資料の同じファイルを選ぶ', async () => {
+  const { a, state, groups, writes, make } = setup(true, true)
+  groups.get('mid')!.push('file')
+  groups.get('docs')!.push('copy')
+  state.active = 'file'
+  await a.tick()
+  groups.get('docs')!.pop()
+  state.activeDocs = 'md'
+  await make().tick()
+  assert.deepEqual(writes, ['activate chat', 'activate copy'])
+})
+
+test('5 失敗しても次を移し、並びの変更か再入場まで書かない', async () => {
+  const { a, state, groups, writes } = setup(true, true)
+  groups.get('mid')!.push('file', 'web')
+  state.failMove = 'file'
+  await a.tick()
+  await a.tick()
+  assert.deepEqual(writes, ['file', 'web'])
+  groups.get('mid')!.push('diff')
+  await a.tick()
+  await a.tick()
+  state.front = false
+  await a.tick()
+  state.front = true
+  state.failMove = ''
+  await a.tick()
+  assert.deepEqual(writes, ['file', 'web', 'file', 'diff', 'file'])
+})
+
+test('6 recentTabIds の末尾から会話を復元する', async () => {
+  const { a, state, groups } = setup(true, true)
+  groups.get('mid')!.push('file')
+  state.recent.push('file')
+  state.active = 'file'
+  await a.tick()
+  assert.equal(state.active, 'chat')
+})
+
+test('7 会話も端末もないなら黙って残す', async () => {
+  const { a, groups, state, logs, writes } = setup()
+  groups.set('mid', ['file'])
+  state.active = 'file'
+  await a.tick()
+  assert.deepEqual([...logs, ...writes], [])
+})
+
+test('3 手で操縦席を資料へ移し左にファイルが残っても黙って残す', async () => {
+  const { a, groups, logs, writes } = setup(true, true)
+  await a.tick()
+  groups.set('left', ['file'])
+  groups.get('docs')!.push('seat')
+  await a.tick()
+  assert.deepEqual([...logs, ...writes], [])
+})
+
+test('5 左分割に失敗したら同じ並びでは再送しない', async () => {
+  const { a, state, writes } = setup(false, true)
+  state.failMove = 'seat'
+  await a.tick()
+  await a.tick()
+  assert.deepEqual(writes, ['seat', 'seat'])
+  state.front = false
+  await a.tick()
+  state.front = true
+  state.failMove = ''
+  await a.tick()
+  assert.deepEqual(writes, ['seat', 'seat', 'seat', 'activate chat'])
 })

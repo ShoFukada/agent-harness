@@ -46,7 +46,7 @@ function setup(tabs: string[] = []) {
     }
   }
   return {
-    c: { orca, active: root, rows, ws: { root, files }, roots: async () => [root], editor: async () => assert.fail('editor') },
+    c: { orca, active: root, dir: root, rows, ws: { root, files }, roots: async () => [root], editor: async () => assert.fail('editor') },
     card, calls, profiles
   }
 }
@@ -196,4 +196,20 @@ test('自動配置中は操縦席しかなくても分割せず、作ったペ�
   assert.equal(calls.at(-1)?.[1], 'switch')
   const page = JSON.parse(readFileSync(path.join(dir, 'open-page.json'), 'utf8'))
   assert.deepEqual([page.root, page.id], [root, 'new-1'])
+})
+
+test('パネルから dir なしで呼んでも COCKPIT_DIR の自動配置を使う', async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'open-panel-'))
+  writeFileSync(path.join(dir, 'arrange.json'), '{"enabled":true}')
+  const prev = process.env.COCKPIT_DIR
+  try {
+    process.env.COCKPIT_DIR = dir
+    const { c, calls } = setup()
+    assert.equal((await openTarget({ ...c, dir: undefined }, web)).opened, true)
+    assert.ok(!calls.flat().includes('--split'))
+    assert.equal(JSON.parse(readFileSync(path.join(dir, 'open-page.json'), 'utf8')).root, root)
+  } finally {
+    if (prev === undefined) delete process.env.COCKPIT_DIR
+    else process.env.COCKPIT_DIR = prev
+  }
 })
