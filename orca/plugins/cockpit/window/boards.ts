@@ -1,6 +1,7 @@
 // 全案件の帳簿と Orca の事実。窓と worker がそれぞれ持ち、書き込みの必要な仕事は常駐側だけが渡す。
 import { existsSync, watch, type FSWatcher } from 'node:fs'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { requestCards, type AskThread, type Card, type Cockpit, type ConsultMemo } from '../src/model.ts'
 import { draftLinter } from '../src/lint.ts'
 import type { AutomationFact, CockpitView, WindowView } from '../src/protocol.ts'
@@ -22,7 +23,7 @@ const ASK_TEXT = 6000
 const ASK_FIRST = 200
 
 /** 案件ごとの見張り（watcher・timer）と、合図（notify.ts）・質問のタブ（ask-tabs.ts）が案件に持つ様子。 */
-export type Ws = SignalWs & AskWs & { loading?: Promise<void>; watcher?: FSWatcher; timer?: ReturnType<typeof setTimeout> }
+export type Ws = SignalWs & AskWs & { loading?: Promise<void>; watcher?: FSWatcher; timer?: ReturnType<typeof setTimeout>; told?: Files }
 
 export function slimAsks(xs: AskThread[]): AskThread[] {
   return xs.map((a) => ({
@@ -164,7 +165,10 @@ export function createBoards(opts: {
       ws.timer = setTimeout(() => {
         if (wss.get(ws.root) !== ws) return
         void reload(ws).then(() => {
-          if (wss.get(ws.root) === ws) return opts.changed(ws)
+          // 見張る直前の書き込みや、同じ中身の書き直しでも通知は届く。直前の中身と比べると、知らせずに読み直した分（ask-tabs.ts）を落とす。
+          if (wss.get(ws.root) !== ws || isDeepStrictEqual(ws.told, ws.files)) return
+          ws.told = ws.files
+          return opts.changed(ws)
         }).catch((e) => console.error(e))
       }, 80)
     }
@@ -212,6 +216,7 @@ export function createBoards(opts: {
       wss.set(root, ws)
       watchWs(ws)
       await reload(ws)
+      ws.told = ws.files
       // 見張り始めた案件にも、猶予の過ぎた未送の操作があれば合図を送る（起動し直したときに取りこぼさない）。
       if (wss.get(root) === ws) opts.added?.(ws)
     }))
