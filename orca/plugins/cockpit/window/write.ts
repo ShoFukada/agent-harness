@@ -7,7 +7,7 @@ import { checkDrafts, type LintOpts } from '../src/lint.ts'
 import { checkDefer, type DeferOpts } from '../src/defer.ts'
 import { applyChange, closeTargets, deferToCheck, draftsToLint, migrateFacts, migrateV3, withBasis, type CloseCheck, type CloseTarget, type MigrateFacts, type MigrateV3, type WriteResult } from '../src/write.ts'
 import { currentDispatches, dispatchFact } from './orca-state.ts'
-import { orcaCli, type Orca } from './server.ts'
+import { orcaCli, type Orca } from './orca-cli.ts'
 
 export type CloseOrca = Pick<Orca, 'show' | 'runTasks' | 'taskLink'>
 

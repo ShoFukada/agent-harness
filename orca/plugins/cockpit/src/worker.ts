@@ -1,7 +1,7 @@
 // 開いているワークスペースの .orca/cockpit*.json を読んで見張り、パネルに送る。
-// パネルからの操作は cockpit.user.json に追記し、取り消しの猶予が過ぎてメインが入力待ちのときに合図を送る。
+// パネルからの操作は cockpit.user.json に追記し、合図は常駐のプロセスに任せる。
 // 前面のワークスペースが変わるたびに focus.json を書き、窓の常駐のプロセス（window/server.ts）に知らせる。
-import { promises as fsp, watch, type FSWatcher } from 'node:fs'
+import { promises as fsp } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -13,7 +13,10 @@ import type { AgentRow, CockpitView, TalkResult } from './protocol.ts'
 import { isHot } from './dates.ts'
 import { ownerName } from './names.ts'
 import { countsText, derive, ownerOf } from './state.ts'
-import { appendOp, emptyFiles, loadFiles, readNotified, splitLine, writeAtomic, type Files } from './store.ts'
+import { appendOp, emptyFiles, readNotified, splitLine, writeAtomic } from './store.ts'
+import { createBoards } from '../window/boards.ts'
+import { recordOp } from '../window/actions.ts'
+import { orcaCli } from '../window/orca-cli.ts'
 
 /** 窓の常駐のプロセスと共有する場所。テストでは COCKPIT_DIR で差し替える。 */
 export const cockpitDir = () => process.env.COCKPIT_DIR ?? path.join(os.homedir(), 'Library/Application Support/cockpit')
@@ -21,50 +24,30 @@ export const cockpitDir = () => process.env.COCKPIT_DIR ?? path.join(os.homedir(
 /** focus.json の形。window/server.ts が読む。 */
 export type Focus = { workspace_id?: string; path?: string; main_terminal?: string; at: string; agents_at?: number }
 
-type State = Files & {
-  workspaceId?: string
-  root?: string
-  agents: AgentRow[]
-  watcher?: FSWatcher
-  watchingDir?: boolean
-  timer?: ReturnType<typeof setTimeout>
-}
-
-
 let orca: OrcaWorkerApi
-let s: State = fresh()
-
-function fresh(): State {
-  return { ...emptyFiles(), agents: [] }
-}
-
-async function load(): Promise<void> {
-  // 読んでいる間にワークスペースが切り替わっても、新しい状態に古い中身を混ぜない。
-  const st = s
-  if (!st.root) return
-  Object.assign(st, await loadFiles(st.root, st))
-}
-
+let boards: ReturnType<typeof createBoards>
+let s: { root?: string; workspaceId?: string; agents: AgentRow[] }
 
 const lint = draftLinter()
 
 async function view(): Promise<CockpitView> {
   // 表示する帳簿と検査する文面を同じ時点のものにする（await の間に監視が帳簿を差し替えても、古い本文に新しい本文の結果を付けない）。
-  const cockpit = s.cockpit
+  const files = s.root ? boards.knownWs(s.root).files : emptyFiles()
+  const cockpit = files.cockpit
   const drafts = lint(cockpit?.cards ?? [])
   const main = cockpit?.main?.terminal
   // Orca は undefined を含む値を JSON として受け付けないので、JSON にしたときの形に揃える。
   return structuredJson({
-    state: !s.root ? 'no-workspace' : s.missing ? 'missing' : 'ok',
+    state: !s.root ? 'no-workspace' : files.missing ? 'missing' : 'ok',
     root: s.root,
     cockpit,
-    log: s.log,
-    archive: s.archive,
-    figures: s.figures,
-    errors: s.errors,
+    log: files.log,
+    archive: files.archive,
+    figures: files.figures,
+    errors: files.errors,
     workers: s.agents.filter((a) => a.terminalId !== main),
     notifiedOp: s.root ? await readNotified(cockpitDir(), s.root) : 0,
-    handoff: s.handoff,
+    handoff: files.handoff,
     drafts: await drafts
   })
 }
@@ -95,37 +78,12 @@ async function status(v: CockpitView): Promise<void> {
 
 let agentsAt: number | undefined
 async function writeFocus(): Promise<void> {
-  const focus: Focus = { workspace_id: s.workspaceId, path: s.root, main_terminal: s.cockpit?.main?.terminal, at: new Date().toISOString(), agents_at: agentsAt }
+  const focus: Focus = { workspace_id: s.workspaceId, path: s.root, main_terminal: s.root ? boards.knownWs(s.root).files.cockpit?.main?.terminal : undefined, at: new Date().toISOString(), agents_at: agentsAt }
   try {
     await writeAtomic(path.join(cockpitDir(), 'focus.json'), JSON.stringify(focus) + '\n')
   } catch (e) {
     orca.log(`focus.json を書けません: ${(e as Error).message}`)
   }
-}
-
-function watchRoot(): void {
-  s.watcher?.close()
-  s.watcher = undefined
-  if (!s.root) return
-  const root = s.root
-  const changed = () => {
-    clearTimeout(s.timer)
-    s.timer = setTimeout(() => {
-      if (s.root !== root) return
-      // .orca が後から作られたら、見張る先を .orca に移す。
-      if (!s.watchingDir) watchRoot()
-      void load().then(publish).catch((e) => orca.log(`load failed: ${e}`))
-    }, 80)
-  }
-  try {
-    s.watcher = watch(path.join(root, '.orca'), { recursive: true }, changed)
-    s.watchingDir = true
-  } catch {
-    s.watcher = watch(root, (_ev, name) => name === '.orca' && changed())
-    s.watchingDir = false
-  }
-  // 見張れないとき（見張りの上限など）も worker は落とさない。表示は次の切り替えか操作で読み直す。
-  s.watcher.on('error', (e: Error) => orca.log(`.orca を見張れません: ${e.message}`))
 }
 
 async function refreshAgents(): Promise<void> {
@@ -142,26 +100,25 @@ async function refreshAgents(): Promise<void> {
 
 async function focus(workspaceId: string | undefined): Promise<void> {
   if (workspaceId === s.workspaceId && s.root) return
-  s.watcher?.close()
-  clearTimeout(s.timer)
-  const st = (s = fresh())
-  st.workspaceId = workspaceId
+  const st: typeof s = { workspaceId, agents: [] }
+  s = st
   if (workspaceId) {
     const { workspaces } = await orca.host.call('workspace.list')
     st.root = workspaces.find((w) => w.id === workspaceId)?.path
     if (!st.root) orca.log(`workspace ${workspaceId} が workspace.list にありません`)
   }
-  await Promise.all([load(), refreshAgents()])
+  if (s !== st) return
+  await Promise.all([boards.syncRoots(new Set(st.root ? [st.root] : [])), refreshAgents()])
   // 待つ間に別のワークスペースへ切り替わっていたら、その切り替えに任せる。
   if (s === st) {
-    watchRoot()
     await writeFocus()
   }
 }
 
 export default function activate(api: OrcaWorkerApi): void {
   orca = api
-  s = fresh()
+  s = { agents: [] }
+  boards = createBoards({ dir: cockpitDir(), orca: orcaCli(), changed: publish, refreshed: () => void publish() })
   let ready: Promise<void> | undefined
   const ensure = () =>
     (ready ??= orca.host.call('workspace.readContext').then((ctx) => focus(ctx?.workspaceId)))
@@ -188,7 +145,7 @@ export default function activate(api: OrcaWorkerApi): void {
     await ensure()
     const st = s
     if (!st.root) throw Object.assign(new Error('表示中のワークスペースが変わりました。もう一度押してください'), { code: 'conflict' })
-    st.log = await appendOp(st.root, st.cockpit, input)
+    await recordOp(boards.knownWs(input.root), input)
     const v = await view()
     orca.panels.post('cockpit.changed', v)
     return { view: v }
@@ -209,10 +166,11 @@ export default function activate(api: OrcaWorkerApi): void {
     const st = s
     const conflict = (msg: string) => Object.assign(new Error(msg), { code: 'conflict' })
     if (st.root !== root) throw conflict('表示中のワークスペースが変わりました。もう一度押してください')
-    const card = st.cockpit?.cards.find((c) => c.id === item_id)
-    if (!st.root || !st.cockpit || !card) throw conflict('カードが見つかりません')
+    const ws = boards.knownWs(root)
+    const card = ws.files.cockpit?.cards.find((c) => c.id === item_id)
+    if (!st.root || !ws.files.cockpit || !card) throw conflict('カードが見つかりません')
     if (card.rev !== item_rev) throw conflict(`「${card.title}」は担当が書き換えました。読み直してからもう一度押してください`)
-    const o = ownerOf(st.cockpit, card, { workers: st.agents })
+    const o = ownerOf(ws.files.cockpit, card, { workers: st.agents })
     const name = o.how === 'main' ? '窓口' : o.title
     let res: TalkResult
     if (o.terminal) {
@@ -222,12 +180,12 @@ export default function activate(api: OrcaWorkerApi): void {
         : { opened: false, how: `${name}の端末`, reason: `${o.how === 'main' ? '窓口' : `担当「${name}」`}の端末を Orca が前に出せませんでした。窓の「担当と話す」か、Orca のサイドバーから開いてください` }
     } else {
       // Orca にはチャットを前に出す手段が無い。パネルは前面のワークスペースにいるので、チャットはそのタブにある。
-      res = { opened: false, how: 'このワークスペース', tab: o.how === 'main' ? '窓口' : o.owner ? ownerName(st.cockpit, o.owner) : o.title }
+      res = { opened: false, how: 'このワークスペース', tab: o.how === 'main' ? '窓口' : o.owner ? ownerName(ws.files.cockpit, o.owner) : o.title }
     }
     // 開けないのに話し中の印を付けると、誰とも話していないのに話し中に見える。
-    const now = overlay(st.cockpit, st.log).find((v) => v.card.id === card.id)
+    const now = overlay(ws.files.cockpit, ws.files.log).find((v) => v.card.id === card.id)
     if (!res.reason && now?.status === 'mine' && !now.talking && card.kind !== 'report') {
-      st.log = await appendOp(st.root, st.cockpit, { root: st.root, item_id: card.id, item_rev: card.rev, type: 'talk' })
+      ws.files.log = await appendOp(st.root, ws.files.cockpit, { root: st.root, item_id: card.id, item_rev: card.rev, type: 'talk' })
       await publish()
     }
     return res
@@ -263,6 +221,5 @@ async function resolveOpen(root: string, workspaceId: string, href: string): Pro
 
 
 export function deactivate(): void {
-  s.watcher?.close()
-  clearTimeout(s.timer)
+  boards.close()
 }

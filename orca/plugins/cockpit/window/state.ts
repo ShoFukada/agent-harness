@@ -7,7 +7,7 @@ import { report, type StateReport } from '../src/report.ts'
 import { coworkIdle, type OrcaFacts } from '../src/state.ts'
 import { emptyFiles, loadFiles, type Files } from '../src/store.ts'
 import { CHAT_HANDLE, chatHandles, coordinating, currentDispatches, readRuns, failuresOf, liveChats, orcaAgents, orcaDispatches, pluginProblem, type Chain, type Failure, type PluginRow, type PsRow, type RunPage, type RunWorker, type WorkerShow } from './orca-state.ts'
-import { orcaCli, TERMINAL_LIMIT } from './server.ts'
+import { orcaCli, TERMINAL_LIMIT } from './orca-cli.ts'
 
 /**
  * Dispatch の問い合わせは worker の記録がある済んでいないタスクがあるときだけにする（hook は発言のたびに走るので、要らない呼び出しを省く）。

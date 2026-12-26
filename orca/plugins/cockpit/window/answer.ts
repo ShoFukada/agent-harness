@@ -1,7 +1,7 @@
-// 停止の行に窓から答えを届ける（R222・R223）。どこへ届けるか（AnswerPlan）は server.ts が Orca の様子から決め、ここは届けるだけ。
+// 停止の行に窓から答えを届ける（R222・R223）。どこへ届けるか（AnswerPlan）は actions.ts が Orca の様子から決め、ここは届けるだけ。
 import type { Ask } from '../src/protocol.ts'
 import { screenAsk } from './orca-state.ts'
-import type { Orca } from './server.ts'
+import type { Orca } from './orca-cli.ts'
 
 export type AnswerPlan =
   | { via: 'keys'; terminal: string; kind: Ask['kind']; how: string }

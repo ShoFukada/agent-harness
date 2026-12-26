@@ -1746,3 +1746,23 @@ test('窓口の Run 宛てで 10 分より前から届いていない知らせ�
   const v = await listen(port, s.token).until((w) => w.errors.some((e) => e.includes('届いていない')))
   assert.deepEqual(v.errors.filter((e) => e.includes('届いていない')), ['案件A: 窓口に届いていない知らせ 2 件（最古 3時間前）。窓口のチャットに話しかけると引き継ぐ'])
 })
+
+test('窓の配信と操作の返事は同じ案件の中身を返し、追記の直後のログを載せる', async () => {
+  const { a, b, c, child, bare, rows } = workspaces()
+  const { s, port, post } = await start(rows, child)
+  const feed = listen(port, s.token)
+  const first = await feed.until((v) => ready(v) && !!board(v, b)?.current)
+  const { boards, ...summary } = first
+  assert.deepEqual(summary, { focused: a, unseen: [{ name: '操縦席の無い案件', path: bare }], live: 3, errors: [] })
+  assert.deepEqual(boards.map((v) => v.root), [a, b, c])
+  const prev = board(first, a)!
+  const op = { root: a, item_id: 'r5', item_rev: 1, type: 'accept' }
+  const result = await post('op', op)
+  const log = JSON.parse(readFileSync(path.join(a, '.orca/cockpit.user.json'), 'utf8'))
+  assert.equal(log.ops.length, 1)
+  assert.deepEqual(result, { status: 200, body: { view: { ...prev, log } } })
+  const next = await feed.until((v) => board(v, a)?.log.ops.length === 1)
+  assert.deepEqual(board(next, a), result.body.view)
+  assert.deepEqual(board(next, b), board(first, b))
+  assert.deepEqual(await post('op', { ...op, root: child }), { status: 409, body: { error: '表示中のワークスペースが変わりました。もう一度押してください' } })
+})

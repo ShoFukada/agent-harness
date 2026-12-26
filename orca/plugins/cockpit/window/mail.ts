@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { RUN_ID } from '../src/model.ts'
 import { lockMailbox, readInOrca, writeAtomic } from '../src/store.ts'
-import type { Orca } from './server.ts'
+import type { Orca } from './orca-cli.ts'
 
 export type MailOrca = Pick<Orca, 'terminals'> & Required<Pick<Orca, 'mailbox' | 'notifyRun'>>
 
@@ -66,7 +66,7 @@ if (import.meta.main) {
     let s = ''
     process.stdin.setEncoding('utf8').on('data', (d) => (s += d)).on('end', () => resolve(s))
   }) : fsp.readFile(bodyFile, 'utf8')
-  Promise.all([import('./server.ts'), readBody()])
+  Promise.all([import('./orca-cli.ts'), readBody()])
     .then(([{ orcaCli }, body]) => mail(orcaCli(process.env.COCKPIT_ORCA ?? 'orca') as MailOrca, process.env.COCKPIT_DIR ?? path.join(os.homedir(), 'Library/Application Support/cockpit'), path.resolve(root), subject, body))
     .then(
       (r) => console.log(JSON.stringify({ sent: true, ...r })),

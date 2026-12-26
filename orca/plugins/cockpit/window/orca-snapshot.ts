@@ -8,7 +8,7 @@ import {
   type Failure, type OpenQuestion, type PsRow, type TaskLink, type WorkerShow
 } from './orca-state.ts'
 import { readStuckBand } from './undelivered.ts'
-import type { AutomationRow, Orca } from './server.ts'
+import type { AutomationRow, Orca } from './orca-cli.ts'
 
 export type OrcaSnapshot = {
   at: number
