@@ -177,7 +177,8 @@ export type NotifyResult = { sent: boolean; reason?: string; warnings?: string[]
  * 停止の行に窓から答える（/api/answer）。item_id は行の id、rev は行の版（聞いた時刻の ms）。端末の問いは、選んだ番号（choice）か書いた文（text）と、
  * 見ていた画面の印（sig）を送る。orchestration の問い（#ask:msg_…）と担当の返事待ち（#cowork:…）は text だけ。
  */
-export type AnswerInput = { root: string; item_id: string; rev: number; text?: string; choice?: number; sig?: string }
+/** session は画面が見ていた担当のチャット。書いているあいだに担当が替わったら送らない。 */
+export type AnswerInput = { root: string; item_id: string; rev: number; text?: string; choice?: number; sig?: string; session?: string }
 /** 答えを届けた結果。届かなければ reason（op は書いていない）。how は届け先を利用者の語で（「端末」「worker と窓口」など）。 */
 export type AnswerResult = { sent: boolean; how?: string; op?: number; reason?: string; note?: string }
 /**

@@ -2,6 +2,7 @@
 import { draftFormat, FORMAT_LABEL, type Draft, type DraftCheck, type DraftFormat } from './model.ts'
 import type { ClipResult, OpenResult } from './protocol.ts'
 import type { Ctx, Transport } from './controller-ctx.ts'
+import { showActs } from './controller-nav.ts'
 import { adminLink, selectedCheck, selectedDraft, keyOf, SENT_LABEL, type VRow } from './view.ts'
 
 /**
@@ -86,6 +87,8 @@ export function copier(c: Ctx): (r: VRow, format?: DraftFormat, external?: boole
       const retry = await copyDraft(copyTarget(selectedDraft(r, c.ui), format), { openUrl, clip: c.t.clip }, c.t.copy, c.toast, plainNext.has(k))
       if (retry) plainNext.add(k)
       else plainNext.delete(k)
+      // 知らせの帯が、次に押す「送信済みにする」に掛からないようにする。
+      showActs(c, keyOf(r))
     } finally {
       copying = false
     }

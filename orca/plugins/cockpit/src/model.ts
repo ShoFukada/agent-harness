@@ -965,9 +965,9 @@ export function overlay(c: Cockpit, log: UserLog, archive: Card[] = [], live?: (
     // 最新の協議だけを見る（相談のタブを閉じたら、前に窓口へ回した協議の印を戻さない）。
     const last = talks.at(-1)
     const talk = last && (!last.terminal || !live || live(last.terminal)) ? last : undefined
-    // 直しを頼んだあとに深田さんが別の操作をした・さらに話したときは、最後の操作の話なので印を出さない。
+    // 最後の操作が、担当の受け取った直しの依頼で、そのあとに版が上がったものだけに付ける。頼んだとおりに直ったかは分からないので、印の語は「依頼後に更新」にする。
     const past = ops.at(-1)
-    const fixed = past?.type === 'talk' && past.item_rev < card.rev ? past.text?.trim() || undefined : undefined
+    const fixed = past?.type === 'talk' && past.item_rev < card.rev && applied.has(past.op_id) ? past.text?.trim() || undefined : undefined
     out.push({ card, status: 'mine', pending: false, ...(fixed && { fixed }), ...(talk && { talking: { since: talk.at, ...(talk.terminal && { terminal: talk.terminal }) }, when: talk.at, undoOp: applied.has(talk.op_id) ? undefined : talk }) })
   }
   for (const card of archive) {

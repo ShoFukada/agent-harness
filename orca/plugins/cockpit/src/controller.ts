@@ -3,7 +3,7 @@
 import { acts } from './controller-acts.ts'
 import { asks } from './controller-asks.ts'
 import type { Ctx, Feed, Transport } from './controller-ctx.ts'
-import { cardKey, current, narrow, onWindow, pick, select, SIDE_KEY, tabOf } from './controller-nav.ts'
+import { cardKey, current, narrow, onWindow, pick, select, showActs, SIDE_KEY, tabOf } from './controller-nav.ts'
 import { tidy } from './controller-tidy.ts'
 import { morph } from './morph.ts'
 import type { CockpitView } from './protocol.ts'
@@ -213,6 +213,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
     if (el.dataset.other) {
       ui.other[el.dataset.other] = el.value
       draw()
+      showActs(c, el.dataset.other)
     }
   })
 

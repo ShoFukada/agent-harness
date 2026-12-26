@@ -41,6 +41,9 @@ export function pick(c: Ctx, k: string, optionId: string): void {
   target?.focus()
 }
 
+/** 書く欄が伸びたり知らせの帯が出たりしても、次に押すボタンを画面の中に残す。 */
+export const showActs = (c: Pick<Ctx, 'app'>, k: string) => c.app.querySelector(`[data-strip="${cssEsc(k)}"] .acts`)?.scrollIntoView({ block: 'nearest' })
+
 export function select(c: Ctx, k: string | undefined): void {
   const { ui } = c
   const tb = tabOf(c)

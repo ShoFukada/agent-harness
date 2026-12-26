@@ -342,6 +342,8 @@ body { margin:0; }
 /* 動詞と届け先は縮めず、題を先に縮める。 */
 .ck .toast .tm > .tt { flex-shrink:1000; min-width:4em; }
 .ck .toast .tm > .tv { flex:none; }
+/* 左の画面は幅が狭いので、何に決めたかを省かず折り返す。 */
+.ck:not(.win) .toast .tm { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; white-space:normal; }
 .ck .toast .tx, .ck .inl[data-file] { overflow-wrap:anywhere; white-space:normal; }
 .ck .toast .more { order:3; flex-basis:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; opacity:.8; }
 .ck .toast .tm > span:last-child { flex:none; min-width:0; }

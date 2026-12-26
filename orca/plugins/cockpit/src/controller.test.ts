@@ -210,6 +210,18 @@ test('「別の回答」を開いて書くと、停止でない票は直しを�
   assert.equal(s.ui.undos[0]!.label, '直しを伝えました')
 })
 
+test('左の画面: 直しを伝える欄を開いたとき・打って欄が伸びたときに、送るボタンの帯を画面の中に残す', () => {
+  const s = setup([view()], { panel: true })
+  s.click(`[data-sel="${R}#d22"]`)
+  const shown: string[] = []
+  s.w.Element.prototype.scrollIntoView = function (this: { className: string }) { shown.push(this.className) } as never
+  s.click(`[data-act="other"][data-key="${R}#d22"]`)
+  const ta = s.$(`textarea[data-other="${R}#d22"]`) as HTMLTextAreaElement
+  ta.value = '宛先に林さんを足して'
+  ta.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  assert.deepEqual(shown, ['acts', 'acts'])
+})
+
 test('停止の票の別の回答は、答えとして決める', async () => {
   const s = setup([view(1, '/ws/konan')])
   const k = '/ws/konan#k9'

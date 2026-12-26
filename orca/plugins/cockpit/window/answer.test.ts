@@ -88,5 +88,7 @@ test('チャットの担当には、郵便受けを通さず会話に送る。�
   queued = true
   assert.match(String(((await deliverAnswer(chat, { text: 'x' }, deps)) as { note?: string }).note), /作業中/)
   assert.deepEqual(await deliverAnswer({ ...chat, session: 'gone' }, { text: 'x' }, deps), { sent: false, reason: '担当のチャットが Orca に見つかりません。窓口に知らせてください' })
+  deps.orca.tell = async () => { throw Object.assign(new Error('時間切れ'), { code: 'ETIMEDOUT' }) }
+  assert.match(String(((await deliverAnswer(chat, { text: 'x' }, deps)) as { reason?: string }).reason), /送り直す前に/)
   assert.deepEqual(calls[0], ['tell', 'sess-aws', '--先に\n費用'])
 })

@@ -1675,8 +1675,9 @@ test('一緒に作る仕事の返事は、担当の Dispatch が owners[] だけ
   const rows = (x: Parameters<typeof board>[0]) => boardsOf(x.boards, now).find((b) => b.root === roots.aoba)?.d.cowork ?? []
   const v = await listen(port, s.token).until((x) => rows(x).some((r) => !!r.agent?.ask))
   const row = rows(v).find((r) => r.agent?.ask)!
-  const r = await fetch(`${origin}/api/answer`, { method: 'POST', headers: { 'content-type': 'application/json', origin, 'x-cockpit-token': s.token }, body: JSON.stringify({ root: roots.aoba, item_id: row.card.id, rev: row.card.rev, text: '費用を先に' }) })
-  assert.equal(((await r.json()) as { sent: boolean }).sent, true)
+  const answer = async (session?: string) => (await (await fetch(`${origin}/api/answer`, { method: 'POST', headers: { 'content-type': 'application/json', origin, 'x-cockpit-token': s.token }, body: JSON.stringify({ root: roots.aoba, item_id: row.card.id, rev: row.card.rev, text: '費用を先に', session }) })).json()) as { sent: boolean; reason?: string }
+  assert.match(String((await answer('sess-old')).reason), /担当が替わりました/)
+  assert.equal((await answer(row.owner.session)).sent, true)
   assert.deepEqual(calls.filter((x) => ['tell', 'sendTo'].includes(x[0]!)), [['tell', 'sess-aws', '費用を先に']])
   const op = (JSON.parse(readFileSync(path.join(roots.aoba!, '.orca', 'cockpit.user.json'), 'utf8')) as { ops: Op[] }).ops.at(-1)!
   assert.deepEqual([op.type, op.via, op.to, op.text], ['answer', 'chat', ['orca_session_id:sess-aws'], '費用を先に'])

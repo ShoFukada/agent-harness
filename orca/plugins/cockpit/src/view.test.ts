@@ -454,15 +454,16 @@ test('再14 ほかの案件の長い理由は幅70%以内で折り返す', () =>
   assert.match(rule, /white-space:normal/)
 })
 
-test('直しを頼むと、戻る先を知らせに書き、書き直されて戻った行に「直し済み」と頼んだ文を出す', () => {
+test('直しを頼むと、戻る先を知らせに書き、書き直されて戻った行に「依頼後に更新」と頼んだ文を出す', () => {
   const u = { root: '/ws/aoba', opId: 9, itemId: 'd22', rev: 2, label: FIX_SENT, title: '議事録', to: '窓口', until: NOW + 5000 }
   assert.match(text(html(model(), { ...newUi(), undos: [u] })), /直しを伝えました ?。直ると、ここに戻ります/)
   const vs = views()
   const card = vs[0]!.cockpit!.cards.find((x) => x.id === 'd22')!
   vs[0]!.log.ops.push({ op_id: 9, at: new Date(NOW).toISOString(), item_id: 'd22', item_rev: card.rev, type: 'talk', text: '日時を入れて' })
+  vs[0]!.cockpit!.applied_ops = [...(vs[0]!.cockpit!.applied_ops ?? []), 9]
   card.rev++
   const m = model({}, vs)
-  assert.match(html(m), /<b class="fixed">直し済み<\/b>/)
+  assert.match(html(m), /<b class="fixed">依頼後に更新<\/b>/)
   assert.match(text(html(m, { ...newUi(), sel: '/ws/aoba#d22' })), /依頼した修正 日時を入れて/)
 })
 

@@ -738,7 +738,7 @@ export function stripHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => st
   const meta = [
     `<span class="kind">${r.status === 'mine' ? actionVerb(c, r.agent?.ask?.kind) : KIND_LABEL[c.kind]}</span>`,
     // 幅が足りないと末尾から省くので、印は前に置く。
-    r.fixed ? '<b class="fixed">直し済み</b>' : '',
+    r.fixed ? '<b class="fixed">依頼後に更新</b>' : '',
     withId ? rowIdHtml(r) : '',
     showWs ? `<span class="ws">${esc(r.ws)}</span>` : '',
     r.stream && !c.title.includes(r.stream.title) ? `<span class="jobname">${esc(r.stream.title)}</span>` : '',

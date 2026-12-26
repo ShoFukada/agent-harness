@@ -1,5 +1,6 @@
 // 票の返答のボタン（data-act）: 操作名から処理への表と、決める・協議・答える・開くの処理。
 import { copier } from './controller-copy.ts'
+import { showActs } from './controller-nav.ts'
 import { cssEsc, type Ctx } from './controller-ctx.ts'
 import { draftFormat, DRAFT_FORMATS, OTHER, UNDO_GRACE_MS, type DraftFormat, type OpType } from './model.ts'
 import type { FocusResult, OpInput, TalkResult } from './protocol.ts'
@@ -98,7 +99,7 @@ export function acts(c: Ctx): Acts {
     ;(ui.answering ??= {})[k] = {}
     c.draw()
     try {
-      const x = await t.answer({ root: r.root, item_id: r.card.id, rev: r.card.rev, ...(text && { text }), ...(choice !== undefined && { choice }), ...(ask.sig && { sig: ask.sig }) })
+      const x = await t.answer({ root: r.root, item_id: r.card.id, rev: r.card.rev, ...(text && { text }), ...(choice !== undefined && { choice }), ...(ask.sig && { sig: ask.sig }), ...(r.owner.session && { session: r.owner.session }) })
       if (!x.sent) {
         ui.answering[k] = { error: x.reason ?? '届けられませんでした' }
         return c.draw()
@@ -192,10 +193,8 @@ export function acts(c: Ctx): Acts {
       ui.otherOpen[k] = !ui.otherOpen[k]
       c.draw()
       if (ui.otherOpen[k]) {
-        const ta = c.app.querySelector<HTMLTextAreaElement>(`textarea[data-other="${cssEsc(k)}"]`)
-        ta?.focus()
-        // 書いた文を送るボタンまで見せる（欄だけが見えて、送る所が画面の下に隠れた）。
-        ta?.closest('.strip')?.querySelector('.acts')?.scrollIntoView({ block: 'nearest' })
+        c.app.querySelector<HTMLTextAreaElement>(`textarea[data-other="${cssEsc(k)}"]`)?.focus()
+        showActs(c, k)
       }
     },
     revert: (r, el) => void act('revert', r, { target: Number(el.dataset.target) }, '戻すよう依頼しました'),

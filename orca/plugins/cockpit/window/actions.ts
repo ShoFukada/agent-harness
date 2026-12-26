@@ -101,6 +101,8 @@ export function answers(ctx: {
     if (ctx.stale()) await ctx.refresh()
     const plan = answerPlan(ws, c, id)
     if ('reason' in plan) return { sent: false, reason: plan.reason }
+    // 書いているあいだに担当が替わったら、前の担当への返事を新しい担当に届けない。
+    if (plan.via === 'chat' && plan.session !== b.session) return { sent: false, reason: '担当が替わりました。読み直して、今の担当の話を確かめてから答えてください' }
     // 見ていた画面と届け方が食い違えば送らない（端末の問いに書いた文を担当への知らせにしない・その逆もしない）。
     if ((plan.via === 'keys') !== (typeof b.sig === 'string')) return { sent: false, reason: '答える先の様子が変わりました。読み直してから、もう一度答えてください' }
     if (plan.via !== 'keys' && choice !== undefined) throw new HttpError(400, 'この問いには番号ではなく文で答えてください')

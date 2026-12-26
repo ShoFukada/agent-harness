@@ -367,6 +367,8 @@ test('直しを頼んだカードは、書き直された版が私の番に戻�
   const talk: Op = { op_id: 90, at: new Date().toISOString(), item_id: 'd21', item_rev: card.rev, type: 'talk', text: '日時を入れて' }
   assert.equal(statusOf(c, { ops: [talk] }, 'd21').fixed, undefined)
   card.rev++
+  assert.equal(statusOf(c, { ops: [talk] }, 'd21').fixed, undefined, '担当が受け取る前の、別の理由の更新')
+  c.applied_ops = [...(c.applied_ops ?? []), 90]
   assert.deepEqual([statusOf(c, { ops: [talk] }, 'd21').status, statusOf(c, { ops: [talk] }, 'd21').fixed], ['mine', '日時を入れて'])
   assert.equal(statusOf(c, { ops: [talk, { ...talk, op_id: 91, type: 'talk', text: undefined, item_rev: card.rev }] }, 'd21').fixed, undefined)
   assert.equal(statusOf(c, { ops: [talk, { ...talk, op_id: 92, type: 'undo', undo_of: 90, text: undefined }] }, 'd21').fixed, undefined)
