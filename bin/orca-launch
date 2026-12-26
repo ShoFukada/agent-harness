@@ -209,7 +209,7 @@ def select_agent(a, role):
     slots = slots_for(role)
     if a.agent not in slots:
         allowed = " か ".join(name for name in AGENTS if name in slots)
-        sys.exit("orca-launch: --lead の --agent は " + allowed)
+        sys.exit("orca-launch: %sの --agent は %s" % ("--lead " if role != "worker" else "worker ", allowed))
     if role == "worker" and a.settings is not None and not agent.accepts_settings:
         sys.exit("orca-launch: --settings は Claude Code 専用。%s の worker には --settings を付けない。検証も既定の %s で立てる"
                  % (given or "既定の " + a.agent, SLOTS["worker"].agent))

@@ -10,11 +10,13 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 from keep_testing import Base, HOOK, read
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin"))
-from agent_models import model_args  # noqa: E402
+from agent_models import SLOTS, Slot, model_args  # noqa: E402
+import main_switch  # noqa: E402
 
 COCKPIT_WRITE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "orca", "plugins", "cockpit", "bin", "cockpit-write")
 SWITCH_AGY = "~/.claude/hooks/compaction-keep.py switch --agent antigravity"
@@ -372,6 +374,11 @@ class HandoffToGemini(Base):
         ctx = json.loads(self.hook("SessionStart", source="startup", session_id="g-2"))["hookSpecificOutput"]["additionalContext"]
         self.assertIn("そのターンで hook が窓口の Run を引き継ぎ", ctx)
         self.assertNotIn("switch", ctx)
+
+    def test_changing_the_pmo_slot_to_claude_never_gives_agy_a_claude_model(self):
+        with mock.patch.dict(SLOTS, pmo=Slot("claude", "claude-custom", "high")):
+            args = main_switch.launch_args("antigravity", self.root, "続き")
+        self.assertEqual(args[args.index("--model") + 1], model_args("agy_default")[1])
 
     def test_a_ledger_without_the_kind_hands_off_to_a_claude_chat(self):
         self.now = "2026-11-20T17:00:00+09:00"

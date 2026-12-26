@@ -29,7 +29,7 @@ import time
 from cockpit_records import KEEPER, append_jsonl, cockpit, iso, load_keep, locked, orca, orca_error, orca_result, path_of, read_json, save_keep, write_json
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin"))
-from agent_models import model_args  # noqa: E402
+from agent_models import SLOTS, model_args  # noqa: E402
 
 # Orca の agent launch の --agent の名前。帳簿の main.agent と main-session.json の agent もこの名前で書く（write.ts の MAIN_AGENTS）
 AGENTS = ("claude", "antigravity")
@@ -58,7 +58,9 @@ def main_agent(root):
 def launch_args(agent, root, prompt):
     """引き継ぎで新しい窓口を起こす orca の引数（M3）。agy も Orca のチャットで起こせる（Orca 1.4.280 で確かめた。t188）。"""
     args = ["agent", "launch", "--agent", agent, "--worktree", "path:" + root, "--surface", "chat"]
-    args += model_args("pmo", target="orca") if agent == "antigravity" else []
+    if agent == "antigravity":
+        # 起こす道具は帳簿で決まる。表の pmo を別の道具に替えても、agy に Gemini 以外を渡さない（R108）。
+        args += model_args("pmo" if SLOTS["pmo"].agent == agent else "agy_default", target="orca")
     return args + ["--prompt", prompt, "--json"]
 
 
