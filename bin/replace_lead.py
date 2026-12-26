@@ -37,7 +37,7 @@ def finish(old, wt, root, started):
 def retire(old, wt, root, began):
     """立て直した旧担当を片付ける。新しい担当のターンが始まったと確かめられたら（began）、旧担当の今の Dispatch を
     worker-release（報告を済ませていなければ worker-stop）し、居場所の worktree を消す。居場所に git で追跡されていない・変更されたファイル
-    （HANDOFF などの引き継ぎ）や、作り直せない無視されたファイルが残っていれば消さない（2026-12-11 の minato-aidx の窓口は HANDOFF 2 本を
+    （HANDOFF などの引き継ぎ）や、作り直せない無視されたファイルが残っていれば消さない（2026-12-11 に、ある案件の窓口は HANDOFF 2 本を
     ~/drafts へ移してから消した）。返すのは (出力に足す片付けの記録, 窓口に知らせる 1 文か None)。"""
     dispatch = ledger.current_dispatch(old)
     rec = {"owner": old["id"], "dispatch": dispatch}

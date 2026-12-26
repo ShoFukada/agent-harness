@@ -37,7 +37,7 @@ def unsorted_utterances(report):
 def tidy_reason(keep, pending):
     """窓の整理・棚卸しの指示（state.ts の checks.unapplied_tidy）を、報告を書かずに残したままターンを終えないための差し戻し（t163）。
 
-    aoba で、合図は届いて読まれたのに、圧縮・別の依頼・許可待ちのあいだに後回しになり、窓に「実行中」のまま 9 件たまった。
+    合図は届いて読まれたのに、圧縮・別の依頼・許可待ちのあいだに後回しになり、窓に「実行中」のまま 9 件たまった。
     同じ指示の組には TIDY_NUDGE_SEC に 1 回だけ返す（subagent を待つあいだの知らせのターンで毎回止めない）。新しい指示が増えたらすぐ返す。
     pending は state.ts の checks.unapplied_tidy。None は読めなかったときで、何も返さず印も消さない。"""
     if pending is None:

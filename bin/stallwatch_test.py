@@ -395,7 +395,7 @@ cat "$f"
     def test_workers_are_found_by_the_ledger_not_by_the_worktree_parent(self):
         idle = now_ms() - 20 * MIN
         # 担当の worktree の下に窓口が立てた worker（窓口の孫）も知らせる。担当が立てた worker は担当が受けるので知らせない。
-        # 帳簿のタスクの worker が担当のチャットそのもの（2026-11-28 の aoba の t2「一緒に｜GE の案件管理」）も知らせない。
+        # 帳簿のタスクの worker が担当のチャットそのもの（2026-11-28 に起きた形）も知らせない。
         self.ledger(["by-main", ("by-lead", "s-lead"), "structured-agent-session-s-lead:z"],
                     owners=[{"id": "o1", "session": "s-lead", "state": "open"}])
         self.ps([self.main_agent()], kids=[{"paneKey": "structured-agent-session-s-lead:z", "orcaSessionId": "s-lead", "state": "done",
@@ -418,7 +418,7 @@ cat "$f"
             json.dump({"worktrees": rows}, fh)
         self.run_watch()
         self.assertEqual([a["text"] for a in self.alerts().values()], ["「ws」の worker「by-main」（タスク t0）が止まったあと、メインが 20 分動いていない"])
-        # orca agent launch のチャットの handle を terminal に書いた担当（aoba-haisha の o4 の形）が立てた worker も、担当が受けるので知らせない（t183）。
+        # orca agent launch のチャットの handle を terminal に書いた担当が立てた worker も、担当が受けるので知らせない（t183）。
         self.ledger(["by-main", ("by-lead", "s-lead")], owners=[{"id": "o1", "terminal": "orca_session_id:s-lead", "state": "open"}])
         self.run_watch()
         self.assertEqual([a["text"] for a in self.alerts().values()], ["「ws」の worker「by-main」（タスク t0）が止まったあと、メインが 20 分動いていない"])

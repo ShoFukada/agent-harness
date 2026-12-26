@@ -66,7 +66,7 @@ def bind_main(root, inp, user_turn, compose):
     """窓口を「深田さんが最後に話しかけた本線の会話」にそろえる。返すのはその会話に流す行。呼ぶ側が locked(root) を取る。
 
     Orca の Run の受け取り手は Run を作った（run-use した）会話のままで、人がその会話を閉じると、同じ worktree に新しい会話を
-    立てても知らせは届かない（2026-11-25 に aoba の窓口の Run 宛ての 58 通が 3 日残った）。そこで:
+    立てても知らせは届かない（2026-11-25 に、ある案件の窓口の Run 宛ての 58 通が 3 日残った）。そこで:
     - Orca の今の Run が帳簿の main.run_id の会話は、窓口の会話 id・会話のファイル・席を main-session.json に置き換える
       （consult --ask が写す元。11.1・11.6 の 4・7）。種類は記録にあるものを保つ
     - 深田さんの発言のターン（user_turn）で Run を持たない会話は、switch と同じ手順（take_over）で帳簿の Run を引き継ぐ。

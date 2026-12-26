@@ -554,7 +554,7 @@ class SwitchTest(FailoverTestBase):
         self.proc(101, seat=A, handle="term_1", session=S1, argv=["--settings", self.settings, "--resume", S1], reply=LIMIT_LINE)
 
     def switch_like_11_28(self):
-        """2026-11-28 15:31 の seats: 今の席 A（t.member@）が上限、B（s.fukada@）と C（admin@）は使用量不明。B は実は週の上限だった。"""
+        """2026-11-28 15:31 の seats: 今の席 A（member@）が上限、B（owner@）と C（admin@）は使用量不明。B は実は週の上限だった。"""
         self.accounts(A, {A: usage(session=100), B: usage(status="error"), C: usage(status="error")})
         self.limited_old_terminal()
         self.run_failover()
@@ -1437,7 +1437,7 @@ class ConvergeTest(FailoverTestBase):
         self.assertIn("作業中のターンがある。終わったら止める", self.band())
 
     def test_a_working_chat_that_keeps_hitting_the_limit_is_stopped(self):
-        # 調査の A（hokuto の窓口）: 監視を抱えて Orca の状態は working のまま、会話の最後が上限のエラー。
+        # 調査の A（ある案件の窓口）: 監視を抱えて Orca の状態は working のまま、会話の最後が上限のエラー。
         self.accounts(B, {A: usage(), B: usage(), C: usage()})
         self.put("agents.json", [chat_agent("chat_1", "working")])
         self.proc(301, seat=A, chat="chat_1", session=S1, reply=LIMIT_LINE)

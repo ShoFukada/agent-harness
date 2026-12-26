@@ -722,7 +722,7 @@ class LaunchTest(unittest.TestCase):
         self.assertEqual(current, json.loads(window.stdout))
 
     def test_replace_retires_the_old_lead_and_removes_its_worktree(self):
-        # 2026-12-09 aoba-ai-platform: 担当を立て直した 17 分後に深田さんが「古いほうのworker消して欲しい」。新しい担当のターンが始まったら、
+        # 2026-12-09: 担当を立て直した 17 分後に深田さんが「古いほうのworker消して欲しい」。新しい担当のターンが始まったら、
         # 旧担当の今の Dispatch（続きをたどった先）を報告を済ませていれば release、動いていれば stop し、居場所を消す。
         self.old_lead_worktree()
         links = {"task_old": {"id": "ctx_old"}, "task_old2": {"id": "ctx_old2", "follow_up_of_dispatch_id": "ctx_old"}}
@@ -827,7 +827,7 @@ class LaunchTest(unittest.TestCase):
         self.assertFalse(any("rm" in c for c in self.calls()))
 
     def test_replace_keeps_a_worktree_with_handoff_files(self):
-        # 2026-12-11 minato-aidx: 窓口は旧担当の居場所の HANDOFF 2 本を ~/drafts へ移してから消した。
+        # 2026-12-11: 窓口は旧担当の居場所の HANDOFF 2 本を ~/drafts へ移してから消した。
         # 追跡されていない・変更されたファイルと、gitignore された置き場のファイルが残っていれば消さずに止め、何が残ったかを出す。
         self.old_lead_worktree()
         os.makedirs(os.path.join(self.wt, "scratchpad"))

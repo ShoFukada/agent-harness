@@ -33,7 +33,7 @@ class ClientLeakTest(unittest.TestCase):
         self.assertEqual(client_leak.problems(CLIENT_HTML % "ご担当者様がお使いになる Claude Code・Codex と Cloudflare Workers の利用料"), [])
 
     def test_waiting_state(self):
-        # shiosai 11/25 の直し「貴社のご回答待ちとか入れなくていいよ」
+        # 11/25 の直し「貴社のご回答待ちとか入れなくていいよ」
         found = client_leak.problems(CLIENT_HTML % "No.12 は貴社のご回答待ちです。No.14 は先方の確認待ち、No.15 はお返事待ちです。")
         self.assertEqual(found, ["進行の状態の語（お返事待ち・ご回答待ち・確認待ち）"])
         self.assertTrue(client_leak.problems(CLIENT_MD % "- 連絡待ち: 2件", markdown=True))
@@ -45,7 +45,7 @@ class ClientLeakTest(unittest.TestCase):
         self.assertEqual(client_leak.problems(CLIENT_HTML % ok), [])
 
     def test_maker_explanation(self):
-        # shiosai の比較版 HTML から 3 回外した前書き（c9e24ec・78dc291・7ee339c）と、u-48「今回の対応まとめ不要」
+        # 顧客向けの比較版 HTML から 3 回外した前書き（c9e24ec・78dc291・7ee339c）と、u-48「今回の対応まとめ不要」
         found = client_leak.problems(CLIENT_HTML % "助言の中身と定型文は 11/21 修正版と同じです。" + "<h2>生成の記録</h2>")
         self.assertEqual(found, ["作り手の説明（修正版と同じ・生成の記録）"])
         self.assertEqual(client_leak.problems(CLIENT_HTML % "" + "<h3>今回の対応まとめ</h3>"), ["作り手の説明（今回の対応まとめ）"])
@@ -58,7 +58,7 @@ class ClientLeakTest(unittest.TestCase):
     def test_deck_data_audience(self):
         # medurance-web-docs の deck は .deck の data-audience で顧客向けを示す
         deck = '<div class="deck" data-headings="label" data-audience="%s"><section><p>貴社のご回答待ちです。</p></section></div>'
-        self.assertTrue(client_leak.problems(deck % "みなと商事株式会社さま向け"))
+        self.assertTrue(client_leak.problems(deck % "見本商事株式会社さま向け"))
         self.assertTrue(client_leak.problems(deck % "社外共有用"))
         self.assertEqual(client_leak.problems(deck % "internal"), [])
         self.assertEqual(client_leak.problems(deck % "社内・協力会社向けの見本（架空の案件）"), [])

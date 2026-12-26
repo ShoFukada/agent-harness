@@ -132,7 +132,7 @@ class Audience(unittest.TestCase):
         self.assertEqual(polish.ja_rules.audience('<title>報告</title>\n<meta name="audience" content="client">'), "client")
 
     def test_deck_data_audience_marks_the_reader(self):
-        self.assertEqual(polish.ja_rules.audience('<div class="deck" data-audience="みなと商事株式会社さま向け">'), "client")
+        self.assertEqual(polish.ja_rules.audience('<div class="deck" data-audience="見本商事株式会社さま向け">'), "client")
         self.assertEqual(polish.ja_rules.audience('<div class="deck" data-audience="internal">'), "internal")
 
     def test_internal_marker_keeps_the_tone(self):

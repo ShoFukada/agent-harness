@@ -1,10 +1,10 @@
 // 窓口に届いていない知らせを窓の上の帯に出す（t178）。Orca の Run の受け取り手は run-use したチャットのままで、人がそれを閉じると
-// 新しいチャットに知らせが届かない（2026-11-25 に aoba で 58 通が 3 日残った）。引き継ぎは hook がする（compaction-keep.py の bind_main）。
+// 新しいチャットに知らせが届かない（2026-11-25 に 58 通が 3 日残った）。引き継ぎは hook がする（compaction-keep.py の bind_main）。
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
 import type { Cockpit } from '../src/model.ts'
 
-/** 窓口の Run の受信箱を読む上限（新しい順）。全体の最新 300 通（inbox）からは数えない（aoba の 58 通のうち 23 通しか入っていなかった）。 */
+/** 窓口の Run の受信箱を読む上限（新しい順）。全体の最新 300 通（inbox）からは数えない（58 通のうち 23 通しか入っていなかった）。 */
 export const RUN_INBOX_LIMIT = 1000
 /** 届いていない知らせを帯に出すまでの時間。窓口が作業中でも Orca は 1 ターンの区切りで届けるので、それより長く残ったものだけを出す。 */
 export const STUCK_AFTER_MS = 10 * 60_000

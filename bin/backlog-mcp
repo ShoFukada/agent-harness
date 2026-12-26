@@ -8,7 +8,8 @@ import subprocess
 import sys
 
 
-PROJECTS = ("minato/minato-aidx", "minato/ticket", "hokuto/hokuto-ticket-ai")
+# このリポジトリは公開なので、案件の一覧は非公開の nix-darwin に置く（1行に1つ、~/medurance からの相対パス）。
+PROJECTS = Path.home() / ".config/nix-darwin/claude/backlog-projects.txt"
 PACKAGE = "backlog-mcp-server@0.26.1"
 
 
@@ -18,11 +19,15 @@ def project_root():
                          capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
     if not git.returncode:
         common = Path(git.stdout.strip()).resolve()
-        for project in PROJECTS:
+        try:
+            projects = PROJECTS.read_text(encoding="utf-8").split()
+        except OSError:
+            sys.exit("backlog-mcp: 案件の一覧（~/.config/nix-darwin/claude/backlog-projects.txt）を読めません。")
+        for project in projects:
             root = Path.home().resolve() / "medurance" / project
             if common == root / ".git":
                 return root
-    sys.exit("backlog-mcp: 対象外の作業場所です。許可された3案件のリポジトリかworktreeで起動してください。")
+    sys.exit("backlog-mcp: 対象外の作業場所です。一覧にある案件のリポジトリかworktreeで起動してください。")
 
 
 def credentials(root):

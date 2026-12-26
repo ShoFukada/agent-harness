@@ -90,7 +90,7 @@ test('書く道具: 前の形（tidy_op）の報告は、帳簿の値のまま�
   c.cards.push(tidyReport(c, { tidy_op: 3 }) as Card)
   const closed = { ...tidyReport(c, { tidy_op: 3 }), state: 'done', resolved_by: 'user', resolved_at: '2026-11-21T10:00:00+09:00' }
   assert.deepEqual(applyChange(c, { cards: [closed], applied_ops: [3] }, { log: tidyLog }).errors, [])
-  // 帳簿にある報告が無い古い反映済み（minato の op 51 の形）は、ほかの書き込みを止めない。
+  // 帳簿にある報告が無い古い反映済みは、ほかの書き込みを止めない。
   const legacy = { ...aoba(), applied_ops: [3] }
   assert.deepEqual(applyChange(legacy, { applied_ops: [4] }, { log: tidyLog }).errors, [])
 })
@@ -853,7 +853,7 @@ test('仕事の形と担当・worker（t159）: 形の無い仕事は書けず�
   const delegate = { streams: [{ ...s2, form: 'delegate' }] }
   assert.match(applyChange(c, { ...delegate, owners: [{ ...o1, state: 'done' }] }).errors.join(), /closed_by/)
   assert.deepEqual(applyChange(c, { ...delegate, owners: [{ ...o1, state: 'done', closed_by: 'R5' }] }, { rulings: [{ id: 'R5' }] }).errors, [])
-  // 担当のいない仕事を一緒に作る形に変えるなら、担当の行を同じ書き込みで足す（担当を立ててから 25 分、行が無かった minato の s6）。
+  // 担当のいない仕事を一緒に作る形に変えるなら、担当の行を同じ書き込みで足す（担当を立ててから 25 分、行が無かった仕事の形）。
   const lead = { id: 'o9', title: '配車画面の改修', stream: 's1', session: 'sess-9', worker: { run_id: 'run_l', task_id: 'task_lead' } }
   const noOwner = { ...c, owners: c.owners!.filter((o) => o.stream !== 's1') }
   assert.match(applyChange(noOwner, { streams: [{ ...s1, form: 'cowork' }] }).errors.join('\n'), /仕事 s1: 一緒に作る仕事に済んでいないタスク（t1）があるのに/)

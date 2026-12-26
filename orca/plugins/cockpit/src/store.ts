@@ -461,7 +461,7 @@ function check(cockpit: Cockpit, log: UserLog, input: Omit<OpInput, 'root'>): vo
     if (!(typeof input.text === 'string' && input.text.trim())) throw invalid('指示の文を書いてください')
     const bad = textError(input.text)
     if (bad) throw invalid(bad)
-    // 反映待ち（送信待ちも含む）の同じ指示は重ねない。重ねると窓口には同じ指示が何件も届き、窓の行も増える（t163。aoba で 9 件たまった）。
+    // 反映待ち（送信待ちも含む）の同じ指示は重ねない。重ねると窓口には同じ指示が何件も届き、窓の行も増える（t163。実際に 9 件たまった）。
     const same = openTidyOps(cockpit, log).find((o) => sameTidy(o, input.option_id, input.text))
     if (same) throw conflict(`同じ指示が反映待ちです（op ${same.op_id}）。窓口が反映すると一覧から消え、結果は報告に出ます`)
     return

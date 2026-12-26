@@ -175,7 +175,7 @@ class Switch(Base):
         self.assertEqual(self.session()["terminal"], "")
 
     def test_a_gemini_chat_spoken_to_takes_over_the_run(self):
-        # 窓口の Run を持たない agy のチャットに深田さんが話しかけると、hook がそのターンで Run を引き継ぐ（aoba の 11/28 の失敗の再現）
+        # 窓口の Run を持たない agy のチャットに深田さんが話しかけると、hook がそのターンで Run を引き継ぐ（11/28 の失敗の再現）
         with open(self.bound, "w") as fh:
             fh.write("")
         env = self.agy_env(ORCA_STRUCTURED_SESSION="1")

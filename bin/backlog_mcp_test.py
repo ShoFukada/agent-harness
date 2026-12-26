@@ -26,6 +26,9 @@ echo "$BACKLOG_DOMAIN $BACKLOG_API_KEY" >&2
 echo started
 """)
         fake.chmod(0o755)
+        self.projects = self.home / ".config/nix-darwin/claude/backlog-projects.txt"
+        self.projects.parent.mkdir(parents=True)
+        self.projects.write_text("aoba/haisha\nminato/order\nhokuto/ticket\n")
         self.env = dict(os.environ, HOME=str(self.home), PATH=str(self.home) + ":" + os.environ["PATH"],
                         BACKLOG_API_KEY="ambient", BACKLOG_DOMAIN="ambient", UNRELATED="ambient")
 
@@ -54,12 +57,12 @@ echo started
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertEqual(r.stdout, "started\n")
 
-    def test_three_roots(self):
-        for project in ("minato/minato-aidx", "minato/ticket", "hokuto/hokuto-ticket-ai"):
+    def test_listed_roots(self):
+        for project in ("aoba/haisha", "minato/order", "hokuto/ticket"):
             self.launch(self.repo(project))
 
     def test_linked_worktree_uses_original_env(self):
-        root = self.repo("minato/ticket")
+        root = self.repo("minato/order")
         self.git(root, "commit", "--allow-empty", "-m", "fixture")
         wt = self.home / "other"
         self.git(root, "worktree", "add", "--detach", str(wt))
@@ -70,10 +73,15 @@ echo started
 
     def test_outside_and_same_name_are_refused(self):
         self.launch(self.home, "対象外")
-        self.launch(self.repo("other/shiosai"), "対象外")
+        self.launch(self.repo("other/order"), "対象外")
+
+    def test_missing_list_is_refused(self):
+        root = self.repo("aoba/haisha")
+        self.projects.unlink()
+        self.launch(root, "一覧")
 
     def test_missing_empty_or_malformed_values_are_refused(self):
-        root = self.repo("minato/minato-aidx")
+        root = self.repo("aoba/haisha")
         path = root / ".env"
         path.unlink()
         self.launch(root, ".env")
