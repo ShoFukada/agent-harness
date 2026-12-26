@@ -867,7 +867,7 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
   const place = reading ? reading : !board ? '操縦席なし。ほかの案件の私の番は下に出ます' : here
     ? `${here.title}・担当 ${here.owner?.state ? OWNER_STATE[here.owner.state] : here.label}` : board.v.worktreeName ?? (board.v.here ? '作業場所' : '窓口の作業場所')
   const top = `<header class="top">
-    <div class="project"><b>${esc(name)}</b>${repeatHtml(m, ui, shown) || '<button class="flag" disabled>前にも言った</button>'}</div>
+    <div class="project"><b>${esc(name)}</b>${repeatHtml(m, ui, shown) || '<button class="flag" disabled>記録の再読を依頼</button>'}</div>
     <div class="place" title="${esc(place)}">${esc(place)}</div>
     ${paneSwitch(ui, reading ? undefined : total, sideCount)}
   </header>`
@@ -913,7 +913,7 @@ export function toastsHtml(ui: Ui, now: number, root?: string): string {
   const html = ui.toast && ui.toast.until > now
     ? `<div class="toast" role="status"><span class="tx" title="${esc(ui.toast.text)}">${esc(ui.toast.text)}</span></div>`
     : undo
-      ? `<div class="toast undo" role="status"><span class="tm" title="${esc(`${undo.label}「${undo.title}」。${undo.to}に届けます${more ? `。前の${more}件は各カードの「この操作を元に戻す」で戻せます` : ''}`)}"><span class="tv">${esc(verb)}</span>${opt ? `<span>${esc(opt)}</span>` : ''}${undo.label === FIX_SENT ? '<span>。直ると、ここに戻ります</span>' : `<span class="tt">「${esc(undo.title)}</span><span>」。${esc(undo.to)}に届けます</span>`}</span>${more ? `<span class="more">前の${more}件は各カードの「この操作を元に戻す」で戻せます</span>` : ''}<button type="button" data-act="undo" data-op="${undo.opId}" data-root="${esc(undo.root)}">元に戻す</button></div>`
+      ? `<div class="toast undo" role="status"><span class="tm" title="${esc(`${undo.label}「${undo.title}」。${undo.to}に届けます${more ? `。前の${more}件は各カードの「この操作を元に戻す」で戻せます` : ''}`)}"><span class="tv">${esc(verb)}</span>${opt ? `<span>${esc(opt)}</span>` : ''}${undo.label === FIX_SENT ? '<span>。直ると私の番に戻るので、待たずに次の件へ進めます</span>' : `<span class="tt">「${esc(undo.title)}</span><span>」。${esc(undo.to)}に届けます</span>`}</span>${more ? `<span class="more">前の${more}件は各カードの「この操作を元に戻す」で戻せます</span>` : ''}<button type="button" data-act="undo" data-op="${undo.opId}" data-root="${esc(undo.root)}">元に戻す</button></div>`
       : ''
   return html && `<div class="toasts">${html}</div>`
 }
@@ -933,7 +933,7 @@ function paneSwitch(ui: Ui, total: number | undefined, n: { talking: number; wai
  */
 function repeatHtml(m: Model, ui: Ui, shown: Board[]): string {
   if (shown.length !== 1 || !(m.panel || ui.filter)) return ''
-  return `<button class="flag repeat" type="button" data-act="repeat" data-root="${esc(shown[0]!.root)}" title="前に伝えたことを窓口が落としたときに押します。窓口が記録を読み直し、2 回押されると新しいチャットへ引き継ぎます">前にも言った</button>`
+  return `<button class="flag repeat" type="button" data-act="repeat" data-root="${esc(shown[0]!.root)}" title="前に伝えたことを窓口が落としたときに押します。窓口が記録を読み直し、2 回押されると新しいチャットへ引き継ぎます">記録の再読を依頼</button>`
 }
 
 /** 窓口を新しいチャットに引き継いだ知らせ。古い知らせで今のチャットを取り違えないよう、1 日だけ出す。 */

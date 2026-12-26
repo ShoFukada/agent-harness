@@ -248,7 +248,7 @@ test('子では案件の見出しとこの場所の仕事が私の番より前�
   const v = { ...views()[0]!, here: ['s2'] }
   const panel = model({ panel: true }, [v])
   const h = html(panel)
-  assert.match(text(h), /青葉物流 配車アプリ 前にも言った AWS 構成案・担当/)
+  assert.match(text(h), /青葉物流 配車アプリ 記録の再読を依頼 AWS 構成案・担当/)
   assert.ok(h.indexOf('AWS 構成案') < h.indexOf('class="queue"'))
   assert.ok(h.indexOf('AWS 構成案') < h.indexOf('配車画面の改修'))
   assert.equal(h.match(/class="t">AWS 構成案<\/span>/g)?.length, 1)
@@ -377,7 +377,7 @@ test('t270 パネルの5状態で見出しと切り替えを保ち、ほかの�
   const summaries = [0, 1, 2].map((total) => ({ root: '/w' + total, name: '仕事' + total, state: 'ok' as const, total, replies: 1, counts: {}, errors: [] }))
   for (const current of [v, { ...v, here: ['s2'] }, undefined, { ...v, cockpit: { ...v.cockpit!, cards: [] } }, { ...v, cockpit: undefined, errors: ['読めません'] }]) {
     const h = html(model({ panel: true, summaries, focused: v.root }, current ? [current] : []))
-    assert.match(text(h), /前にも言った .*私の番 \d+ 案件の今・待ち \d+ .*一緒に進めている仕事 \d+ .*私の番 \d+ .*ほかの案件の私の番 3 .*仕事2 .*仕事1 .*私の番が無い案件 1/)
+    assert.match(text(h), /記録の再読を依頼 .*私の番 \d+ 案件の今・待ち \d+ .*一緒に進めている仕事 \d+ .*私の番 \d+ .*ほかの案件の私の番 3 .*仕事2 .*仕事1 .*私の番が無い案件 1/)
     assert.equal(h.match(/role="tab"/g)?.length, 2)
     if (!current?.cockpit) assert.match(text(h), /ありません .*ありません/)
   }
@@ -456,7 +456,7 @@ test('再14 ほかの案件の長い理由は幅70%以内で折り返す', () =>
 
 test('直しを頼むと、戻る先を知らせに書き、書き直されて戻った行に「依頼後に更新」と頼んだ文を出す', () => {
   const u = { root: '/ws/aoba', opId: 9, itemId: 'd22', rev: 2, label: FIX_SENT, title: '議事録', to: '窓口', until: NOW + 5000 }
-  assert.match(text(html(model(), { ...newUi(), undos: [u] })), /直しを伝えました ?。直ると、ここに戻ります/)
+  assert.match(text(html(model(), { ...newUi(), undos: [u] })), /直しを伝えました ?。直ると私の番に戻るので、待たずに次の件へ進めます/)
   const vs = views()
   const card = vs[0]!.cockpit!.cards.find((x) => x.id === 'd22')!
   vs[0]!.log.ops.push({ op_id: 9, at: new Date(NOW).toISOString(), item_id: 'd22', item_rev: card.rev, type: 'talk', text: '日時を入れて' })
