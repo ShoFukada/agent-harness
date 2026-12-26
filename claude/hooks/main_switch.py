@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from cockpit_records import KEEPER, append_jsonl, cockpit, iso, load_keep, locked, orca, orca_error, orca_result, path_of, read_json, save_keep, write_json
+from cockpit_records import KEEPER, append_jsonl, chat_home, cockpit, iso, load_keep, locked, orca, orca_error, orca_result, path_of, read_json, save_keep, write_json
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin"))
 from agent_models import SLOTS, model_args  # noqa: E402
@@ -90,7 +90,7 @@ def bind_main(root, inp, user_turn, compose):
         return []
     agent = old.get("agent") if old.get("agent") in AGENTS else "claude"
     row = {"run_id": run, "agent": agent, "session_id": session, "transcript_path": inp.get("transcript_path") or "",
-           "config_dir": (os.environ.get("CLAUDE_CONFIG_DIR") or "") if agent == "claude" else "", "cwd": inp.get("cwd") or root}
+           "config_dir": (os.environ.get("CLAUDE_CONFIG_DIR") or "") if agent == "claude" else "", "cwd": chat_home(inp)}
     if all(old.get(k) == v for k, v in row.items()):
         if user_turn and os.path.exists(refused):
             os.remove(refused)

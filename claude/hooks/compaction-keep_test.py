@@ -1557,6 +1557,24 @@ class RunTakeover(Base):
         self.assertNotIn("run-use", self.calls())
         self.assertNotIn("【窓口】", out)
 
+    def test_a_chat_of_another_workspace_that_moved_here_does_not_take_over(self):
+        # 別の案件の担当が cd でこのフォルダに移ったまま発言を受け、この案件の窓口として登録された（12/26）
+        with tempfile.TemporaryDirectory() as home:
+            self.assertEqual(self.say("ホームの通信は？", CLAUDE_PROJECT_DIR=home), "")
+        self.assertNotIn("run-use", self.calls())
+        self.assertEqual(self.session()["session_id"], "s-closed")
+        self.assertEqual(self.jsonl("utterances.jsonl"), [])
+
+    def test_the_main_that_moved_away_is_still_the_main(self):
+        with tempfile.TemporaryDirectory() as away:
+            self.hook("UserPromptSubmit", env=self.env(FAKE_INBOX=self.inbox_file, FAKE_BOUND=self.bound_file, CLAUDECODE="1", CLAUDE_PROJECT_DIR=self.root),
+                      prompt="続けて", session_id=SESSION, transcript_path="/t/a.jsonl", cwd=away)
+            self.bind("run_main")
+            self.hook("UserPromptSubmit", env=self.env(FAKE_BOUND=self.bound_file, CLAUDECODE="1", CLAUDE_PROJECT_DIR=self.root),
+                      prompt="次", session_id=SESSION, transcript_path="/t/b.jsonl", cwd=away)
+        self.assertEqual((self.session()["session_id"], self.session()["cwd"]), (SESSION, self.root))
+        self.assertEqual([r["prompt"] for r in self.jsonl("utterances.jsonl")], ["続けて", "次"])
+
     def test_a_retired_chat_spoken_to_takes_over_instead_of_launching_a_handoff(self):
         self.say("引き継いで")
         self.bind("")

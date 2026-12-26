@@ -77,7 +77,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from cockpit_records import (  # noqa: E402
     ASK_ID, BINDING, CARD_ID, KEEPER, NOTICE_PREFIX, RETURN_ID, active_rulings, add_ruling, append_jsonl, append_notice, append_utterance,
-    cockpit, cockpit_root_at, cockpit_state_path, is_relay, iso, ledger_guard, load_keep, locked, mtime, norm, now, orca_mail,
+    chat_home, cockpit, cockpit_root_at, cockpit_state_path, is_relay, iso, ledger_guard, load_keep, locked, mtime, norm, now, orca_mail,
     open_lines, orca, orca_result, out, path_of, read_json, read_jsonl, ruling_line, rulings, run_orca, save_keep, state_report, ts, utterances,
     write_json
 )
@@ -656,8 +656,8 @@ HOOKS = {
 
 def conversation(inp):
     """(会話の種類, root, 相談・質問の id)。壊れた結び先や顧客の相談、worker は窓口として扱わない。"""
-    cwd = inp.get("cwd") or os.getcwd()
-    card = os.environ.get("CONSULT_CARD") or chat_card(cwd, inp)
+    home = chat_home(inp)
+    card = os.environ.get("CONSULT_CARD") or chat_card(home, inp)
     if card:
         return "card", *thread_target(card, CARD_ID)
     ask = os.environ.get("CONSULT_ASK")
@@ -665,11 +665,11 @@ def conversation(inp):
         return "ask", *thread_target(ask, ASK_ID)
     if os.environ.get("CONSULT_THREAD") or os.environ.get("ORCA_WORKER") == "1":
         return None
-    root = cockpit_root_at(cwd)
+    root = cockpit_root_at(home)
     if root:
         return "main", root, None
     if inp.get("hook_event_name") == "UserPromptSubmit":
-        root = orca_main_root(cwd)
+        root = orca_main_root(home)
         if root:
             return "bare", root, None
     return None

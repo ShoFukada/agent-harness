@@ -35,6 +35,11 @@ ASK_ID = re.compile(r"ask\d+")
 
 # ---------- 時刻・ファイル ----------
 
+def chat_home(inp):
+    """会話を起動したフォルダ。Bash の cd は hook の cwd も動かすので、どの案件の会話かを cwd で決めない。agy は起動したフォルダを渡さないので cwd を使う。"""
+    return os.environ.get("CLAUDE_PROJECT_DIR") or inp.get("cwd") or os.getcwd()
+
+
 def now():
     fixed = os.environ.get("COMPACTION_KEEP_NOW")
     if fixed:
