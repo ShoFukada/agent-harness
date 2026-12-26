@@ -9,7 +9,7 @@
 worker は ORCA_WORKER=1 と agent ごとの設定を付けた端末を作り、入力待ちを確かめてから Task を渡す。
 起動の既定は --help と claude/bin/agent_models.py を参照。--agent と --model の指定を優先する（R294）。
 Claude は Orca の席を読み、Codex は子の worktree で専用の Chrome を使い（R288・R301）、agy は Gemini に限る（R108）。
-操縦席の窓口は --cockpit-task で依頼の済の条件と発言を渡す。一緒に作る仕事の worker は担当が立てる（R145）。
+操縦席の窓口は --cockpit-task で依頼の済の条件、関係する課題、発言を渡す。一緒に作る仕事の worker は担当が立てる（R145）。
 --lead は Orca に起動を任せ、帳簿に書く行を出す。--replace は新しい担当の開始を確かめてから旧担当を片付ける。
 --stop は worker を止め、ほかの Dispatch が使っていない外部端末を閉じる。操縦席の帳簿には書き込まない。
 """
@@ -35,7 +35,7 @@ import agy_launch  # noqa: E402
 import cockpit_ledger as ledger  # noqa: E402
 import replace_lead  # noqa: E402
 from launch_runtime import SETTLED, TURN_SEEN, TURN_WAIT, repo_main, turn_started  # noqa: E402
-from orca_cli import orca  # noqa: E402
+from orca_cli import error as orca_error, orca  # noqa: E402
 from startup_screen import screen_tail, startup_screen  # noqa: E402
 
 WAIT_MS = 90000
@@ -292,7 +292,7 @@ def utterance_section(root, reqs):
 
 
 def cockpit_plan(a):
-    """--cockpit-task から題・comment・親の worktree と、済の条件・発言の原文を足した brief を決める。"""
+    """--cockpit-task から題・comment・親の worktree と、済の条件・関係する課題・発言の原文を足した brief を決める。"""
     root, path, c = launch_cockpit(a.cockpit_root)
     t = next((x for x in ledger.tasks(c) if x.get("id") == a.cockpit_task), None)
     if not t:
@@ -317,6 +317,9 @@ def cockpit_plan(a):
     tail = ""
     if lines:
         tail += "\n\n## 済の条件（操縦席の依頼。戻りはこの番号ごとに証拠を返す）\n" + "\n".join(lines) + "\n"
+    issues = ledger.issue_links(t, s)
+    if issues:
+        tail += "\n\n## 関係する課題\n" + "".join("- {key} {url}\n".format(**issue) for issue in issues)
     said = utterance_section(root, reqs)
     if said:
         tail += "\n\n" + said
@@ -327,6 +330,7 @@ def cockpit_plan(a):
         # 一緒に作る仕事は照合に使った担当の worktree をそのまま親にする（引き直して一覧から消えていると窓口の root になる）。
         "parent": lambda: "id:" + owner if (owner := lead or owner_worktree(c, t.get("stream"))) else "path:" + root,
         "tail": tail,
+        "references": [issue["url"] for issue in issues if issue["provider"] == "github"],
     }
 
 
@@ -460,7 +464,7 @@ def main():
     ap.add_argument("--replace", help="--lead で、今の担当（owners の id）を立て直す（新しい担当が始まったら旧担当を片付けて居場所を消す。"
                          "出た replaced の行と新しい担当の行を同じ書き込みで書く）")
     ap.add_argument("--title", help="仕事の短い日本語名。端末と作業場所は「作業｜<題>」になり、頭も含めて上限（names.ts の NAME_MAX）を超えると断るので、何の仕事かを先頭に短く。--cockpit-task のときはタスクの題")
-    ap.add_argument("--cockpit-task", help="操縦席のタスクの id。題・comment・親の worktree・済の条件・深田さんの発言の原文をそこから引く")
+    ap.add_argument("--cockpit-task", help="操縦席のタスクの id。題・comment・親の worktree・済の条件・関係する課題・深田さんの発言の原文をそこから引く")
     ap.add_argument("--cockpit-root", help="操縦席のあるワークスペースの root（省くと探す）")
     ap.add_argument("--spec-file", help="brief のファイル（--stop のほかは要る）")
     ap.add_argument("--task-title")
@@ -561,6 +565,12 @@ def main():
             orca("terminal", "send", "--terminal", handle, "--enter")
             out["enterResent"] = True
             out["turnStarted"] = turn_started(r["dispatchId"])
+    # Orca が Task を受け取ったあとに結ぶ。起動時に表示名が変わることがあるので、確認した ID を使う。
+    if plan and plan["references"]:
+        target = "id:" + wt["id"] if wt.get("id") else a.worktree
+        reply = orca("reference", "add", *plan["references"], "--worktree", target, timeout=10, report=False)
+        if reason := orca_error(reply):
+            out["referenceError"] = reason
     print(json.dumps(out, ensure_ascii=False))
     if out.get("turnStarted") is False:
         sys.exit("orca-launch: Orca は brief を受け取ったが（turnStart: %s）、worker %s のターンが %d 秒で始まらず、Enter を 1 回送り直しても始まらなかった。"

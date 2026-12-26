@@ -1,0 +1,54 @@
+[
+  {
+    "name": "Backlog",
+    "task": {"sources": ["https://team.backlog.com/view/OPS_2-15"]},
+    "stream": {"sources": ["https://team.backlog.jp/view/WEB-7#comment-18"]},
+    "expected": [
+      {"provider": "backlog", "key": "OPS_2-15", "url": "https://team.backlog.com/view/OPS_2-15"},
+      {"provider": "backlog", "key": "WEB-7", "url": "https://team.backlog.jp/view/WEB-7"}
+    ]
+  },
+  {
+    "name": "GitHub",
+    "task": {},
+    "stream": {"sources": ["https://github.com/acme/web-ui/issues/42"]},
+    "expected": [
+      {"provider": "github", "key": "acme/web-ui#42", "url": "https://github.com/acme/web-ui/issues/42"}
+    ]
+  },
+  {
+    "name": "両方",
+    "task": {"sources": ["https://github.com/acme/api/issues/42?tab=comments", "docs/plan.md", "https://team.backlog.jp/view/WEB-7/"]},
+    "stream": {"sources": ["https://team.backlog.jp/view/WEB-7", "https://github.com/acme/api/issues/42#issuecomment-1", "https://github.com/acme/web-ui/issues/42"]},
+    "expected": [
+      {"provider": "github", "key": "acme/api#42", "url": "https://github.com/acme/api/issues/42"},
+      {"provider": "backlog", "key": "WEB-7", "url": "https://team.backlog.jp/view/WEB-7"},
+      {"provider": "github", "key": "acme/web-ui#42", "url": "https://github.com/acme/web-ui/issues/42"}
+    ]
+  },
+  {
+    "name": "無し",
+    "task": {},
+    "stream": {},
+    "expected": []
+  },
+  {
+    "name": "URL でない sources",
+    "task": {"sources": ["議事録の3行目", "docs/plan.md", "WEB-7"]},
+    "stream": {"sources": ["acme/api#42", "github.com/acme/api/issues/42", ""]},
+    "expected": []
+  },
+  {
+    "name": "課題以外の URL",
+    "task": {"sources": [
+      "https://github.com/acme/api/pull/42", "https://github.com/acme/api/issues/new", "https://github.com/acme/api/issues/42/edit",
+      "https://github.com.example.org/acme/api/issues/42", "https://github.com@other.example/acme/api/issues/42",
+      "https://example.org/?url=https://github.com/acme/api/issues/42"
+    ]},
+    "stream": {"sources": [
+      "https://team.backlog.jp/projects/WEB", "https://team.backlog.com/view/WEB", "https://team.backlog.com/view/WEB-1/edit",
+      "https://notbacklog.com/view/WEB-1", "https://team.backlog.jp.example.org/view/WEB-1"
+    ]},
+    "expected": []
+  }
+]

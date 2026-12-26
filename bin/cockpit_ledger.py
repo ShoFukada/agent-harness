@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 from orca_cli import orca
 
@@ -37,6 +38,21 @@ def cockpit(root, *, strict=False):
 
 def tasks(c, *, pending=False):
     return [t for t in c.get("tasks") or [] if isinstance(t, dict) and (not pending or t.get("state") != "ok")]
+
+
+def issue_links(task, stream):
+    """タスク、仕事の順で sources の課題 URL を拾う。コメントや検索条件が違っても同じ課題は一度だけ渡す。"""
+    links = {}
+    for row in (task, stream):
+        for source in row.get("sources") or []:
+            if not isinstance(source, str):
+                continue
+            url = re.split(r"[?#]", source.strip(), 1)[0].removesuffix("/")
+            if m := re.fullmatch(r"(?i:https?://[a-z0-9-]+\.backlog\.(?:com|jp))/view/([A-Z0-9_]+-[1-9][0-9]*)", url, re.ASCII):
+                links[url] = {"provider": "backlog", "key": m[1], "url": url}
+            elif m := re.fullmatch(r"(?i:https?://github\.com/([a-z0-9-]+/[a-z0-9_.-]+))/issues/([1-9][0-9]*)", url, re.ASCII):
+                links[url] = {"provider": "github", "key": f"{m[1]}#{m[2]}", "url": url}
+    return list(links.values())
 
 
 def owners(c, *, active=False):

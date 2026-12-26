@@ -33,6 +33,11 @@ if args[:2] == ["worktree", "show"]:
     out({"worktree": {"path": os.environ["FAKE_WT"], "id": "r::wt", "parentWorktreeId": os.environ.get("FAKE_PARENT")}})
 elif args[:2] == ["worktree", "set"]:
     out({})
+elif args[:2] == ["reference", "add"]:
+    if os.environ.get("FAKE_REFERENCE_ERROR"):
+        print(json.dumps({"ok": False, "error": {"message": os.environ["FAKE_REFERENCE_ERROR"]}}))
+        sys.exit(1)
+    out({})
 elif args[:2] == ["terminal", "create"]:
     out({"terminal": {"handle": "term_x"}})
 elif args[:2] == ["terminal", "wait"]:
@@ -912,6 +917,50 @@ class LaunchTest(unittest.TestCase):
     def spec_text(self):
         with open(self.log + ".spec") as fh:
             return fh.read()
+
+    def test_cockpit_task_issue_links(self):
+        cases = json.loads((Path(HERE) / "testdata" / "issue-links.json").read_text(encoding="utf-8"))
+        root = self.cockpit([], said=[{"id": "u-1", "quote": "原文"}])
+        path = Path(root) / ".orca" / "cockpit.json"
+        original = path.read_text()
+        for case in cases:
+            with self.subTest(case=case["name"]):
+                c = json.loads(original)
+                task, stream = c["tasks"][0], c["streams"][0]
+                task.update(case["task"])
+                stream.update(case["stream"])
+                expected = case["expected"]
+                self.assertEqual(ol.ledger.issue_links(task, stream), expected)
+                path.write_text(json.dumps(c))
+                Path(self.log).write_text("")
+                r = self.run_cockpit(root)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertNotIn("referenceError", json.loads(r.stdout))
+                spec = self.spec_text()
+                before, after = spec.split("## 深田さんの発言の原文")
+                self.assertIn("> 原文", after)
+                bullets = [f"- {link['key']} {link['url']}" for link in expected]
+                section = "\n\n## 関係する課題\n" + "\n".join(bullets) + "\n" if bullets else ""
+                self.assertEqual(before, RULES + "\n\nbrief\n\n## 済の条件（操縦席の依頼。戻りはこの番号ごとに証拠を返す）"
+                                 + "\n- r30#1: LIMIT が 3 行の上限の文言に当たる\n" + section + "\n\n")
+                github = [link["url"] for link in expected if link["provider"] == "github"]
+                refs = [args for args in self.calls() if args[0] == "reference"]
+                self.assertEqual(refs, [["reference", "add", *github, "--worktree", "id:r::wt", "--json"]] if github else [])
+
+    def test_issue_reference_failure_still_delivers_brief(self):
+        root = self.cockpit([])
+        path = Path(root) / ".orca" / "cockpit.json"
+        c = json.loads(path.read_text())
+        c["requests"] = []
+        c["tasks"][0]["sources"] = ["https://github.com/acme/api/issues/7"]
+        path.write_text(json.dumps(c))
+        self.env["FAKE_REFERENCE_ERROR"] = "reference unavailable"
+        r = self.run_cockpit(root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        receipt = json.loads(r.stdout)
+        self.assertEqual(receipt["referenceError"], "reference unavailable")
+        self.assertEqual(receipt["dispatchId"], "ctx_1")
+        self.assertEqual(self.spec_text(), RULES + "\n\nbrief\n\n## 関係する課題\n- acme/api#7 https://github.com/acme/api/issues/7\n")
 
     def test_cockpit_task_passes_utterances_verbatim(self):
         # 原文は発言の記録の全文。記録に無い発言は依頼の引用で補う。ほかのタスクの依頼の発言は足さない。
