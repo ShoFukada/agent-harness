@@ -355,6 +355,41 @@ class WorktreeSweepTest(unittest.TestCase):
             json.dump({"tasks": [{"id": "t%d" % i, "state": st, "worker": {"run_id": "run_m", "task_id": tid}} for i, (tid, st) in enumerate(tasks)],
                        "owners": [{"id": "o%d" % i, "state": st, "worker": {"run_id": "run_m", "task_id": tid}} for i, (tid, st) in enumerate(owners)]}, fh)
 
+    def test_finished_with_open_owner_or_worker(self):
+        lead = self.worktree("lead")
+        self.workers[-1].update(taskId="task_lead", dispatchId="ctx_lead")
+        worker = self.worktree("worker")
+        self.workers[-1].update(taskId="task_worker", dispatchId="ctx_worker")
+        self.ledger(owners=[("task_lead", "open")], tasks=[("task_worker", "open")])
+        out = self.run_sweep()
+        self.assertEqual(self.kind(out, lead), "触らない")
+        self.assertIn("触らない: %s（lead）: 窓口の帳簿で担当が開いている\n" % lead, out)
+        self.assertEqual(self.kind(out, worker), "消してよい")
+
+    def test_finished_with_done_owner(self):
+        lead = self.worktree("lead")
+        self.workers[-1].update(taskId="task_lead")
+        self.ledger(owners=[("task_lead", "done"), ("task_unrelated", "open")])
+        self.assertEqual(self.kind(self.run_sweep(), lead), "消してよい")
+
+    def test_finished_send_keeps_first_owner_binding(self):
+        lead = self.worktree("lead")
+        self.workers[-1].update(taskId="task_first", dispatchId="ctx_first")
+        self.workers.append({"state": "succeeded", "liveness": "exited", "taskId": "task_next",
+                             "dispatchId": "ctx_next", "workspace": "r1::" + lead})
+        self.links["task_next"] = {"follow_up_of_dispatch_id": "ctx_first"}
+        self.ledger(owners=[("task_first", "open")])
+        self.assertEqual(self.kind(self.run_sweep(), lead), "触らない")
+
+    def test_finished_without_readable_ledger(self):
+        lead = self.worktree("lead")
+        self.workers[-1].update(taskId="task_lead")
+        self.assertEqual(self.kind(self.run_sweep(), lead), "消してよい")
+        os.makedirs(os.path.join(self.root, ".orca"))
+        with open(os.path.join(self.root, ".orca", "cockpit.json"), "w") as fh:
+            fh.write("{")
+        self.assertEqual(self.kind(self.run_sweep(), lead), "消してよい")
+
     def test_stopped_worker_counts_as_finished(self):
         # worker-stop で止めた worker（2026-11-28 の一覧で minato-aidx/task-1126-lead などが「生きている」扱いで残っていた）。
         stopped = self.worktree("stopped", finished=False)

@@ -42,6 +42,7 @@ cockpit-writeは、タスクを `ok` にする書き込みでOrcaの今のDispat
 
 見回りでは `消してよい` だけを消し、取り込むか捨てるかを人が決めるもの（`判断が要る`）は窓口の開始時に【worktree】の行で出す。消してよいのは、次の条件を全部満たすworktree。
 
+- 窓口の帳簿に、その居場所を使った開いた担当がいない。担当の行が`done`になるまでは、完了報告のあとにOrcaの会話が一覧から消えても居場所を残す。続きを頼んでTaskが変わった場合も、その居場所の最初のTaskを含めて照合する
 - 使ったworker・担当が終わっている: Dispatchが `succeeded`・`failed`・`stopped` などで、端末も終わっている。worker_doneを返さずに端末が `exited` になったDispatchは、窓口の帳簿（`.orca/cockpit.json`）にそのDispatch自身か、続き・やり直しの元をたどった先と紐づく行があり、紐づく行が全部済（タスクは `ok`、担当は `done`）なら終わったものとして扱う（Orcaの再起動で確かめられないだけの `unverifiable` は含めない）。または、ブランチのPRがdefaultブランチにマージ済み
 - 未commitの変更がなく、defaultブランチに入っていないcommitがない（PRがマージ済みで、そのあとに積んだcommitがないものを含む）
 - gitignoreされた `.env` などがルートと同じで、固有のデータ（`postgres_data` など）を持たない
