@@ -194,7 +194,7 @@ test('種類ごとの返答（R115）: 承認に当たるボタンと「直し�
   const t = text(h.slice(h.indexOf('data-strip="/ws/konan#p7"')))
   const order = ['どこで ターミナル', '打つコマンド sudo darwin-rebuild switch --flake ~/.config/nix-darwin', '手順 パスワードを入れる', '済ませたあと 窓口が launchctl list で確かめる'].map((x) => t.indexOf(x))
   assert.ok(order.every((n) => n >= 0) && [...order].sort((a, b) => a - b).join() === order.join(), t)
-  assert.deepEqual(acts('/ws/konan#a4').slice(0, 3), ['revert:戻して', 'revert:戻して', 'revert:戻して'])
+  assert.deepEqual(acts('/ws/konan#a4').filter((x) => x.startsWith('revert:')), ['revert:戻させる', 'revert:戻させる'])
 })
 
 test('送る前は宛先と改行を保った本文を出す。詰まりは理由と「答えれば進むか」', () => {

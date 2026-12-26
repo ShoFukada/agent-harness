@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, mock, test } from 'node:test'
 import { Window } from 'happy-dom'
+import { demoCards } from '../fixtures/demo.ts'
 import { sample } from '../fixtures/sample.ts'
 import { parseCockpit } from './model.ts'
 import type { CockpitView } from './protocol.ts'
@@ -581,3 +582,81 @@ for (const opts of [{ panel: true }, { window: true }]) test(`${opts.panel ? '�
   s.ctl.draw()
   assert.doesNotMatch(s.doc.body.textContent!, /この案件専用のログイン/)
 })
+
+for (const opts of [{ panel: true }, { window: true }]) {
+  const where = opts.panel ? 'パネル' : '窓'
+  test(`${where}の比較表・縦積み・数字キーは同じ案を1回だけ送る`, async () => {
+    for (const way of ['表', '縦積み', 'キー']) {
+      const v = view()
+      v.cockpit!.cards = demoCards()
+      const s = setup([v], opts)
+      s.click(`[data-sel="${R}#d314"]`)
+      const row = '[data-pick="2"]'
+      assert.ok(s.$(`${row} td:last-child > button[data-option="2"]`))
+      assert.ok(!s.$('.opts'))
+      if (way === '縦積み') s.click(`${row} [data-option="2"]`)
+      else {
+        if (way === 'キー') s.key('2')
+        else s.click(`${row} td`)
+        assert.deepEqual(ops(s), [])
+        assert.equal(s.$(`${row} th button`)!.getAttribute('aria-pressed'), 'true')
+        assert.ok(s.doc.activeElement?.classList.contains('wide-choice'))
+        s.click('.wide-choice')
+      }
+      await s.flush()
+      assert.deepEqual(ops(s), [{ root: R, item_id: 'd314', item_rev: 1, type: 'decide', option_id: '2' }], way)
+      close?.()
+      close = undefined
+    }
+  })
+
+  test(`${where}で先の手順を閉じたら次のコマンドをそのままコピーできる`, async () => {
+    const v = view()
+    const cards = demoCards()
+    v.cockpit!.cards = cards
+    const s = setup([v], opts)
+    assert.ok(s.$('.standby'))
+    cards.find((c) => c.id === 'p309')!.state = 'done'
+    s.ctl.receive({ views: [v], focused: R })
+    s.ctl.draw()
+    assert.ok(!s.$('.standby'))
+    s.click(`[data-sel="${R}#p310"]`)
+    assert.match(s.$('.materials')!.textContent!, /手順2 \/ 2/)
+    s.click('[data-act="copycmd"]')
+    await s.flush()
+    assert.deepEqual(s.clip, [cards.find((c) => c.id === 'p310')!.manual!.command])
+  })
+
+  test(`${where}の状況・許可・手順・順番待ちと、根拠や原文だけを畳む欄`, () => {
+    const v = view()
+    const cards = demoCards()
+    v.cockpit!.cards = cards
+    const s = setup([v], opts)
+    const open = (id: string) => {
+      s.click(`[data-sel="${R}#${id}"]`)
+      return s.$(opts.panel ? '.strip[aria-expanded=true] .body' : '.wdet')!
+    }
+    const standby = s.$('details.standby')!
+    assert.equal(standby.hasAttribute('open'), false)
+    assert.ok(standby.textContent!.includes(`〈${cards.find((c) => c.id === 'p309')!.title}〉が済んだら出ます`))
+    assert.ok(!s.$(`[data-sel="${R}#p310"]`))
+    const decision = open('d314')
+    assert.match(decision.querySelector('.situation')!.textContent!, /前の決定.*起きた問題.*決めること/)
+    assert.equal(decision.querySelectorAll('.choices tbody tr').length, 3)
+    assert.equal(decision.querySelector('details')!.textContent!.includes('返事が無いとき'), false)
+    const permit = open('p312')
+    assert.equal(permit.querySelectorAll('.impact tr').length, 3)
+    assert.ok(permit.querySelector('.wide-choice:disabled'))
+    assert.match(open('p309').textContent!, /手順1 \/ 2（次は：[\s\S]*所要時間[\s\S]*操作後[\s\S]*人の手が要る理由/)
+    assert.equal(open('p308').querySelectorAll('.targets tbody tr').length, 2)
+    const review = open('v299')
+    assert.match(review.textContent!, /承認のあと[\s\S]*白紙で成果物を開く[\s\S]*差分を開く/)
+    assert.match(review.querySelector('details')!.textContent!, /確認した結果[\s\S]*依頼の原文/)
+    assert.match(open('s300').textContent!, /宛先[\s\S]*経路[\s\S]*添付ファイル[\s\S]*配車一覧の見本.pdf[\s\S]*送る文面/)
+    assert.match(open('x216').querySelector('details')!.textContent!, /Session expired/)
+    assert.equal(open('q154').querySelector('.pri[data-act="talk"]')?.textContent, '担当と話す')
+    const report = open('r296')
+    assert.equal(report.querySelectorAll('[data-act="revert"]').length, 1)
+    assert.doesNotMatch(report.textContent!, /戻し方：なし/)
+  })
+}

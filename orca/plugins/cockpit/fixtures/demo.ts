@@ -6,7 +6,7 @@ import path from 'node:path'
 import { createServer, type AskCmd, type Orca, type PsRow } from '../window/server.ts'
 import { askTitle } from '../window/ask-tabs.ts'
 import type { InboxMessage } from '../window/orca-state.ts'
-import { taskSig, type Task, type Wait } from '../src/model.ts'
+import { taskSig, type Card, type Task, type Wait } from '../src/model.ts'
 import { sample, sampleChain, UNSEEN } from './sample.ts'
 
 /**
@@ -211,6 +211,32 @@ export function demoAsk(): AskCmd {
   }
 }
 
+/** カードの見本。手順の2枚目は1枚目を帳簿で閉じるまで順番待ちになる。 */
+export function demoCards(): Card[] {
+  const examples: Card[] = JSON.parse(readFileSync(new URL('./card-rewrite.json', import.meta.url), 'utf8'))
+  const common = { rev: 1, state: 'open', stream: 's1' } as const
+  return [...examples,
+    { ...common, id: 'v299', kind: 'review', title: '配車一覧の新しい並び順を確認する',
+      purpose: '出発の近い便を見落とさずに配車できるようにする。', next: '青葉物流に確認を頼む文面を作り、送信前のカードに出す。',
+      href: 'https://example.org/preview', diff: 'https://example.org/changes',
+      look_for: ['一覧の先頭に出発が一番近い便がある', '時刻が同じ便は便名の順に並ぶ'],
+      request: '朝の確認に使うので、出発が近い便から表示してください。', evidence: ['同じ時刻の便を含む12件で順番を確認した。'], fallback: '今の並び順のまま運用する。' },
+    { ...common, id: 's300', kind: 'send', title: '青葉物流に配車一覧の見本を送る',
+      quote: '新しい並び順を朝の担当者にも見せてもらえますか。', fallback: '送信せずに待つ。',
+      draft: { to: '青葉物流　配車担当', via: 'Slack', format: 'slack', href: 'https://example.org/thread',
+        attachments: ['配車一覧の見本.pdf', '並び順の変更点.pdf'], text: '配車一覧の見本を添付します。\n朝の確認で見たい順番になっているか、教えてください。' } },
+    { ...common, id: 'x216', kind: 'stuck', title: '青葉物流の配車表の取り込みが止まった',
+      situation: { problem: '配車表を読むためのログインの有効期限が切れた。' }, reason: 'Session expired (401)',
+      unblock: '青葉物流のアカウントで https://example.org/login にログインする。', fallback: '昨日の配車表で表示の確認だけを続ける。' },
+    { ...common, id: 'q154', kind: 'consult', title: '遅れている便をどこに載せるか相談する',
+      issue: '遅れた便が先頭に並ぶと、これから出発する便が見えなくなる。', stance: '遅れた便だけ別の枠に出す。',
+      href: 'https://example.org/sketch', undecided: ['何分の遅れから別枠にするか', '遅れを誰が解除するか'] },
+    { ...common, id: 'r296', kind: 'report', title: '配車一覧の見本を更新し、表示を確認した',
+      done: [{ what: '試用画面を出発順に変えた', why: '朝の点呼で使う順に合わせた', undo: '前の設定に戻す' },
+        { what: '昨日の便で表示を確認した', why: '実際に出発した順と比べられる', undo: 'なし' }] }
+  ]
+}
+
 if (import.meta.main) {
   const base = process.argv[2] ?? mkdtempSync(path.join(tmpdir(), 'cockpit-demo-'))
   const dir = path.join(base, '.app')
@@ -220,7 +246,8 @@ if (import.meta.main) {
   // 一緒に作る仕事の見本（R145）: AWS 構成案を一緒に作る仕事にし、担当がターンを終えて深田さんの返事を待っている形にする。
   // 試験（writeSample を使う）には入れない。止まった問いの行の数を変えないため。
   const file = path.join(roots.aoba!, '.orca', 'cockpit.json')
-  const aoba = JSON.parse(readFileSync(file, 'utf8')) as { streams: { id: string; title: string; form?: string; summary?: string }[]; tasks: { id: string; wait?: Wait }[]; asks?: unknown[] }
+  const aoba = JSON.parse(readFileSync(file, 'utf8')) as { cards: Card[]; streams: { id: string; title: string; form?: string; summary?: string }[]; tasks: { id: string; wait?: Wait }[]; asks?: unknown[] }
+  aoba.cards.push(...demoCards())
   aoba.asks = [{ id: 'ask5', task: 't1', memo: '.orca/consult/ask-ask5.md', from_returns: ['ask5-1'] }]
   for (const [id, form] of [['s1', 'delegate'], ['s2', 'cowork']]) aoba.streams.find((x) => x.id === id)!.form = form
   // 長い題（追加 38・42。題が数文字で切れた・待ちの文に場所を取られて消えた）と、人でない待ちの見本。

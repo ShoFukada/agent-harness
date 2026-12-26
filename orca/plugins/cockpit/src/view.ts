@@ -1,5 +1,5 @@
 // 表示の状態から HTML を作る（DOM に触らない）。窓とパネルが同じ関数を使う。
-import { actionVerb, CONTEXT_FIELDS, COUNTED, COWORK_ID, dismissable, DRAFT_FORMATS, draftFormat, FORMAT_LABEL, KIND_LABEL, OTHER, permitEffect, permitTarget, TEXT_MAX, UNDO_GRACE_MS, type Card, type CardKind, type Repo } from './model.ts'
+import { actionVerb, isNewCard, CONTEXT_FIELDS, COUNTED, COWORK_ID, dismissable, DRAFT_FORMATS, draftFormat, FORMAT_LABEL, KIND_LABEL, OTHER, permitEffect, permitTarget, TEXT_MAX, UNDO_GRACE_MS, type Card, type CardKind, type Repo } from './model.ts'
 import type { CockpitView, FocusResult, OwnerLive, RulingHit, TalkResult } from './protocol.ts'
 import type { Since } from './since.ts'
 import { BUCKET_LABEL, bucketOf, dueAt, fmtDate, hhmm, isHot, isOver, localDay, nearDate, upcomingMilestones, type Bucket } from './dates.ts'
@@ -293,8 +293,8 @@ function peek(c: Card, now: number): string {
       return rec ? pl('おすすめ', rec.label) : esc(c.purpose ?? '')
     }
     case 'review': return esc(c.look_for?.[0] ?? c.purpose ?? '')
-    case 'permit': return c.manual?.command ? `<span class="code">${esc(c.manual.command)}</span>` : esc(c.target && c.target !== c.title ? c.target : c.effect ?? '')
-    case 'stuck': return sp([esc(c.answerable ? '答えれば進む' : '私では直せない'), c.since && esc(`止まって ${ago(c.since, now)}`)])
+    case 'permit': return isNewCard(c) ? esc(c.manual?.why_human ?? c.situation?.ask) : c.manual?.command ? `<span class="code">${esc(c.manual.command)}</span>` : esc(c.target && c.target !== c.title ? c.target : c.effect ?? '')
+    case 'stuck': return isNewCard(c) ? esc(c.situation?.problem) : sp([esc(c.answerable ? '答えれば進む' : '私では直せない'), c.since && esc(`止まって ${ago(c.since, now)}`)])
     case 'consult': return esc(c.issue ?? '')
     case 'talk': return esc(c.next ?? c.last?.text ?? '')
     case 'report': return esc(c.done?.map((d) => d.what).join(' / ') ?? '')
@@ -351,6 +351,7 @@ export function manualHtml(r: Row): string {
   return [
     // どこで・手順は利用者がそのまま打つ・開く値なので、表示で空白を詰めない（verb）。
     fld('どこで', m.where ? `<div class="verb">${esc(m.where)}</div>` : ''),
+    m.targets ? `<table class="grid targets verb"><thead><tr>${m.targets.columns.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${m.targets.rows.map((row) => `<tr>${row.map((x, i) => `<td><b class="narrow">${esc(m.targets!.columns[i])}</b>${inlineRich(x, r.card.repo)}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '',
     m.command ? `<div class="fld"><span class="lb">打つコマンド</span><div class="cmd"><pre class="msg code">${esc(m.command)}</pre><button class="btn" type="button" data-act="copycmd" data-key="${esc(keyOf(r))}">コピー</button></div></div>` : '',
     m.steps?.length ? fld('手順', `<ol class="rich verb">${m.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`) : '',
     fld('済ませたあと', esc(m.check))
@@ -384,8 +385,150 @@ function detailsHtml(r: Row, ui: Ui, svg: (raw: string) => string, figures: Reco
   return `<details class="more" data-fold="${esc(key)}"${ui.open[key] ? ' open' : ''}><summary>詳細（判断材料・出典）</summary><div>${parts.join('')}</div></details>`
 }
 
+/**
+ * 見てほしい点。「1 …」と番号を書いた項目は番号付きの一覧にし（印と番号を二重にしない）、番号の無い項目（返し方の説明など）は一覧の下に添える。
+ */
+export function points(xs: string[] | undefined): string {
+  if (!xs?.length) return ''
+  const NUM = /^\s*(\d+)(?:[\s.．、)）]\s*|(?=[「『（(]))/
+  if (Number(NUM.exec(xs[0]!)?.[1]) !== 1) return `<ol class="rich">${xs.map((x) => `<li>${linkedNote(x)}</li>`).join('')}</ol>`
+  // 番号は 1 から順に続くものだけを番号と読む（「6 点ともおすすめなら」のような文の頭の数字を拾わない）。
+  let next = 1
+  const isNum = xs.map((x) => Number(NUM.exec(x)?.[1]) === next && ++next > 0)
+  const num = xs.filter((_, i) => isNum[i])
+  const rest = xs.filter((_, i) => !isNum[i])
+  return `<ol class="rich">${num.map((x) => `<li value="${NUM.exec(x)![1]}">${linkedNote(x.replace(NUM, ''))}</li>`).join('')}</ol>${rest.map((x) => `<p class="mut">${linkedNote(x)}</p>`).join('')}`
+}
+
+/** 同じ行を、枠が狭いときには上から順に読む。行内の確定ボタンはその案だけを送る。 */
+function comparison(r: Row, ui: Ui): string {
+  const c = r.card
+  if (!c.options?.length) return ''
+  const k = keyOf(r)
+  const active = r.status !== 'closed' && r.status !== 'waiting'
+  const cur = chosenOption(r, ui)
+  const attrs = `data-key="${esc(k)}"`
+  const rows = c.options.map((o, i) => {
+    const name = `案${i + 1}　${esc(o.label)}${o.recommended ? '<strong>おすすめ</strong>' : ''}`
+    const pick = active ? ` data-pick="${esc(o.id)}" ${attrs}` : ''
+    const decide = active && !ui.otherOpen[k] ? `<button type="button" class="btn${cur === o.id ? ' pri' : ''} narrow" data-act="decide" data-option="${esc(o.id)}" ${attrs} aria-label="案${i + 1}　この案で決定">この案で決定</button>` : ''
+    return `<tr${pick}><th scope="row">${active ? `<button type="button" aria-pressed="${cur === o.id}">${name}</button>` : name}</th>
+      <td><b class="narrow">どうなるか</b>${linkedNote(o.what_happens, c.repo)}</td>
+      <td><b class="narrow">良い点</b>${linkedNote(o.pros, c.repo)}</td>
+      <td><b class="narrow">リスク・手間</b>${linkedNote(o.risk_and_effort, c.repo)}${decide}</td></tr>`
+  })
+  return `<table class="grid choices"><thead><tr><th>案${active ? '（押して選択）' : ''}</th><th>選ぶとどうなるか</th><th>良い点</th><th>リスクと手間</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+}
+
+function situation(c: Card): string {
+  const permit = c.kind === 'permit'
+  const s = c.situation
+  return `<div class="situation">${fld('前の決定', linkedNote(s?.prior, c.repo))}${fld(permit ? '何の作業中か' : '起きた問題', linkedNote(s?.problem, c.repo))}${fld(permit ? '許可が要る理由' : '決めること', linkedNote(s?.ask, c.repo))}</div>`
+}
+
+function reportHtml(r: Row): string {
+  const c = r.card
+  const rows = (c.done ?? []).map((d, n) => {
+    const undo = d.undo?.trim()
+    const canUndo = undo && !/^(?:なし|無し|ない|不要)[。.]?$/.test(undo)
+    const revert = canUndo && r.status === 'mine' ? `<button class="btn quiet" type="button" data-act="revert" data-target="${n}" data-key="${esc(keyOf(r))}">戻させる</button>` : ''
+    return `<tr><th scope="row">${inlineRich(d.what, c.repo)}</th><td>${linkedNote(d.why, c.repo)}</td><td>${canUndo ? inlineRich(undo, c.repo) : ''}${revert}</td></tr>`
+  })
+  return `<table class="grid done-list"><thead><tr><th>やったこと</th><th>選んだ理由</th><th>戻し方</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+}
+
+/** パネルと窓で同じ判断材料を同じ順に出す。前の形の判断・許可・停止と next の無い確認は各画面の従来の表示を使う。 */
+export function cardContent(r: VRow, ui: Ui, svg: (raw: string) => string): { first: string; more: string } | undefined {
+  const c = r.card
+  const m = c.manual
+  const list = (xs?: string[]) => xs?.length ? `<ul class="rich">${xs.map((x) => `<li>${linkedNote(x, c.repo)}</li>`).join('')}</ul>` : ''
+  const purpose = fld('目的', linkedNote(c.purpose, c.repo))
+  const first: string[] = []
+  const more: string[] = []
+  switch (c.kind) {
+    case 'permit':
+    case 'decide':
+      if (!isNewCard(c)) return
+      if (c.kind === 'permit' && m) {
+        if (r.step) first.push(`<b>${esc(r.step)}</b>`)
+        first.push(`<div class="timing"><b>所要時間　${esc(m.time)}</b>${m.hold ? `<strong>操作後　${esc(m.hold)}</strong>` : ''}</div>`,
+          fld('人の手が要る理由', linkedNote(m.why_human, c.repo)), fld('終わると進むこと', linkedNote(c.purpose, c.repo)), manualHtml(r))
+      } else {
+        first.push(situation(c))
+        if (c.kind === 'permit') first.push(`<table class="grid impact"><tbody>
+          <tr><th scope="row">実行すること</th><td>${rich(c.target, c.repo, true)}</td></tr>
+          <tr><th scope="row">影響範囲と増える権限</th><td>${rich(c.effect, c.repo)}</td></tr>
+          <tr><th scope="row">戻し方</th><td>${linkedNote(c.undo, c.repo)}</td></tr></tbody></table>`)
+        first.push(comparison(r, ui))
+      }
+      break
+    case 'review':
+      if (!c.next) return
+      first.push(purpose, fld('承認のあと', linkedNote(c.next, c.repo)))
+      if (c.href || c.diff) first.push(`<div class="links main">${c.href ? linkBtn('白紙で成果物を開く', c.href) : ''}${c.diff ? linkBtn('差分を開く', c.diff) : ''}</div>`)
+      first.push(fld('確認事項', points(c.look_for)), sampleHtml(r))
+      more.push(fld('確認した結果', list(c.evidence)))
+      break
+    case 'send':
+      first.push(c.quote ? fld('相手の発言', `<div class="quote verb">${esc(c.quote)}</div>`) : `<p class="purp">${linkedNote(c.purpose, c.repo)}</p>`)
+      if (m) first.push(manualHtml(r))
+      first.push(optionsHtml(r, ui))
+      break
+    case 'stuck':
+      if (!isNewCard(c)) return
+      first.push(fld('止まった原因', linkedNote(c.situation?.problem, c.repo)), fld('再開するには', linkedNote(c.unblock, c.repo)), m ? manualHtml(r) : optionsHtml(r, ui))
+      if (c.reason) more.push(fld('停止の原文', `<div class="quote code">${esc(c.reason)}</div>`))
+      break
+    case 'consult':
+      first.push(fld('論点', linkedNote(c.issue, c.repo)), fld('担当の今の考え', rich(c.stance, c.repo)))
+      if (c.href) first.push(`<div class="links main">${linkBtn('たたき台を開く', c.href)}</div>`)
+      first.push(fld('分かっていること', list(c.known)), fld('話して決めたいこと', list(c.undecided)))
+      break
+    case 'report':
+      first.push(reportHtml(r))
+      break
+    default: return
+  }
+  const d = c.draft
+  if (d && c.kind !== 'review') {
+    first.push(fld('宛先', `<b class="verb">${esc(d.to)}</b>`), fld('経路', esc(d.via)),
+      fld('添付ファイル', d.attachments?.map((x) => `<strong class="verb">${esc(x)}</strong>`).join('<br>') ?? ''),
+      fld('送る文面', `<div class="msg">${esc(d.text)}</div>`), lintHtml(r))
+  }
+  if (c.elements?.length) first.push(fld('承認する要素', `<ol class="rich">${c.elements.map((e) => `<li value="${e.n}">${mono(esc(e.text))}</li>`).join('')}</ol>`))
+  first.push(fld('返事が無いとき', linkedNote(c.fallback, c.repo)))
+  if (c.request) more.push(fld('依頼の原文', `<div class="quote verb">${esc(c.request)}</div>`))
+  const sources = c.kind === 'decide' || c.kind === 'permit' ? { ...r, card: { ...c, compare: undefined } } : r
+  more.push(fld('なぜ今', rich(c.why, c.repo)), ...backgroundParts(sources, svg, r.v?.figures ?? {}))
+  const links = [
+    c.from?.href && linkBtn('元の連絡', c.from.href), d?.href && linkBtn('元のスレッド', d.href),
+    c.href && c.kind !== 'review' && c.kind !== 'consult' && linkBtn('開く', c.href),
+    c.diff && c.kind !== 'review' && linkBtn('差分', c.diff),
+    ...(c.links ?? []).map((l) => linkBtn(l.label, l.href))
+  ].filter(Boolean)
+  if (links.length) more.push(`<div class="links">${links.join('')}</div>`)
+  return { first: `<div class="materials">${first.join('')}</div>`, more: more.join('') }
+}
+
+export function standbyHtml(boards: Board[], ui: Ui): string {
+  const waiting = boards.flatMap((b) => b.d.standby.map(({ card }) => {
+    const before = b.v.cockpit!.cards.find((x) => x.id === card.after_card)
+    return `<li><b>${esc(card.title)}</b><div>〈${esc(before?.title)}〉が済んだら出ます</div></li>`
+  }))
+  return waiting.length ? `<details class="standby" data-fold="standby"${ui.open.standby ? ' open' : ''}><summary>順番待ち ${waiting.length}</summary><ul>${waiting.join('')}</ul></details>` : ''
+}
+
+export const excerptHtml = (r: Row) => r.excerpt ? `<span class="excerpt">${esc(r.excerpt)}</span>` : ''
+
 function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, figures: Record<string, string>): string {
   const c = r.card
+  const content = cardContent(r, ui, svg)
+  if (content) {
+    const key = `more:${keyOf(r)}`
+    const more = content.more ? `<details class="more" data-fold="${esc(key)}"${ui.open[key] ? ' open' : ''}><summary>根拠・原文</summary><div>${content.more}</div></details>` : ''
+    const fix = r.fix ? fld('依頼した修正', `<div class="quote">${esc(r.fix)}</div>`) : ''
+    return loginNotice(r.v, content.first + more) + content.first + fix + more + ownerHtml(r.owner, undefined, r.stream?.title) + otherHtml(r, ui)
+  }
   const parts: string[] = []
   // 何のためも、ほかの欄と同じ小見出しと値の形にする（Neon 初見 2 巡目の任意）。
   if (c.purpose) parts.push(fld('何のため', linkedNote(c.purpose, c.repo)))
@@ -394,13 +537,6 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
       if (c.from) parts.push(fld('届いた連絡', `<span class="sp">${sp([esc(c.from.who), c.from.via && esc(c.from.via), c.from.at && esc(fmtDate(c.from.at))])}</span>`))
       parts.push(fld('聞かれていること', esc(c.asked)), fld('振り分け', esc(c.routed)))
       if (c.reply) parts.push(fld('返事', c.reply === 'needed' ? '要る（担当が下書きを作成する）' : '要らない'))
-      break
-    case 'send':
-      if (c.quote) parts.push(fld('相手の発言', `<div class="quote">${esc(c.quote)}</div>`))
-      if (c.why) parts.push(fld('なぜ今', rich(c.why, c.repo)))
-      if (c.draft)
-        parts.push(`<div class="fld"><span class="lb">送る前の文面</span><div class="msg-to"><span class="sp">${sp([`宛先 <b>${esc(c.draft.to)}</b>`, c.draft.via && esc(c.draft.via)])}</span></div><div class="msg">${esc(c.draft.text)}</div></div>`, lintHtml(r))
-      parts.push(optionsHtml(r, ui))
       break
     case 'decide':
       if (c.context?.what) parts.push(fld('これは何か', rich(c.context.what, c.repo)))
@@ -431,18 +567,9 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
       parts.push(fld('私が答えれば進むか', `${c.answerable ? '進む' : '私では直せない'}${c.unblock ? `。${esc(c.unblock)}` : ''}`))
       parts.push(optionsHtml(r, ui))
       break
-    case 'consult':
-      parts.push(fld('論点', linkedNote(c.issue, c.repo)), fld('担当の今の考え', rich(c.stance, c.repo)))
-      if (c.known?.length) parts.push(fld('分かっていること', `<ul class="rich">${c.known.map((x) => `<li>${inlineRich(x, c.repo)}</li>`).join('')}</ul>`))
-      if (c.undecided?.length) parts.push(fld('決めかねていること', `<ul class="rich">${c.undecided.map((x) => `<li>${inlineRich(x, c.repo)}</li>`).join('')}</ul>`))
-      break
     case 'talk':
       if (c.last) parts.push(fld('最後のやり取り', `<div class="quote">${esc(c.last.text)}</div>${c.last.at ? `<span class="mut">${esc(fmtDate(c.last.at))}</span>` : ''}`))
       parts.push(fld('次', linkedNote(c.next, c.repo)))
-      break
-    case 'report':
-      parts.push(`<ul class="done-list">${(c.done ?? []).map((d, n) =>
-        `<li><span>${inlineRich(d.what, c.repo)}</span><button class="btn quiet" type="button" data-act="revert" data-target="${n}" data-key="${esc(keyOf(r))}">戻して</button>${d.why || d.undo ? `<small>${[d.why && `理由: ${d.why}`, d.undo && `戻し方: ${d.undo}`].filter(Boolean).map((x) => inlineRich(x!, c.repo)).join('　')}</small>` : ''}</li>`).join('')}</ul>`)
       break
   }
   const links = [
@@ -515,7 +642,8 @@ export function actsHtml(r: Row, ui: Ui, win = false): string {
   const otherText = otherOpen && (ui.other[keyOf(r)] ?? '').trim()
   const decideLabel = otherOpen ? (c.kind === 'stuck' ? '別の回答で決定' : '伝える') : !picked ? '選択肢を選択' : ui.picked[keyOf(r)] ? 'この案で決定' : '推奨案で決定'
   const ready = otherOpen ? otherText : picked
-  const decideBtn = c.options?.length || otherOpen ? b('decide', decideLabel, 'pri', ready ? '' : 'disabled') : ''
+  const wide = !otherOpen && (c.kind === 'decide' || c.kind === 'permit') && isNewCard(c)
+  const decideBtn = c.options?.length || otherOpen ? b('decide', decideLabel, wide ? 'pri wide-choice' : 'pri', ready ? '' : 'disabled') : ''
   const other = b('other', otherOpen ? '別の回答を閉じる' : '別の回答', 'quiet')
   // 「直しを伝える」（R115）: 書いた文を担当に届け（直し待ちになる）、担当と話す画面も開ける。欄を開いているあいだは、伝える・話す・やめるだけを出す。
   const fix = otherOpen ? [decideBtn, talk('担当と話す'), b('other', 'やめる', 'quiet')] : [b('other', '直しを伝える')]
@@ -535,11 +663,11 @@ export function actsHtml(r: Row, ui: Ui, win = false): string {
       break
     }
     case 'decide': btns = otherOpen ? fix : [decideBtn, ...fix]; break
-    case 'review': btns = otherOpen ? fix : [b('accept', '承認', 'pri'), ...fix, ...(c.href && !win ? [b('url', '開く', 'quiet', isWebUrl(c.href) ? `data-url="${esc(c.href)}"` : `data-file="${esc(c.href)}"`)] : [])]; break
+    case 'review': btns = otherOpen ? fix : [b('accept', '承認', 'pri'), ...fix, ...(c.href && !win && !c.next ? [b('url', '開く', 'quiet', isWebUrl(c.href) ? `data-url="${esc(c.href)}"` : `data-file="${esc(c.href)}"`)] : [])]; break
     case 'permit': btns = otherOpen ? fix : c.manual ? [b('sent', '対応済みにする', 'pri'), ...fix]
       : c.options?.length ? [decideBtn, ...fix] : [b('accept', '許可', 'pri'), b('delegate', `${c.scope ? `この案件の ${c.scope} は` : 'この案件では'}一任する`), ...fix, b('skip', '却下', 'quiet')]; break
     case 'stuck': btns = [...(c.options?.length ? [decideBtn] : []), talk(c.options?.length ? '担当と協議' : '担当を開く'), ...dismiss, ...(dismiss.length ? [] : [other])]; break
-    case 'consult': btns = [talk()]; break
+    case 'consult': btns = [b('talk', '担当と話す', 'pri')]; break
     case 'talk': btns = [talk('協議を続ける')]; break
     case 'report': btns = [b('ack', '既読にする', 'pri'), talk()]; break
   }
@@ -587,8 +715,8 @@ export function stripHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => st
     r.status === 'fixing' ? `<span>${r.pending ? '修正依頼済み（受領待ち）' : '修正待ち'}</span>` : r.talking ? '<span>協議中</span>' : ''
   ].filter(Boolean).join('')
   return `<article class="strip k-${c.kind}${isHot(c.due, now) ? ' hot' : ''}" aria-expanded="${open}" data-strip="${esc(k)}" id="s-${esc(k)}">
-    ${cleanupRow(r, `<button class="head" type="button" data-sel="${esc(k)}" aria-label="${esc(r.cleanup ? r.stream?.title : KIND_LABEL[c.kind])}: ${esc(c.title)}">
-      <span class="meta">${meta}</span>${dueHtml(c.due, now)}<span class="title">${esc(c.title)}</span>${open || r.cleanup ? '' : `<span class="peek sp">${mono(peek(c, now))}</span>`}
+    ${cleanupRow(r, `<button class="head" type="button" data-sel="${esc(k)}" aria-label="${esc(r.cleanup ? r.stream?.title : KIND_LABEL[c.kind])}: ${esc(c.title)}${r.excerpt ? `　${esc(r.excerpt)}` : ''}">
+      <span class="meta">${meta}</span>${dueHtml(c.due, now)}<span class="title">${esc(c.title)}</span>${excerptHtml(r)}${open || r.cleanup || r.excerpt ? '' : `<span class="peek sp">${mono(peek(c, now))}</span>`}
     </button>`)}
     ${open ? `<div class="body">${bodyHtml(r, ui, now, svg, fig)}${actsHtml(r, ui)}</div>` : ''}
   </article>`
@@ -742,7 +870,7 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
       ${unseen.length && ui.open.unseen ? `<div class="notes warn" role="status"><b>見ていないもの</b>${unseen.map((x) => `<div>${esc(x)}</div>`).join('')}</div>` : ''}
       ${handoffHtml(shown, now)}
       ${m.panel ? '' : casesHtml(m, ui, now)}
-      <div class="queue" aria-label="私の番">${empty}</div>
+      <div class="queue" aria-label="私の番">${empty}${standbyHtml(shown, ui)}</div>
       <aside class="side">${side}</aside>
     </main>${toast}</div>`
 }

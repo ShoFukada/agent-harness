@@ -2,7 +2,7 @@ import { actionVerb, COWORK_ID, STAGES, stageOf, FORMS, FORM_LABEL, KIND_LABEL, 
 import { fmtDate, nearDate, tokyoDay, upcomingMilestones } from './dates.ts'
 import { REPLY_LABEL, STOP_LABEL, byUrgency, countedRow, statusFallback, routeProblem, type IdleTask, type JobState, type JobView, type Row, type TaskView } from './state.ts'
 import {
-  actsHtml, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, lintHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
+  actsHtml, cardContent, excerptHtml, standbyHtml, points, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
   type Board, type Model, type Theme, type Ui, type VRow
 } from './view.ts'
 import { markdown } from './markdown.ts'
@@ -131,7 +131,7 @@ function cardRow(b: Board, r: VRow, cur: string | undefined, now: number, closed
   const sub = r.cleanup ? undefined : (r.agent?.ask?.from ? `${from}${asked}`.replace(/^・/, '') : undefined) ?? t?.task.title
   return cleanupRow(r, `<button type="button" class="cardrow k-${c.kind}${closed ? ' cl' : ''}${replyWait([r]) ? ' reply' : ''}" data-${closed ? 'dsel' : 'sel'}="${esc(keyOf(r))}" aria-current="${cur === keyOf(r)}">
     <span class="kd">${leadWord(r, closed)}${id ? `<small>${esc(id)}</small>` : ''}</span>
-    <span class="tt"><span class="tl"><span class="ti">${esc(c.title)}</span></span>${subLinesHtml([markTag(mark), ...tags(r)], recOf(r), sub)}</span>
+    <span class="tt"><span class="tl"><span class="ti">${esc(c.title)}</span></span>${excerptHtml(r)}${subLinesHtml([markTag(mark), ...tags(r)], recOf(r), sub)}</span>
     <span class="du${closed ? ' cl' : ''}">${right}</span></button>`)
 }
 
@@ -155,7 +155,7 @@ function groupHead(b: Board, sid: string, xs: VRow[], closed = false, mine = fal
 function coworkHead(b: Board, sid: string): string {
   const r = b.d.heads.find((x) => x.card.stream === sid)
   if (!r) return ''
-  return `<span class="mut">${esc(r.card.title)}</span><button class="btn quiet" type="button" data-act="focus" data-key="${esc(keyOf(r))}">担当の${r.agent?.chat ? 'チャット' : '端末'}を開く</button>`
+  return `${excerptHtml(r)}<button class="btn quiet" type="button" data-act="focus" data-key="${esc(keyOf(r))}">担当の${r.agent?.chat ? 'チャット' : '端末'}を開く</button>`
 }
 
 function viewTodo(b: Board, ui: Ui, now: number, svg: Svg): string {
@@ -177,17 +177,16 @@ function viewTodo(b: Board, ui: Ui, now: number, svg: Svg): string {
   const all = [...mine, ...together, ...fixing, ...reps]
   const cur = all.find((r) => keyOf(r) === ui.sel)
   const next = cur ? order[order.indexOf(keyOf(cur)) + 1] : undefined
-  return `<div class="wpane" aria-label="要対応">${list}${tg}${fx}${rd}</div><aside class="wside" aria-label="詳細">${cur ? detail(b, cur, ui, now, svg, next) : ''}</aside>`
+  return `<div class="wpane" aria-label="要対応">${list}${standbyHtml([b], ui)}${tg}${fx}${rd}</div><aside class="wside" aria-label="詳細">${cur ? detail(b, cur, ui, now, svg, next) : ''}</aside>`
 }
 
 /** 種類ごとの「最初に見える部分」。決めるのに要るものだけを出し、残りは「詳しく」に畳む。 */
 function firstView(r: VRow, ui: Ui, svg: Svg, now: number): string {
   const c = r.card
-  const list = (xs: string[] | undefined, ordered = false) => (xs?.length ? `<${ordered ? 'ol' : 'ul'} class="rich">${xs.map((x) => `<li>${linkedNote(x)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>` : '')
   if (c.manual) return manualHtml(r)
   // 承認を求める要素（9.2）。これでよいは、この全部の要素への承認として受け取られる。
   const elements = c.elements?.length ? fld('承認する要素', `<ol class="rich">${c.elements.map((e) => `<li value="${e.n}">${mono(esc(e.text))}</li>`).join('')}</ol>`) : ''
-  return elements + firstOfKind(r, ui, svg, list, now)
+  return elements + firstOfKind(r, ui, svg, now)
 }
 
 
@@ -199,25 +198,10 @@ function clampQuote(text: string | undefined, ui: Ui, key: string): string {
   return `<div class="quote verb">${esc(head.slice(0, 140))}…</div>${fold(ui, key, '続き', `<div class="quote verb">${esc(text)}</div>`)}`
 }
 
-/**
- * 見てほしい点。「1 …」と番号を書いた項目は番号付きの一覧にし（印と番号を二重にしない）、番号の無い項目（返し方の説明など）は一覧の下に添える。
- */
-function points(xs: string[] | undefined): string {
-  if (!xs?.length) return ''
-  const NUM = /^\s*(\d+)(?:[\s.．、)）]\s*|(?=[「『（(]))/
-  if (Number(NUM.exec(xs[0]!)?.[1]) !== 1) return `<ol class="rich">${xs.map((x) => `<li>${linkedNote(x)}</li>`).join('')}</ol>`
-  // 番号は 1 から順に続くものだけを番号と読む（「6 点ともおすすめなら」のような文の頭の数字を拾わない）。
-  let next = 1
-  const isNum = xs.map((x) => Number(NUM.exec(x)?.[1]) === next && ++next > 0)
-  const num = xs.filter((_, i) => isNum[i])
-  const rest = xs.filter((_, i) => !isNum[i])
-  return `<ol class="rich">${num.map((x) => `<li value="${NUM.exec(x)![1]}">${linkedNote(x.replace(NUM, ''))}</li>`).join('')}</ol>${rest.map((x) => `<p class="mut">${linkedNote(x)}</p>`).join('')}`
-}
-
 /** 比べた表と図（判断では選択肢と並べて最初に見せる）。 */
 const compareParts = (r: VRow, svg: Svg) => backgroundParts({ ...r, card: { ...r.card, background: undefined, quote: undefined } }, svg, r.v?.figures ?? {}).join('')
 
-function firstOfKind(r: VRow, ui: Ui, svg: Svg, list: (xs: string[] | undefined, ordered?: boolean) => string, now: number): string {
+function firstOfKind(r: VRow, ui: Ui, svg: Svg, now: number): string {
   const c = r.card
   switch (c.kind) {
     case 'review': {
@@ -231,9 +215,6 @@ function firstOfKind(r: VRow, ui: Ui, svg: Svg, list: (xs: string[] | undefined,
     case 'permit':
       // 版 2 の許すは対象と影響を判断の材料（context）に書いたものがある。対象は本文の書体にし、` で囲んだ所と SHA・ブランチ名だけ等幅にする（追加 14）。
       return [fld('何が変わるか', rich(permitEffect(c), c.repo)), fld('対象', rich(permitTarget(c), c.repo, true)), fld('戻し方', esc(c.undo)), optionsHtml(r, ui)].join('')
-    case 'send':
-      // 何への返事かを開かずに分かるよう、相手の発言の原文を本文の上に置く（info-needs 3.5）。
-      return fld('相手の発言', c.quote ? `<div class="quote verb">${esc(c.quote)}</div>` : '') + (c.draft ? `<div class="fld"><span class="lb">送る文面</span><div class="msg-to">宛先 <b>${esc(c.draft.to)}</b>${c.draft.via ? `　経路 ${esc(c.draft.via)}` : ''}</div><div class="msg">${esc(c.draft.text)}</div>${lintHtml(r)}</div>${optionsHtml(r, ui)}` : optionsHtml(r, ui))
     case 'stuck': {
       // 返事待ち・許可待ちは問いの本文と選択肢を先に出す（開かずに答えを決められるように）。読めなければ、読めなかったと書く。
       const a = r.agent
@@ -251,16 +232,14 @@ function firstOfKind(r: VRow, ui: Ui, svg: Svg, list: (xs: string[] | undefined,
         a?.ask ? '' : fld('停止の理由', c.reason ? `<div class="quote code">${esc(c.reason)}</div>` : ''), c.since ? fld(a?.ask ? '聞いた日時' : '停止日時', esc(`${fmtDate(c.since)}${a?.ask ? `（${ago(c.since, now)}前）` : ''}`)) : '',
         way ? '' : fld(a?.ask ? '答え方' : '修正方法', esc(c.unblock ?? (c.answerable ? '答えれば進む' : ''))), optionsHtml(r, ui)].join('')
     }
+    case 'send':
     case 'consult':
-      return [fld('論点', linkedNote(c.issue, c.repo)), fld('担当の今の考え', rich(c.stance, c.repo)), fld('分かっていること', list(c.known)), fld('決めかねていること', list(c.undecided))].join('')
-    case 'report':
-      return `<ul class="done-list">${(c.done ?? []).map((d, n) =>
-        `<li><span>${inlineRich(d.what, c.repo)}</span>${r.status === 'mine' ? `<button class="btn quiet" type="button" data-act="revert" data-target="${n}" data-key="${esc(keyOf(r))}">戻させる</button>` : ''}${d.why || d.undo ? `<small>${[d.why && `理由: ${d.why}`, d.undo && `戻し方: ${d.undo}`].filter(Boolean).map((x) => inlineRich(x!, c.repo)).join('　')}</small>` : ''}</li>`).join('')}</ul>`
+    case 'report': return '' // cardContent が描く
     case 'inbox':
       return [fld('届いた連絡', esc([c.from?.who, c.from?.via, c.from?.at && fmtDate(c.from.at)].filter(Boolean).join('　'))), fld('聞かれていること', esc(c.asked)), fld('振り分け', esc(c.routed))].join('')
     case 'talk':
       if (c.id.startsWith(COWORK_ID) && r.agent?.ask)
-        return [answerHtml(r, ui), c.last ? fld('直前の発言', `<div class="quote">${esc(c.last.text)}</div>`) : '', c.since ? fld('聞いた日時', esc(`${fmtDate(c.since)}（${ago(c.since, now)}前）`)) : ''].join('')
+        return [answerHtml(r, ui), fld('次', linkedNote(c.next, c.repo)), c.last ? fld('最後のやり取り', `<div class="quote">${esc(c.last.text)}</div>`) : '', c.since ? fld('聞いた日時', esc(`${fmtDate(c.since)}（${ago(c.since, now)}前）`)) : ''].join('')
       return [c.last ? fld('最後のやり取り', `<div class="quote">${esc(c.last.text)}</div>`) : '', fld('次', linkedNote(c.next, c.repo))].join('')
   }
 }
@@ -315,8 +294,10 @@ function detail(b: Board, r: VRow, ui: Ui, now: number, svg: Svg, next?: string,
     r.status === 'fixing' ? `<div class="note wait"><b>${r.pending ? '修正依頼済み（受領待ち）' : '修正待ち'}</b></div>` : '',
   ].join('')
   // 対応済みは返した答えが主役。頼んだ中身（手順・選択肢）は「詳しく」に畳む。
-  const first = closed ? '' : firstView(r, ui, svg, now)
-  const more = (closed ? firstView(r, ui, svg, now) : '') + moreView(r, svg)
+  const content = cardContent(r, ui, svg)
+  const main = content?.first ?? firstView(r, ui, svg, now)
+  const first = closed ? '' : main
+  const more = (closed ? main : '') + (content?.more ?? moreView(r, svg))
   const moreOpen = ui.open['detail-more'] ?? false
   const acts = withAnswerActs(r, ui, actsHtml(r, ui, true))
   // 「次へ」は一覧を進む操作なので、答える操作の帯ではなく詳細の上に置く（1280 で帯が折り返さないように）。
@@ -329,13 +310,14 @@ function detail(b: Board, r: VRow, ui: Ui, now: number, svg: Svg, next?: string,
     ? `<div class="first">${fld('結果', esc(`${r.how ?? ''}　${fmtDate(r.when)}${c.resolved_at_inferred ? '（時刻は推定）' : ''}${r.pending ? '・窓口の受け取り待ち' : c.resolved_by === 'user' ? '・深田さんの回答' : ''}${c.closed_without_review ? '・確認の返答なし' : ''}`))}</div>`
     : ''
   const consult = consultHtml(b.v.consults?.find((m) => m.card === c.id), c)
-  const purpose = c.purpose ? `<p class="purp">${linkedNote(c.purpose, c.repo)}</p>` : ''
+  const owner = `<div>${r.agent?.ask?.from ? `<span class="owner">${esc(r.agent.ask.from)}</span>` : ownerHtml(r.owner, r.agent ? false : b.v.owners, s?.title)}</div>`
+  const purpose = !content && c.purpose ? `<p class="purp">${linkedNote(c.purpose, c.repo)}</p>` : ''
   return `<div class="wdet k-${c.kind}" data-card="${esc(keyOf(r))}">
     <div class="dh"><div class="crumbs">${crumbs.map((x) => `<span>${x}</span>`).join('<i>›</i>')}${nextBtn}</div>
       <div class="kl"><span class="kd">${r.agent?.ask && !closed ? (r.agent.ask.kind === 'permit' ? '許可待ち' : '返事待ち') : kindName(r)}</span>${dueHtml(c.due, now)}</div>
-      <h2>${esc(c.title)}</h2><div>${r.agent?.ask?.from ? `<span class="owner">${esc(r.agent.ask.from)}</span>` : ownerHtml(r.owner, r.agent ? false : b.v.owners, s?.title)}</div></div>
+      ${content ? owner : ''}<h2>${esc(c.title)}</h2>${content ? '' : owner}</div>
     ${purpose}${loginNotice(b.v, purpose + first + more + consult + acts)}${notes}${result}${first ? `<div class="first">${first}</div>` : ''}${consult ? `<div class="first">${consult}</div>` : ''}${sent}
-    ${more ? `<details class="more-d" data-fold="detail-more"${moreOpen ? ' open' : ''}><summary>${closed ? '詳細（依頼内容・判断材料・出典）' : '詳細（判断材料・出典）'}</summary><div class="slots">${more}</div></details>` : ''}
+    ${more ? `<details class="more-d" data-fold="detail-more"${moreOpen ? ' open' : ''}><summary>${closed ? '詳細（依頼内容・判断材料・出典）' : content ? '根拠・原文' : '詳細（判断材料・出典）'}</summary><div class="slots">${more}</div></details>` : ''}
     ${closed ? '' : otherHtml(r, ui)}
     ${askOn(c) ? askBoxHtml(b, askOn(c)!, ui, now) : ''}
     ${rowId(r) ? ridHtml(rowId(r)!) : ''}

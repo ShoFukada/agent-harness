@@ -693,9 +693,10 @@ function leadOf(c: Cockpit, t: Task, facts: OrcaFacts | undefined): Owner | unde
  * 5. worker の取り込み待ち・作業中（直しを伝えたカードがあれば修正中と出す）
  * 6. 修正中: 「直しを伝える」を押したカード（深田さん待ちにしない。Astra 2 の 2）
  * 7. 相手待ち: 送ったあと返事を待つカード
- * 8. 外の待ち（wait）: 相手・出来事・日付の前は待ち、空き枠は順番待ち
- * 9. 前提待ち: after のタスクが済んでいない
- * 10. 着手できる（日付の待ちは、その日が来てもここ。済の証拠にしない）
+ * 8. 順番待ち: 結んだカードが、after_card の前のカードが閉じるのを待っている
+ * 9. 外の待ち（wait）: 相手・出来事・日付の前は待ち、空き枠は順番待ち
+ * 10. 前提待ち: after のタスクが済んでいない
+ * 11. 着手できる（日付の待ちは、その日が来てもここ。済の証拠にしない）
  * facts が無い（書く道具など）と worker の様子は入れない。
  */
 export function judgeTasks(c: Cockpit, log: UserLog, views: CardView[], facts: OrcaFacts | undefined, now: number, pending = pendingCards(c)): Map<string, TaskView> {

@@ -667,7 +667,15 @@ test('追加 27・29: 一緒に作る仕事は要対応に 1 行。返事待ち�
   const rowOf = (h: string) => h.match(/<[^>]*data-sel="\/ws\/aoba##cowork:s2"[\s\S]*?<\/button>/)?.[0] ?? ''
   assert.match(rowOf(asked), /<span class="kd">答える<small>[a-z0-9]+<\/small><\/span>/)
   assert.match(asked, /data-sel="\/ws\/aoba#r5"[^>]*>\s*<span class="kd">承認・直し<small>[a-z0-9]+<\/small><\/span>/)
-  assert.match(text(rowOf(asked)), /入口は社内向けにも描きますか？/)
+  const model = m('done')
+  const title = model.boards[0]!.v.cockpit!.streams.find((x) => x.id === 's2')!.title
+  const panel = render({ ...model, panel: true }, newUi(), NOW, (x) => x)
+  for (const [h, cls] of [[asked, 'ti'], [panel, 'title']] as const) {
+    const row = rowOf(h)
+    assert.ok(row.includes(`<span class="${cls}">${title}</span>`))
+    assert.match(row, /<span class="excerpt">入口は社内向けにも描きますか？<\/span>/)
+  }
+  assert.match(text(asked), /最後のやり取り 構成案の下書きです。 入口は社内向けにも描きますか？/)
   // 返事待ちは先頭の語と 2 行目の文で言う（札を足すと同じことを 3 度言う。design-review）。担当があなたの返事を待っている行は私の番に数える（t176）。
   assert.doesNotMatch(rowOf(asked), /class="tag miss">返事待ち（あなた）</)
   const tabN = (h: string) => Number(/data-tab="todo"[^>]*>要対応<span class="n[^"]*">(\d+)</.exec(h)![1])

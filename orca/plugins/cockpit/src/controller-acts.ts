@@ -73,14 +73,14 @@ export function acts(c: Ctx): Acts {
     }
   }
 
-  async function decide(r: VRow): Promise<void> {
+  async function decide(r: VRow, optionId?: string): Promise<void> {
     const k = keyOf(r)
     const other = (ui.other[k] ?? '').trim()
     // 別の答えを開いている間は、その文だけで決める（空のままおすすめが決まらないように）。
     // 「直しを伝える」は片付けずに、本文つきの talk として渡す（カードは直し待ちになり、担当が書き換えると私の番に戻る。R115）。停止の別の回答だけは答えとして決める。
     if (ui.otherOpen[k] && r.card.kind !== 'stuck') return other ? act('talk', r, { text: other }, '直しを伝えました') : undefined
     if (ui.otherOpen[k]) return other ? act('decide', r, { option_id: OTHER, text: other }, `別の答えで決めました`) : undefined
-    const id = chosenOption(r, ui)
+    const id = optionId ?? chosenOption(r, ui)
     const o = r.card.options?.find((x) => x.id === id)
     if (o) return act('decide', r, { option_id: o.id }, `${r.card.kind === 'permit' ? '許可しました' : '決めました'}「${o.label}」`)
   }
@@ -157,7 +157,7 @@ export function acts(c: Ctx): Acts {
 
   /** 票の操作。 */
   const onRow: Record<string, (r: VRow, el: HTMLElement) => void> = {
-    decide: (r) => void decide(r),
+    decide: (r, el) => void decide(r, el.dataset.option),
     talk: (r) => void talk(r),
     copyas: (r, el) => void (DRAFT_FORMATS.includes(el.dataset.format as DraftFormat) && copy(r, el.dataset.format as DraftFormat)),
     copycmd: (r) => void t.copy(r.card.manual?.command ?? '').then(() => c.toast('コマンドをコピーしました'), c.fail),

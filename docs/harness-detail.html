@@ -124,7 +124,7 @@ a{color:var(--focus)}
 <h2 id="s2"><span class="id">2</span>結論</h2>
 <ul class="ks">
 <li id="K1"><span class="id">K1</span>どのファイルも書き手は1種類です。帳簿は窓口だけが <code>cockpit-write</code> で、操作の記録は窓とパネルの共通の道具、発言と知らせの記録はhookだけ、窓の上の帯はstallwatchだけが書きます（図1・図2）。</li>
-<li id="K2"><span class="id">K2</span>タスクに手で書く状態は「済んでいない（open）」と「完了（ok）」だけで、残りは <code>state.ts</code> の <code>judgeTasks</code> が10の判定を上から順に照らして、事実から決めます（図8）。</li>
+<li id="K2"><span class="id">K2</span>タスクに手で書く状態は「済んでいない（open）」と「完了（ok）」だけで、残りは <code>state.ts</code> の <code>judgeTasks</code> が11の判定を上から順に照らして、事実から決めます（図8）。</li>
 <li id="K3"><span class="id">K3</span>どの流れも「記録に残す → 1行の知らせで起こす → 窓口が記録を読んで帳簿に書く」という同じ形です。知らせが失われても、hookが記録から名指しして拾い直します（図9〜図12）。</li>
 <li id="K4"><span class="id">K4</span><code>cockpit-write</code> が断る規則は25の束で、受付・タスクの書き込み・操作の反映・文面・返しの反映の5か所で書き込みを止めます。通らなければ何も書かずに理由を返します（図14）。</li>
 </ul>
@@ -327,6 +327,8 @@ a{color:var(--focus)}
 <p class="answer">私の番に数えるのは停止・許可・判断・送信前・確認の5種類で、結んだタスクを済にするのは確認の「承認」だけです。</p>
 <details><summary>細部</summary>
 <ul>
+<li>判断・許可・停止などの票は、最初に「前の決定・起きた問題・決めること」の枠を出し、選ぶとどうなるか・良い点・リスクと手間を1つの表で比べる。書き方の元の文書は cockpit skillの <code>references/cards.md</code> と、例を集めた <code>references/card-cases.md</code></li>
+<li>前の手順が済むまで押せないカードは <code>after_card</code> で前のカードを指す。窓口が前のカードを閉じるまでは要対応に出さず件数にも入れず、要対応の下の「順番待ち」に畳んで置く（図8のJ8）</li>
 <li>相談は要対応に並ぶが数えない。受信は全体のタブの「見張る」、報告は要対応の下の「報告（参照のみ）」に並ぶ</li>
 <li>判断・許可・確認・送信前の「直しを伝える」は、カードを閉じずに本文つきの操作として担当に届く。そのあいだタスクは「修正中」で、件数から外れる（図8のJ6）</li>
 <li>Orcaで止まったworkerや担当は、窓口が書かなくても窓が停止の票にする。窓口が停止のカードを書くのは、担当が質問で止まったときだけ</li>
@@ -415,9 +417,9 @@ a{color:var(--focus)}
 
 <h3 id="s4-6"><span class="id">4.6</span>タスクの状態の決まり方</h3>
 <figure id="f8"><div class="sc">
-<svg class="dg" viewBox="0 0 1040 560" role="img" font-family="'Hiragino Sans','Noto Sans JP',sans-serif">
+<svg class="dg" viewBox="0 0 1040 596" role="img" font-family="'Hiragino Sans','Noto Sans JP',sans-serif">
 <title>図8タスクの状態の決まり方</title>
-<rect class="bg" width="1040" height="560"/>
+<rect class="bg" width="1040" height="596"/>
 <text class="s" x="24" y="20">ID</text><text class="s" x="64" y="20">条件（上から順に照らし、最初に当たった行で決まる）</text><text class="s" x="600" y="20">state</text><text class="s" x="704" y="20">窓の1行の例</text>
 <rect class="soft" x="16" y="32" width="1008" height="32" rx="4"/><text class="n" x="24" y="53">J1</text><text x="64" y="53">stateがok、または結んだ確認のカードが承認された</text><text class="h tc" x="600" y="53">ok</text><text x="704" y="53">完了</text>
 <rect class="pw" x="16" y="68" width="1008" height="32" rx="4"/><text class="n" x="24" y="89">J2</text><text x="64" y="89">結んだ開いた停止のカードがある</text><text class="h tw" x="600" y="89">stop</text><text x="704" y="89">止まっている（w1）</text>
@@ -426,27 +428,28 @@ a{color:var(--focus)}
 <rect class="soft" x="16" y="196" width="1008" height="52" rx="4"/><text class="n" x="24" y="217">J5</text><text x="64" y="217">workerがworker_doneを返した</text><text x="64" y="237">workerが動いている</text><text class="h" x="600" y="217">wait</text><text class="h" x="600" y="237">run</text><text x="704" y="217">workerの結果の取り込み待ち</text><text x="704" y="237">workerが作業中</text>
 <rect class="soft" x="16" y="252" width="1008" height="32" rx="4"/><text class="n" x="24" y="273">J6</text><text x="64" y="273">確認などのカードで「直しを伝える」が押された</text><text class="h" x="600" y="273">run</text><text x="704" y="273">修正中（v91の直し）</text>
 <rect class="soft" x="16" y="288" width="1008" height="32" rx="4"/><text class="n" x="24" y="309">J7</text><text x="64" y="309">送ったあと返事を待つカード（state: waiting）がある</text><text class="h" x="600" y="309">wait</text><text x="704" y="309">田中さんの返事待ち（利用上限の回答）</text>
-<rect class="soft" x="16" y="324" width="1008" height="128" rx="4"/><text class="n" x="24" y="345">J8</text><text x="64" y="345">解けていない待ち（wait）がある。種類で分かれる</text>
-<text x="88" y="369">person: 外の相手の返事</text><text class="h" x="600" y="369">wait</text><text x="704" y="369">先方の担当者の返事待ち（認証情報）</text>
-<text x="88" y="393">event: 人の返事でない出来事（need件で解ける）</text><text class="h" x="600" y="393">wait</text><text x="704" y="393">Botが次の知らせを送るを待つ（1/3件届いた）</text>
-<text x="88" y="417">date: 確かめる日の前</text><text class="h" x="600" y="417">wait</text><text x="704" y="417">12/4に確かめる: 通知が出たか</text>
-<text x="88" y="441">slot: 空き枠が無い（窓口が外すまで）</text><text class="h" x="600" y="441">idle</text><text x="704" y="441">空き枠の順番待ち（workerの上限）</text>
-<rect class="soft" x="16" y="456" width="1008" height="32" rx="4"/><text class="n" x="24" y="477">J9</text><text x="64" y="477">afterのタスクが済んでいない</text><text class="h" x="600" y="477">idle</text><text x="704" y="477">前提待ち（t104「…」）</text>
-<rect class="soft" x="16" y="492" width="1008" height="52" rx="4"/><text class="n" x="24" y="513">J10</text><text x="64" y="513">上のどれでもない</text><text class="s" x="64" y="533">dateの日が来たものもここ（日付は済の証拠にしない）</text><text class="h" x="600" y="513">run</text><text x="704" y="513">着手できる</text><text class="s" x="704" y="533">日が来たら「確かめる日が来た: 通知が出たか」</text>
+<rect class="soft" x="16" y="324" width="1008" height="32" rx="4"/><text class="n" x="24" y="345">J8</text><text x="64" y="345">結んだカードが、前のカード（after_card）が閉じるのを待っている</text><text class="h" x="600" y="345">idle</text><text x="704" y="345">順番待ち（「権限を付ける」の完了待ち）</text>
+<rect class="soft" x="16" y="360" width="1008" height="128" rx="4"/><text class="n" x="24" y="381">J9</text><text x="64" y="381">解けていない待ち（wait）がある。種類で分かれる</text>
+<text x="88" y="405">person: 外の相手の返事</text><text class="h" x="600" y="405">wait</text><text x="704" y="405">先方の担当者の返事待ち（認証情報）</text>
+<text x="88" y="429">event: 人の返事でない出来事（need件で解ける）</text><text class="h" x="600" y="429">wait</text><text x="704" y="429">Botが次の知らせを送るを待つ（1/3件届いた）</text>
+<text x="88" y="453">date: 確かめる日の前</text><text class="h" x="600" y="453">wait</text><text x="704" y="453">12/4に確かめる: 通知が出たか</text>
+<text x="88" y="477">slot: 空き枠が無い（窓口が外すまで）</text><text class="h" x="600" y="477">idle</text><text x="704" y="477">空き枠の順番待ち（workerの上限）</text>
+<rect class="soft" x="16" y="492" width="1008" height="32" rx="4"/><text class="n" x="24" y="513">J10</text><text x="64" y="513">afterのタスクが済んでいない</text><text class="h" x="600" y="513">idle</text><text x="704" y="513">前提待ち（t104「…」）</text>
+<rect class="soft" x="16" y="528" width="1008" height="52" rx="4"/><text class="n" x="24" y="549">J11</text><text x="64" y="549">上のどれでもない</text><text class="s" x="64" y="569">dateの日が来たものもここ（日付は済の証拠にしない）</text><text class="h" x="600" y="549">run</text><text x="704" y="549">着手できる</text><text class="s" x="704" y="569">日が来たら「確かめる日が来た: 通知が出たか」</text>
 </svg></div>
 <figcaption><span class="id">図8</span>タスクの状態の決まり方（<code>state.ts</code> の <code>judgeTasks</code>）。1行は1つの判定。stateの値は、ok（完了）・stop（止まっている）・wait（待ち）・run（作業中・着手できる）・idle（未着手）。赤茶は止まり、黄土は深田さんの番、緑は済。</figcaption>
 </figure>
-<p class="answer">窓口がタスクに手で書くのはopenとokだけで、それ以外は上の10の判定の順で、事実から決まります（R204）。窓・パネル・hook・書く道具がみな同じこの関数を通します。</p>
+<p class="answer">窓口がタスクに手で書くのはopenとokだけで、それ以外は上の11の判定の順で、事実から決まります（R204）。窓・パネル・hook・書く道具がみな同じこの関数を通します。</p>
 <details><summary>細部</summary>
 <ul>
 <li>J3が4・5より上にあるのは、workerが動いていても終わっていても、次に動くのが深田さんだから。worker_doneの取り込み待ちより深田さん待ちが勝つ</li>
 <li>J5では窓・パネル・hookがOrcaの今のDispatchを使う。パネルは表示中だけ、60秒以上の間隔でOrcaのCLIから担当のチャットやDispatch、問いを読む。書く道具はW25で担当やworkerを閉じるときにDispatchを確かめる</li>
 <li>一緒に作る担当がターンを終えて24時間以上たち、作業がなく、タスクが済か外の待ちだけなら「片付け候補」と出す。要対応には数えない。窓とパネルの「片付ける」は対象の担当を指定した<code>tidy</code>の操作で窓口に届く。外の待ちは残す</li>
 <li>窓口は「片付ける」の操作番号を <code>owners[].closed_by</code> に書く（例 <code>op:42</code>、W25）。担当の居場所には <code>orca-launch --lead</code> がGitのロックを付ける。会話を閉じても居場所は残り、担当を片付けるときに解除する</li>
-<li>担当はworkerに数えない。担当の受け取りは <code>owners[].worker</code> に書き、タスクの <code>worker</code> に古い担当の受け取りが残っていても（Dispatchのチャットが同じ仕事の開いた担当のもの）、J4・J5に当てない。開いた担当のいる仕事の着手できるタスクは、J10で「担当「&lt;題&gt;」が受け持つ」と出る（t159）</li>
+<li>担当はworkerに数えない。担当の受け取りは <code>owners[].worker</code> に書き、タスクの <code>worker</code> に古い担当の受け取りが残っていても（Dispatchのチャットが同じ仕事の開いた担当のもの）、J4・J5に当てない。開いた担当のいる仕事の着手できるタスクは、J11で「担当「&lt;題&gt;」が受け持つ」と出る（t159）</li>
 <li>待ちは4種類だけ書ける。深田さんを待つものは <code>wait</code> に書かず、頼むカードの <code>tasks</code> から指す。person・eventの待ちを解いた事実は、発言・知らせ・操作・議事録を <code>wait.met[]</code> の <code>by</code> で指して書く</li>
 <li>カードの効果は図5の右の列。J1の「承認」は、窓口がまだ反映していない今のrevへの取り消されていない承認か、窓口が深田さんの操作で閉じたカードの今のrevへの承認</li>
-<li>元の文書: cockpit skillの <code>references/schema.md</code>「タスクの今の決まり方」（ここと同じ10の判定で書いてある）</li>
+<li>元の文書: cockpit skillの <code>references/schema.md</code>「タスクの今の決まり方」（ここと同じ11の判定で書いてある）</li>
 </ul>
 </details>
 

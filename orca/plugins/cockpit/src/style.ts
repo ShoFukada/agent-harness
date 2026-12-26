@@ -147,6 +147,48 @@ body { margin:0; }
 .ck .k-inbox { --kc:var(--k-inbox); } .ck .k-send { --kc:var(--k-send); } .ck .k-decide { --kc:var(--k-decide); } .ck .k-review { --kc:var(--k-review); }
 .ck .k-permit { --kc:var(--k-permit); } .ck .k-stuck { --kc:var(--k-stuck); } .ck .k-talk { --kc:var(--k-talk); } .ck .k-report { --kc:var(--k-report); } .ck .k-consult { --kc:var(--k-consult); }
 
+/* パネルの各票と窓の詳細欄を同じ幅で判定する。 */
+.ck .strip:has(.materials), .ck.win .wdet:has(.materials) { container:card / inline-size; }
+.ck .materials { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere; line-height:1.7; }
+/* 長い手順や選択肢を操作の帯で覆わない。 */
+.ck .body:has(.materials) .acts, .ck.win .wdet:has(.materials) .dbtn { position:static; }
+.ck .excerpt { display:block; grid-column:1 / -1; white-space:pre-wrap; overflow-wrap:anywhere; font-size:var(--fs-s); }
+.ck .standby { padding:12px 16px; border-top:1px solid var(--rule); overflow-wrap:anywhere; }
+.ck .standby summary { cursor:pointer; font-weight:600; }
+.ck .standby ul { display:grid; gap:8px; list-style:none; padding:0; margin:8px 0 0; }
+.ck .standby li div { color:var(--ink2); }
+.ck .situation, .ck .timing { display:grid; gap:12px; padding:12px; background:var(--sunk); border-radius:8px; }
+.ck.pnl .situation, .ck.pnl .timing { background:var(--surface); }
+.ck .situation .lb { color:var(--ink2); }
+.ck .timing strong { color:var(--hot); }
+.ck .grid { table-layout:fixed; width:100%; border-collapse:collapse; overflow-wrap:anywhere; text-align:left; }
+.ck .grid :is(td,th) { vertical-align:top; padding:8px; border:1px solid var(--rule); }
+.ck .grid thead, .ck .impact th { background:var(--sunk); color:var(--ink2); font-size:var(--fs-xs); }
+.ck .impact th { width:30%; }
+.ck .targets { white-space:pre-wrap; }
+.ck .choices thead th:nth-child(2) { width:32%; }
+.ck .choices [data-pick] { cursor:pointer; background:var(--surface); }
+.ck .choices [data-pick]:hover { background:var(--sunk); }
+.ck .choices tr:has([aria-pressed=true]) { background:var(--sunk); }
+.ck .choices th button { padding:0; border:0; background:none; font-weight:600; text-align:left; overflow-wrap:anywhere; }
+.ck .choices th button::before { content:'○ '; color:var(--ink3); }
+.ck .choices th button[aria-pressed=true]::before { content:'● '; color:var(--focus); }
+.ck .choices strong { display:block; color:var(--focus); font-size:var(--fs-xs); }
+.ck .grid .narrow { display:none; }
+@container card (max-width:600px) {
+  .ck :is(.choices,.targets), .ck :is(.choices,.targets) :is(tr,td,th) { display:block; }
+  .ck :is(.choices,.targets) thead, .ck .acts .wide-choice { display:none; }
+  .ck :is(.choices,.targets) tbody { display:block; border-bottom:1px solid var(--rule); }
+  .ck :is(.choices,.targets) tr { padding:12px; border-top:1px solid var(--rule); }
+  .ck :is(.choices,.targets) :is(td,th) { padding:0; border:0; }
+  .ck .choices th { font-size:var(--fs-l); }
+  .ck .choices td, .ck .targets td + td { margin-top:8px; }
+  .ck :is(.choices,.targets) .narrow { display:block; }
+  .ck :is(.choices,.targets) b.narrow { color:var(--ink2); font-size:var(--fs-xs); }
+  .ck .choices button.narrow { margin-top:12px; width:100%; }
+  .ck .choices td:last-child > b { color:var(--ink); }
+}
+
 /* 開いた票の中身 */
 .ck .body { padding:0 16px 16px 16px; display:grid; gap:12px; min-width:0; }
 .ck .fld { display:grid; gap:4px; min-width:0; }
@@ -158,6 +200,8 @@ body { margin:0; }
 @container (max-width:520px) { .ck .ctx { grid-template-columns:minmax(0,1fr); gap:0; } .ck .ctx dd { margin-bottom:8px; } }
 .ck .rich ul { margin:4px 0; padding-left:1.2em; }
 .ck .rich p { margin:0 0 4px; }
+.ck .grid .rich p:last-child { margin:0; }
+.ck :is(ol,ul).rich { margin:0; padding-left:1.6em; }
 .ck .msg { border:1px solid var(--rule); border-radius:10px; background:var(--sunk); padding:8px 12px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:var(--fs-s); max-height:22em; overflow:auto; }
 .ck .msg-to { font-size:var(--fs-xs); color:var(--ink2); }
 .ck .cmd { display:flex; gap:8px; align-items:flex-start; }
@@ -189,9 +233,8 @@ body { margin:0; }
 .ck a.inl, .ck button.inl { border:0; background:none; padding:0; color:var(--focus); text-decoration:underline; text-underline-offset:2px; }
 .ck .owner { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; font-size:var(--fs-xs); color:var(--ink3); }
 .ck .owner b { color:var(--ink2); font-weight:600; }
-.ck .done-list { display:grid; gap:8px; margin:0; padding:0; list-style:none; }
-.ck .done-list li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 8px; align-items:start; border-bottom:1px solid var(--rule2); padding-bottom:8px; }
-.ck .done-list small { grid-column:1; color:var(--ink3); font-size:var(--fs-xs); }
+.ck .done-list .btn { display:block; white-space:normal; }
+.ck .materials .msg { max-height:none; }
 .ck .other textarea { width:100%; field-sizing:content; min-height:calc(6lh + 18px); max-height:50vh; resize:vertical; font:inherit; font-size:var(--fs-s); line-height:1.6; border:1px solid var(--ink3); border-radius:8px; padding:8px 8px; background:var(--surface); color:var(--ink); }
 .ck .other .cnt { font-size:var(--fs-xs); color:var(--ink3); }
 
@@ -726,6 +769,7 @@ body { margin:0; }
 .ck.win .dw li.ok .cb { background:var(--ink2); border-color:var(--ink2); }
 .ck.win .dw li.ok .cb::after { content:""; position:absolute; left:3px; top:0; width:3px; height:7px; border:solid var(--surface); border-width:0 2px 2px 0; transform:rotate(45deg); }
 .ck.win .login { margin:8px 16px 0; font-size:var(--fs-s); }
+.ck .body .purp, .ck.win .first .purp { margin:0; overflow-wrap:anywhere; }
 .ck.win .purp { margin:8px 16px 0; font-size:var(--fs-s); color:var(--ink2); line-height:1.6; }
 .ck.win .recm { display:block; min-width:0; font-size:var(--fs-xs); color:var(--ink2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ck.win details.cont summary { cursor:pointer; font-size:var(--fs-xs); color:var(--focus); padding:4px 0; }
