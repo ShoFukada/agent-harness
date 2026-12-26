@@ -455,6 +455,38 @@ test('止まった問いに窓から答える: 選択肢は押した文を、書
   assert.equal((s.$(`textarea[data-ansdraft="${k}"]`) as HTMLTextAreaElement).value, '')
 })
 
+for (const opts of [{ panel: true }, { window: true }]) test(`${opts.panel ? 'パネル' : '窓'}: 書いているあいだに担当が替わったら、前の担当への下書きを新しい担当に送らない`, async () => {
+  const v = view()
+  v.cockpit!.streams.find((x) => x.id === 's2')!.form = 'cowork'
+  const own = v.cockpit!.owners!.find((o) => o.stream === 's2')!
+  const live = (session: string) => [{ session, kind: 'chat', state: 'done', updatedAt: NOW - 60_000, last: '費用と構成図のどちらを先に説明しますか？' }] as never
+  v.owners = live(own.session!)
+  const s = setup([v], opts)
+  const k = `${R}##cowork:s2`
+  if (opts.window) {
+    s.ui.sel = k
+    s.ctl.draw()
+  }
+  const box = () => s.$('textarea[data-ansdraft]') as HTMLTextAreaElement
+  box().value = 'A 案で進めて'
+  box().dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  const next = structuredClone(v)
+  next.cockpit!.owners!.find((o) => o.id === own.id)!.session = 'sess-new'
+  next.owners = live('sess-new')
+  s.ctl.receive({ views: [next], focused: R })
+  s.ctl.draw()
+  assert.equal(box().value, '')
+  s.$(`[data-act="answer"][data-key="${k}"][data-write]`)!.removeAttribute('disabled')
+  s.click(`[data-act="answer"][data-key="${k}"][data-write]`)
+  await s.flush()
+  assert.equal(s.calls.filter((c) => c[0] === 'answer').length, 0)
+  box().value = '費用を先に'
+  box().dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  s.click(`[data-act="answer"][data-key="${k}"][data-write]`)
+  await s.flush()
+  assert.equal((s.calls.filter((c) => c[0] === 'answer').at(-1)![1] as { session: string }).session, 'sess-new')
+})
+
 test('明暗と案件の一覧の開閉は localStorage に覚える', () => {
   const s = setup()
   s.click('[data-theme="dark"]')

@@ -13,6 +13,9 @@ export function answerWay(r: VRow): AnswerWay | undefined {
 
 const WHERE: Record<AnswerWay, string> = { keys: '端末に送る', reply: '聞いた worker に返す', dispatch: '担当に送る' }
 
+/** 書きかけと送信の状態の鍵。書いているあいだに担当が替わったら、前の担当への返事を新しい担当の欄に出さない。 */
+export const answerKey = (r: VRow) => keyOf(r) + (r.owner.session ? `@${r.owner.session}` : '')
+
 const busyOf = (ui: Ui, k: string) => !!ui.answering?.[k] && !ui.answering[k]!.error
 const btnOf = (k: string, busy: boolean) => (label: string, attrs: string, cls = '') =>
   `<button class="btn${cls ? ` ${cls}` : ''}" type="button" data-act="answer" data-key="${esc(k)}" ${attrs}${busy ? ' disabled' : ''}>${esc(label)}</button>`
@@ -22,7 +25,7 @@ export function answerActs(r: VRow, ui: Ui): string {
   const way = answerWay(r)
   const ask = r.agent?.ask
   if (!way || !ask) return ''
-  const btn = btnOf(keyOf(r), busyOf(ui, keyOf(r)))
+  const btn = btnOf(keyOf(r), busyOf(ui, answerKey(r)))
   return way === 'keys' ? (ask.choices ?? []).map((c, i) => btn(c.label, `data-choice="${c.n}"`, ask.kind === 'permit' && i === 0 ? 'pri' : '')).join('')
     : way === 'reply' ? (ask.options ?? []).map((o, i) => btn(o, `data-option="${i}"`)).join('') : ''
 }
@@ -35,10 +38,10 @@ export const withAnswerActs = (r: VRow, ui: Ui, acts: string) =>
 export function answerHtml(r: VRow, ui: Ui): string {
   const way = answerWay(r)
   if (!way) return ''
-  const k = keyOf(r)
+  const k = answerKey(r)
   const ask = r.agent!.ask!
   const busy = busyOf(ui, k)
-  const btn = btnOf(k, busy)
+  const btn = btnOf(keyOf(r), busy)
   const picks = way === 'keys' ? ask.choices ?? [] : way === 'reply' ? (ask.options ?? []).map((label, i) => ({ n: i, label, note: undefined })) : []
   const notes = picks.some((c) => c.note) ? `<ul class="anslist">${picks.map((c) => `<li><b>${esc(c.label)}</b>${c.note ? `<span class="mut">${esc(c.note)}</span>` : ''}</li>`).join('')}</ul>` : ''
   const writable = way !== 'keys' || !!ask.free

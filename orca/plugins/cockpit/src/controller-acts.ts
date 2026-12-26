@@ -1,5 +1,6 @@
 // 票の返答のボタン（data-act）: 操作名から処理への表と、決める・協議・答える・開くの処理。
 import { copier } from './controller-copy.ts'
+import { answerKey } from './window-answer.ts'
 import { showActs } from './controller-nav.ts'
 import { cssEsc, type Ctx } from './controller-ctx.ts'
 import { draftFormat, DRAFT_FORMATS, OTHER, UNDO_GRACE_MS, type DraftFormat, type OpType } from './model.ts'
@@ -89,7 +90,7 @@ export function acts(c: Ctx): Acts {
   }
 
   async function answer(r: VRow, el: HTMLElement): Promise<void> {
-    const k = keyOf(r)
+    const k = answerKey(r)
     const ask = r.agent?.ask
     if (!t.answer || !ask || (ui.answering?.[k] && !ui.answering[k]!.error)) return
     const d = el.dataset

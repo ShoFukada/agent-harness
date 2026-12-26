@@ -180,7 +180,7 @@ test('種類ごとの返答（R115）: 承認に当たるボタンと「直し�
     const h = html(model(), { ...newUi(), sel })
     return [...h.slice(h.indexOf('class="queue"')).matchAll(/data-act="([a-z]+)"[^>]*>([^<]+)</g)].map((m) => `${m[1]}:${m[2]}`)
   }
-  assert.deepEqual(acts('/ws/aoba#d22'), ['copy:コピーしてスレッドを開く', 'sent:送信済みにする', 'other:直しを伝える', 'skip:送信しない', 'polish:Neonで磨く'])
+  assert.deepEqual(acts('/ws/aoba#d22'), ['copy:コピーしてスレッドを開く', 'sent:送信済みにする', 'other:直しを伝える', 'skip:送信しない', 'polish:Neonで言い回しを整える'])
   assert.deepEqual(acts('/ws/aoba#r5'), ['accept:承認', 'other:直しを伝える'])
   assert.deepEqual(acts('/ws/aoba#d21'), ['decide:図はこのまま、本文で説明するで決める', 'other:直しを伝える'])
   assert.deepEqual(acts('/ws/konan#p7'), ['accept:許可', 'delegate:この案件の 本番 は一任する', 'other:直しを伝える', 'skip:却下'])
@@ -227,7 +227,7 @@ test('何もしなくてよいのは見ていないものが無いときだけ�
   assert.match(text(html(model({}, empty))), /私の番 0 ありません/)
   const t = text(html(model({ unseen: [{ name: '試し置き場', path: '/x' }] }, empty)))
   assert.match(t, /私の番 0 ありません/)
-  assert.match(t, /読めていない連絡・案件 1/)
+  assert.match(t, /窓口が読めていない連絡・案件 1/)
   // 一覧は上の「読めていない連絡・案件 n」から開き、案件の列には重ねて出さない。
   assert.ok(!/Teams 病院の情報部: .* から読めていない/.test(text(html(model()))))
   assert.match(text(html(model(), { ...newUi(), open: { unseen: true } })), /Teams 病院の情報部: .* から読めていない/)

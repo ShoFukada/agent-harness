@@ -696,7 +696,7 @@ export function actsHtml(r: Row, ui: Ui, win = false): string {
   }
   if (c.draft && r.status === 'mine' && !otherOpen) {
     const running = ui.polish[keyOf(r)]?.state === 'running'
-    btns.push(b('polish', running ? '磨いています…' : 'Neonで磨く', 'quiet', running ? 'disabled' : ''))
+    btns.push(b('polish', running ? '整えています…' : 'Neonで言い回しを整える', 'quiet', running ? 'disabled' : ''))
   }
   // 片付いた・顧客待ちの票には、片付ける操作を出さない（開いて読み返すだけ）。
   if (r.status === 'closed' || r.status === 'waiting') btns = btns.filter((x) => x.includes('data-act="url"'))
@@ -890,7 +890,7 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
   return `<div class="ck${m.panel ? ' pnl' : ''}" data-theme="${ui.dark ? 'dark' : 'light'}">${top}
     <main class="board${m.panel ? ' panel' : ''}" data-pane="${ui.pane ?? 'queue'}">
       ${errs.length ? `<div class="errs" role="alert">${errs.map((e) => `<div>${esc(e)}</div>`).join('')}</div>` : ''}${choresHtml(shown.flatMap((b) => b.d.gaps), notes.filter(isSoft).length, 'chores')}
-      ${unseen.length ? `<button class="flag warn" type="button" data-act="unseen" aria-expanded="${!!ui.open.unseen}">読めていない連絡・案件 ${unseen.length}</button>` : ''}
+      ${unseen.length ? `<button class="flag warn" type="button" data-act="unseen" aria-expanded="${!!ui.open.unseen}">窓口が読めていない連絡・案件 ${unseen.length}</button>` : ''}
       ${unseen.length && ui.open.unseen ? `<div class="notes warn" role="status"><b>窓口が読めていないもの</b>${unseen.map((x) => `<div>${esc(x)}</div>`).join('')}<div>窓口が直すので、ここで押すものはありません</div></div>` : ''}
       ${handoffHtml(shown, now)}
       ${m.panel ? '' : casesHtml(m, ui, now)}
