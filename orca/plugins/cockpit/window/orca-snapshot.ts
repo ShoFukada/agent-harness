@@ -1,5 +1,6 @@
 // 窓の常駐のプロセスが Orca から読む事実（OrcaSnapshot）と、その読み方（readSnapshot）。
 // 1 回の読み直しは、Orca の一覧を読んだところと、Dispatch まで読み終えたところの 2 度、その時点でそろった値を丸ごと公開する（途中の値を見せない）。
+import { observeTurns } from './turns.ts'
 import type { Files } from '../src/store.ts'
 import type { Ask, AutomationFact, AutomationRun, DispatchFact, OwnerLive, QuestionFact } from '../src/protocol.ts'
 import { coworkIdle, coworkSessions } from '../src/state.ts'
@@ -73,6 +74,7 @@ export const emptyCache = (): SnapshotCache => ({ links: new Map(), runsBy: new 
 
 export type SnapshotWs = { root: string; files: Files; warnings?: string[] }
 export type SnapshotDeps<W extends SnapshotWs> = {
+  dir?: string
   orca: Orca
   cache: SnapshotCache
   /** Orca の一覧を読み終えた時点の値を公開する。sync より前に呼ぶ（新しく見張る案件の行が先にそろうように）。 */
@@ -90,14 +92,7 @@ export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, pre
   try {
     const [rowsNow, tl, plugins, ags, repos] = await Promise.all([orca.ps(), orca.terminals(), orca.plugins().catch(() => undefined), orca.agents().catch(() => undefined), orca.repos().catch(() => undefined)])
     const terms = new Map(tl.map((t) => [`${t.tabId}:${t.leafId}`, t.handle]))
-    // done の stateStartedAt は終了時刻で、許可待ちから戻ると再開の時刻に変わる。観測した開始を同じターンの間だけ保つ。
-    const previous = new Map(prev.ps.flatMap((r) => r.agents.map((a) => [a.orcaSessionId || a.paneKey, a] as const)))
-    for (const a of rowsNow.flatMap((r) => r.agents)) {
-      const old = previous.get(a.orcaSessionId || a.paneKey)
-      const sameTurn = old && (a.state === 'working' ? old.state === 'blocked' || old.state === 'waiting' || old.stateStartedAt === a.stateStartedAt
-        : old.state !== 'done' || (a.state === 'done' && old.stateStartedAt === a.stateStartedAt))
-      a.turnStartedAt ??= sameTurn ? old.turnStartedAt : a.state === 'working' ? a.stateStartedAt : undefined
-    }
+    await observeTurns(d.dir, rowsNow, prev.ps)
     const chats = new Set(await liveChats([...new Set([...prev.chats, ...chatHandles([...d.workspaces()].flatMap((ws) => ws.files.log.ops))])], orca.chatOpen, cache.closedChats))
     // 失敗の理由と答えの無い question は inbox にしかない。読めなければ前のまま（失敗の理由は文から推す）。
     const inbox = await orca.inbox?.().catch((e: Error) => void console.error(`inbox: ${e.message}`))

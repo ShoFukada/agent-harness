@@ -39,6 +39,8 @@ orca-launch --worktree id:<worktree id> --cockpit-task t69 --spec-file <brief>
 
 - 取り込み済み・使い終わった worktree を残さない（ベルの印が残り、人間にとって見づらくなる）
 
+一緒に作る仕事で、担当が今のターンに `ball: "lead"` と書き、問いや協議を残さずに終えたら「担当の番」。この返事だけで `in-review` や未読の印を付けず、ほかのカードも含めた `jobs[].orca` に合わせる。
+
 操縦席のあるワークスペースでは、窓のカードとサイドバーで同じ仕事が同じ名前・同じ状態で表示されるようにする。そのため、窓口がカードや仕事の状態を変えたら、判定済みの状態（`node ~/.config/agent-harness/orca/plugins/cockpit/window/state.ts <root>` の `jobs[]`）に合わせて、その仕事の担当の worktree に次のコマンドを打つ。`jobs[].orca` は仕事単位の名前と状態なので、worker の worktree には打たない（worker は上の「worker を立てるとき」の表示名のまま、comment だけを書き換える）。
 
 ```bash

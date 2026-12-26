@@ -546,6 +546,7 @@ function check(cockpit: Cockpit, log: UserLog, input: Omit<OpInput, 'root'>): vo
 export const lockLog = (root: string) => lock(path.join(root, '.orca', 'cockpit.user.json.lock'))
 /** cockpit.json を書く道具（window/write.ts）と移し替え（migrate-v3）が取るロック。 */
 export const lockCockpit = (root: string) => lock(path.join(root, '.orca', 'cockpit.json.lock'))
+export const lockTurns = (dir: string) => lock(path.join(dir, 'turns.json.lock'))
 /** 郵便受けの控え（dir/mailbox.json）を決めるロック。窓と cockpit-mail が取る。 */
 // 持っている間に orca を 2 回（terminal list・create、各 15 秒まで）呼ぶので、待ちと古いと見なすまでをそれより長くとる（生きている持ち主のロックを奪わない）。
 export const lockMailbox = (dir: string) => lock(path.join(dir, 'mailbox.json.lock'), 60_000, 45_000)

@@ -8,13 +8,14 @@ import { report, type StateReport } from '../src/report.ts'
 import { coworkIdle, type OrcaFacts } from '../src/state.ts'
 import { emptyFiles, leadTimes, loadFiles, readReceipts, type Files } from '../src/store.ts'
 import { CHAT_HANDLE, chatHandles, coordinating, currentDispatches, readRuns, failuresOf, liveChats, orcaAgents, orcaDispatches, pluginProblem, type Chain, type Failure, type PluginRow, type PsRow, type RunPage, type RunWorker, type WorkerShow } from './orca-state.ts'
+import { restoreTurns } from './turns.ts'
 import { orcaCli, TERMINAL_LIMIT } from './orca-cli.ts'
 
 /**
  * Dispatch の問い合わせは worker の記録がある済んでいないタスクがあるときだけにする（hook は発言のたびに走るので、要らない呼び出しを省く）。
  * worktree ps と端末の一覧は毎回読む（担当のチャットだけが止まった案件でも、窓と同じ詰まりを出すため）。
  */
-export async function orcaFacts(root: string, c: Cockpit, ps: () => Promise<PsRow[]>, terminals: () => Promise<{ handle: string; leafId: string; tabId: string }[]>, show: (dispatch: string) => Promise<WorkerShow | null>, chain?: Chain, failures?: () => Promise<Record<string, Failure>>, chats?: { handles: string[]; open?: (handle: string) => Promise<boolean> }, ownersOf?: () => Promise<OwnerLive[]>, runs?: { list: (cursor?: string) => Promise<RunPage>; workers: (run: string) => Promise<RunWorker[]>; last?: (handle: string) => Promise<string | null> }): Promise<{ facts?: OrcaFacts; state: StateReport['orca'] }> {
+export async function orcaFacts(root: string, c: Cockpit, ps: () => Promise<PsRow[]>, terminals: () => Promise<{ handle: string; leafId: string; tabId: string }[]>, show: (dispatch: string) => Promise<WorkerShow | null>, chain?: Chain, failures?: () => Promise<Record<string, Failure>>, chats?: { handles: string[]; open?: (handle: string) => Promise<boolean> }, ownersOf?: () => Promise<OwnerLive[]>, runs?: { list: (cursor?: string) => Promise<RunPage>; workers: (run: string) => Promise<RunWorker[]>; last?: (handle: string) => Promise<string | null> }, liveSummaries?: Files['live']): Promise<{ facts?: OrcaFacts; state: StateReport['orca'] }> {
   const workers = c.tasks.some((t) => t.worker && t.state !== 'ok')
   try {
     const { current, status } = chain && workers ? await currentDispatches(c, chain, new Map()) : { current: {}, status: {} }
@@ -24,6 +25,7 @@ export async function orcaFacts(root: string, c: Cockpit, ps: () => Promise<PsRo
     for (const t of terms) byPane.set(`${t.tabId}:${t.leafId}`, t.handle)
     // 失敗の理由（利用枠・ログイン切れ）は inbox にしかないので、失敗で止まったエージェントがいるときだけ読む（窓と同じ）。
     const fails = failures && rows.some((r) => r.agents.some((a) => a.mainAgent?.outcome === 'failure')) ? await failures().catch(() => ({})) : {}
+    if (liveSummaries && c.streams.some((s) => liveSummaries[s.id]?.ball === 'lead')) await restoreTurns(cockpitDir(), rows)
     const agents = orcaAgents(root, rows, byPane, c, dispatches, current, fails).workers
     const facts: OrcaFacts = { workers: agents, dispatches, current, owners, terminals: [...terms.map((t) => t.handle), ...live], terminalsPartial: terms.length >= TERMINAL_LIMIT }
     // 一緒に作る仕事の担当が worker を待っているか（窓と同じ）。作業中でない担当がいるときだけ読み、読めなければ分からないまま渡す。
@@ -31,8 +33,15 @@ export async function orcaFacts(root: string, c: Cockpit, ps: () => Promise<PsRo
     if (runs && idle.length) {
       const cache = new Map<string, string | null>()
       facts.coordinating = await readRuns(runs.list, cache).then(() => coordinating(idle, cache, runs.workers, c.main?.run_id), () => undefined)
-      // worker を待つ担当でも最後の段落が問いなら返事待ちにするので、その担当の最後の返事だけ読む（窓は全部の担当の分を読んでいる）。
-      const asking = new Set(idle.filter((o) => o.session && facts.coordinating?.[o.id]?.length).map((o) => o.session!))
+      // worker 待ちの問いと、今のターンに「担当の番」と書いた返事だけ、窓と同じ本文を読む。
+      const asking = new Set<string>()
+      for (const o of idle) {
+        if (!o.session) continue
+        const stream = c.owners?.find((x) => x.id === o.id)?.stream
+        const summary = stream && liveSummaries?.[stream]
+        const started = owners?.find((a) => a.session === o.session)?.turnStartedAt ?? agents.find((a) => a.session === o.session)?.turnStartedAt
+        if (facts.coordinating?.[o.id]?.length || (summary && summary.ball === 'lead' && started && Date.parse(summary.at) >= started)) asking.add(o.session)
+      }
       if (runs.last && asking.size && owners)
         facts.owners = await Promise.all(owners.map(async (a) => {
           if (!asking.has(a.session) || a.state !== 'done') return a
@@ -51,7 +60,7 @@ export async function stateOf(root: string, orca = orcaCli(process.env.COCKPIT_O
   if (!files.cockpit) throw new Error(files.errors[0] ?? `${root}/.orca/cockpit.json がありません`)
   // プラグインの状態は毎回見る（Orca に合わせた切り替えが止まったことを、メインが利用者に頼めるように）。読めなければ黙る。
   const [{ facts, state }, plugins] = await Promise.all([
-    orcaFacts(root, files.cockpit, orca.ps, orca.terminals, orca.show, { tasks: orca.runTasks, link: orca.taskLink }, orca.inbox && (async () => failuresOf(await orca.inbox!())), { handles: chatHandles(files.log.ops), open: orca.chatOpen }, orca.agents, orca.runs && orca.runWorkers && { list: orca.runs, workers: orca.runWorkers, last: orca.chatLast }),
+    orcaFacts(root, files.cockpit, orca.ps, orca.terminals, orca.show, { tasks: orca.runTasks, link: orca.taskLink }, orca.inbox && (async () => failuresOf(await orca.inbox!())), { handles: chatHandles(files.log.ops), open: orca.chatOpen }, orca.agents, orca.runs && orca.runWorkers && { list: orca.runs, workers: orca.runWorkers, last: orca.chatLast }, files.live),
     orca.plugins().catch((): PluginRow[] | undefined => undefined)
   ])
   // 見張る仕事の automation が Orca にあるか（checks.watch_unknown）。読めなければ確かめない。
@@ -70,8 +79,9 @@ export async function filesStateOf(root: string, now = Date.now()): Promise<Stat
   return report(files.cockpit, files.log, files.archive, { workers: [], live: files.live }, 'skipped', now, undefined, await fileOpts(files, root))
 }
 
+const cockpitDir = () => process.env.COCKPIT_DIR ?? path.join(os.homedir(), 'Library/Application Support/cockpit')
 const fileOpts = async (files: Files, root: string) => ({
-  leadTimes: leadTimes(await readReceipts(process.env.COCKPIT_DIR ?? path.join(os.homedir(), 'Library/Application Support/cockpit'), root)), utterances: files.utterances, notices: files.notices, firstSeen: files.firstSeen, taskSeen: files.taskSeen, rulings: files.rulings, consults: files.consults, marks: files.marks, asks: files.asks, askMarks: files.askMarks, root })
+  leadTimes: leadTimes(await readReceipts(cockpitDir(), root)), utterances: files.utterances, notices: files.notices, firstSeen: files.firstSeen, taskSeen: files.taskSeen, rulings: files.rulings, consults: files.consults, marks: files.marks, asks: files.asks, askMarks: files.askMarks, root })
 
 if (import.meta.main) {
   const args = process.argv.slice(2)

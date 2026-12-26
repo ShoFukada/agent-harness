@@ -235,7 +235,7 @@ export function createBoards(opts: {
         const opened = [...snap.chats].filter((h) => !base.chats.has(h))
         snap = opened.length ? { ...next, chats: new Set([...next.chats, ...opened]) } : next
       }
-      publish(await readSnapshot({ orca: source, cache, publish, sync, workspaces: () => wss.values() }, base))
+      publish(await readSnapshot({ dir: opts.dir, orca: source, cache, publish, sync, workspaces: () => wss.values() }, base))
       opts.refreshed?.()
     })().finally(() => {
       refreshing = undefined
