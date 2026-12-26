@@ -633,10 +633,13 @@ test('窓口の Run への知らせ（追加 44）: 書いた文は引数にせ�
 test('チャットへの返事は、「--」で始まる文も改行も 1 つの引数のまま渡し、順番待ちかを返す', async () => {
   const dir = tmp('cockpit-tell-')
   const bin = path.join(dir, 'orca')
-  writeFileSync(bin, '#!/bin/sh\nprintf "%s\\0" "$@" > "$(dirname "$0")/args"\necho \'{"ok":true,"result":{"receipt":{"delivery":"admitted_queued"}}}\'\n')
+  writeFileSync(bin, '#!/bin/sh\nprintf "%s\\0" "$@" > "$(dirname "$0")/args"\necho \'{"ok":true,"result":{"status":"accepted","receipt":{"delivery":"admitted_queued"}}}\'\n')
   chmodSync(bin, 0o755)
   assert.equal(await orcaCli(bin).tell!('s-1', '--now\n"引用"'), true)
   assert.deepEqual(readFileSync(path.join(dir, 'args'), 'utf8').split('\0'), ['agent', 'send', '--id', 'orca_session_id:s-1', '--text=--now\n"引用"', '--json', ''])
+  // 断られたときは、届いたことにしない。
+  writeFileSync(bin, '#!/bin/sh\necho \'{"ok":true,"result":{"status":"refused","code":"agent_session_ended","message":"The chat has ended"}}\'\n')
+  await assert.rejects(orcaCli(bin).tell!('s-1', 'x'), /The chat has ended/)
 })
 
 test('郵便受けの端末は、その worktree に題を付けて AI を動かさないコマンドで作り、handle を返す（追加 44 の補足）', async () => {

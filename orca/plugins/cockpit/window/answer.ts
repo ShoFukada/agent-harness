@@ -108,7 +108,7 @@ export async function deliverAnswer(plan: AnswerPlan, input: AnswerIn, deps: Ans
     }
   } catch (e) {
     // 受け付けたあとに応答だけ失われることがある。新しい発言として送り直すと二重に届くので、先に会話を見てもらう。
-    if (plan.via === 'chat' && ['ETIMEDOUT', 'runtime_timeout'].includes((e as { code?: string }).code ?? '')) return { sent: false, reason: '届いたか確かめられません。送り直す前に、担当のチャットに今の文が出ているか確かめてください' }
+    if (plan.via === 'chat' && ['ETIMEDOUT', 'runtime_timeout', 'operation_unknown'].includes((e as { code?: string }).code ?? '')) return { sent: false, reason: '届いたか確かめられません。送り直す前に、担当のチャットに今の文が出ているか確かめてください' }
     if ((e as { code?: string }).code === 'agent_unknown') return { sent: false, reason: '担当のチャットが Orca に見つかりません。窓口に知らせてください' }
     return { sent: false, reason: `届けられませんでした: ${(e as Error).message}` }
   }

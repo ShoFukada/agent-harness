@@ -215,8 +215,12 @@ export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
     sendTo: async (from, to, subject, body) =>
       ((await run(['orchestration', 'send', '--from', from, '--to', to, '--type', 'status', '--subject', subject, '--body-file', '-'], body)).warnings as string[] | undefined) ?? [],
     // 本文をファイルで渡す口が無い。「--」で始まる文を旗と読まれないよう = でつなぐ。
-    tell: async (session, text) =>
-      ((await run(['agent', 'send', '--id', `${CHAT_HANDLE}${session}`, `--text=${text}`])).receipt as { delivery?: string } | undefined)?.delivery === 'admitted_queued',
+    tell: async (session, text) => {
+      const r = await run(['agent', 'send', '--id', `${CHAT_HANDLE}${session}`, `--text=${text}`]) as { status?: string; code?: string; message?: string; receipt?: { delivery?: string } }
+      // チャットが断ったときも、コマンドは成功の形で返る。
+      if (r.status !== 'accepted') throw Object.assign(new Error(r.message ?? 'チャットが受け取りませんでした'), { code: r.code })
+      return r.receipt?.delivery === 'admitted_queued'
+    },
     notifyRun: async (from, runId, subject, body) =>
       ((await run(['orchestration', 'send', '--from', from, '--to', `run:${runId}`, '--type', 'status', '--subject', subject, '--body-file', '-'], body)).warnings as string[] | undefined) ?? [],
     runInbox: async (id) => {
