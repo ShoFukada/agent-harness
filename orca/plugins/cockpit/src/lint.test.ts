@@ -46,12 +46,13 @@ test('窓・パネルの検査: 本文と書式の組みで覚えて CLI を呼�
   const lint = draftLinter({ bin: BIN }, () => now)
   const cards = [
     send('m1', OLD_M1), send('s163', REAL_SENDS.s163), send('dup', REAL_SENDS.s163),
-    send('done', OLD_M1, { id: 'done', state: 'done' }), send('line', { to: 'a', via: 'LINE', text: '■ x' }),
+    send('done', OLD_M1, { id: 'done', state: 'done' }), send('other', { to: 'a', via: 'GitHub', text: '■ x' }), send('line', { to: 'a', via: 'LINE', text: '【確認】' }),
     send('r9', { ...OLD_M1, format: 'teams' }, { kind: 'review' })
   ]
   const before = calls()
   const r = await lint(cards)
-  assert.deepEqual(Object.keys(r).sort(), ['dup', 'm1', 'r9', 's163'])
+  assert.deepEqual(Object.keys(r).sort(), ['dup', 'line', 'm1', 'r9', 's163'])
+  assert.deepEqual(r.line, { format: 'line', violations: [] })
   assert.equal(r.m1!.format, 'slack', 'format の無い旧 m1 は via から Slack として検査する')
   assert.equal(r.r9!.format, 'teams', '見てはカードの format で検査する')
   assert.equal(calls() - before, 1, '1 回の呼び出しにまとめる')
@@ -83,7 +84,8 @@ test('コピーの止め: 違反・検査の結果が無い・検査できない
   assert.match(copyBlock(OLD_M1, { format: 'slack', error: 'CLI が無い' })!, /書式を確認できないので、コピーしていません: CLI が無い/)
   assert.match(copyBlock(OLD_M1, { format: 'teams', violations: [] })!, /済んでいない/, '別の書式の結果では通さない')
   assert.equal(copyBlock(FIXED_M1, { format: 'slack', violations: [] }), undefined)
-  assert.equal(copyBlock({ to: 'a', via: 'LINE', text: '■ x' }, undefined), undefined)
+  assert.equal(copyBlock({ to: 'a', via: 'GitHub', text: '■ x' }, undefined), undefined)
+  assert.match(copyBlock({ to: 'a', via: 'LINE', text: '■ x' }, undefined)!, /書式の確認が済んでいない/)
   // 見ての「メールの書式でコピー」は、ボタンの書式ではなくカードの書式（slack）の結果で決める（メール向けの記号の外しは clip-draft が持つ）。
   assert.equal(copyBlock(FIXED_M1, { format: 'slack', violations: [] }), undefined)
   assert.equal(copyTarget(FIXED_M1, 'mail')!.format, 'mail')

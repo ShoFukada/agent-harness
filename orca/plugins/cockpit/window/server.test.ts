@@ -1466,8 +1466,9 @@ test('送る文面のコピーは本文と書式を clip-draft の呼び出し�
     fetch(`${origin}/api/clip`, { method: 'POST', headers: { 'content-type': 'application/json', origin, 'x-cockpit-token': s.token }, body: JSON.stringify(body) })
   const ok = await post({ text: '- **a**', format: 'teams' })
   assert.deepEqual([ok.status, await ok.json()], [200, { copied: true, subject: '件名' }])
-  for (const bad of [{ text: 'a', format: 'line' }, { text: 1, format: 'slack' }]) assert.equal((await post(bad)).status, 400)
-  assert.deepEqual(got, [['- **a**', 'teams']])
+  assert.equal((await post({ text: '【日程】', format: 'line' })).status, 200)
+  for (const bad of [{ text: 'a', format: 'unknown' }, { text: 1, format: 'slack' }]) assert.equal((await post(bad)).status, 400)
+  assert.deepEqual(got, [['- **a**', 'teams'], ['【日程】', 'line']])
 })
 
 test('見ての「直してほしいこと」は本文つきの talk として記録し、合図の本文の頭に載せる', async () => {

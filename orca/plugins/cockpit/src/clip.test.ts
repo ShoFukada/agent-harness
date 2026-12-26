@@ -9,7 +9,7 @@ import { after, test } from 'node:test'
 import { DRAFTS, REVIEW_SAMPLE } from '../fixtures/drafts.ts'
 import { copyTarget } from './controller-copy.ts'
 import { clipDraft } from './clip.ts'
-import { draftFormat, type DraftFormat } from './model.ts'
+import { draftFormat } from './model.ts'
 
 const BIN = process.env.COCKPIT_CLIP_DRAFT ?? path.join(homedir(), '.local/bin/clip-draft')
 const hasPandoc = (() => {
@@ -48,8 +48,8 @@ async function capture<T>(fn: (env: NodeJS.ProcessEnv) => T | Promise<T>): Promi
 }
 
 /** clip-draft を拡張子で宛先を決める使い方（reply-draft が下書きを保存して貼るときと同じ）で呼ぶ。 */
-const EXT: Record<DraftFormat, string> = { slack: 'md', teams: 'teams.md', mail: 'txt' }
-const direct = (f: DraftFormat, text: string) =>
+const EXT: Record<keyof typeof DRAFTS, string> = { slack: 'md', teams: 'teams.md', mail: 'txt' }
+const direct = (f: keyof typeof DRAFTS, text: string) =>
   capture((env) => {
     const file = path.join(dir, `draft-${n}.${EXT[f]}`)
     writeFileSync(file, text)
@@ -86,6 +86,13 @@ test('コピーの書式: Slack は Markdown のテキストだけ、Teams は H
   assert.deepEqual(mail.got, { name: PB, text: MAIL_BODY, html: null })
 })
 
+test('LINEは宛先を明示し、本文を件名やHTMLに分けずにそのまま渡す', { skip }, async () => {
+  const text = '【日程】\n・「金曜」でお願いします。\n\nhttps://example.com/?a=1&b=2\n'
+  const line = await capture((env) => clipDraft(text, 'line', { bin: BIN, pasteboard: PB, env }))
+  assert.deepEqual(line.ret, { copied: true })
+  assert.deepEqual(line.got, { name: PB, text, html: null })
+})
+
 test('コピーの書式: 操縦席から入れた中身は、同じ本文を clip-draft に下書きのファイルで渡したときと同じ', { skip }, async () => {
   for (const f of ['slack', 'teams', 'mail'] as const) {
     const ours = await capture((env) => clipDraft(DRAFTS[f].text, f, { bin: BIN, pasteboard: PB, env }))
@@ -94,7 +101,7 @@ test('コピーの書式: 操縦席から入れた中身は、同じ本文を cl
   }
 })
 
-test('コピーの書式: 見てのカードの見本（追加 25）は、押した 3 つのボタンそれぞれの書式で同じ本文を入れる。メールは clip-draft が Markdown の記号を外した素の文字列で入れる', { skip }, async () => {
+test('コピーの書式: 見てのカードの見本（追加 25）は、Slack・Teams・メールの書式で同じ本文を入れる。メールは clip-draft が Markdown の記号を外した素の文字列で入れる', { skip }, async () => {
   const got: Record<string, Got> = {}
   for (const f of ['slack', 'teams', 'mail'] as const) {
     const d = copyTarget(REVIEW_SAMPLE, f)!

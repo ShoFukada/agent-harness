@@ -162,7 +162,7 @@ state.ts の `judgeTasks` が、上から順に最初に当たったもので決
 | `stuck` | 停止 | 担当が質問・許可待ちで止まった | `reason`（原文）・`since`・`answerable`（深田が答えれば進むか）・`unblock`（何をすれば進むか）。Orca で止まった worker・担当は窓が自動で停止の票にするので、書くのは担当が質問で止まったときだけ |
 | `permit` | 許可 | push・本番・データの変更など戻せない操作の前。深田の手でしか済まない操作（`manual`） | `target`（対象: commit の範囲・送る本文・書き換える行）・`effect`（影響）・`undo`（戻し方）・`scope`（「この案件では一任する」の単位。`push`・`本番` など）・`manual`（手作業: `where`・`command`・`steps[]`・`check`。references/cards.md「深田の手作業を頼む」）。選択肢を持たせると判断と同じ返答になる |
 | `decide` | 判断 | 設計・要件・費用・言い方が分かれる | `why`・`context`（5 欄）・`options[]`・`fallback`・`figure`・`compare`・`background` |
-| `send` | 送信前 | 顧客か社内へ出す文面ができた | `draft`（`to`・`via`・`format`（必須。`text` を書いた宛先の書式で `slack`・`teams`・`mail`。`via`・`href` の宛先と合わせる。cockpit-write が照合し、本文も検査して合わなければ書かない。断られたら理由の行を直して書き直す）・`text`（長さと敬語は reply-draft skill、書式は dev-standards の `rules/docs/message-formats.md` で書く。references/cards.md）・`href`）・`quote`（任意。返信なら相手が聞いたことの原文 1〜3 行）。文面の言い方を選ばせるなら `options` も |
+| `send` | 送信前 | 顧客か社内へ出す文面ができた | `draft`（`to`・`via`・`format`（必須。`text` を書いた宛先の書式で `slack`・`teams`・`mail`・`line`。`via`・`href` の宛先と合わせる。cockpit-write が照合し、本文も検査して合わなければ書かない。断られたら理由の行を直して書き直す）・`text`（長さと敬語は reply-draft skill、書式は dev-standards の `rules/docs/message-formats.md` で書く。references/cards.md）・`href`（LINEは省略可））・`quote`（任意。返信なら相手が聞いたことの原文 1〜3 行）。文面の言い方を選ばせるなら `options` も |
 | `review` | 確認 | 任せた仕事の出来上がり（references/cards.md の「「確認」を出す範囲」） | `request`（依頼の原文）・`request_id`・`look_for[]`（見てほしい点 1〜3）・`evidence[]`（確かめた結果。文字列の配列）・`href`・`diff`（任意。差分のある成果物なら差分を開くリンク）・`draft`（任意。`{ "to", "via", "format", "text" }`。貼った先で崩れないかを深田が確かめる見本。`format` は `text` を書いた宛先の書式で、送信前と同じく必須。窓に Slack・Teams・メールの書式でコピーするボタンが出る。`href` は見ない）。成果物は `href` か `draft.text` のどちらかで足りる |
 | `consult` | 相談 | 案がまだ分かれていない。担当（か窓口）が深田と詰めたい | `issue`（論点。何を決めたいか 1 行）・`stance`（担当の今の考え）・`known[]`（分かっていること）・`undecided[]`（決めかねていること）・`owner` |
 | `inbox` | 受信 | 顧客の連絡が拾われた | `from`（`who`・`via`・`at`・`href`）・`asked`（聞かれていること 1 行）・`routed`（どの担当が何を始めたか）・`reply`（`needed` / `none`）・`quote`（任意。届いた原文の抜粋）。窓の全体のタブの「見張る」に、件数に入れずに出る |
@@ -188,7 +188,7 @@ state.ts の `judgeTasks` が、上から順に最初に当たったもので決
 | `decide` | `context` の 5 欄・`options` 2 つ以上と各 `example`・`recommended` が 1 つ |
 | `review` | `request`・`href` か `draft.text`・`look_for`・`evidence`。`draft` があるときは `draft.format` |
 | `permit` | `target` か `context.what`・`effect` か `context.gain`・`undo`。`manual` があるときは代わりに `manual.where`・`manual.command` か `manual.steps`・`manual.check` と `purpose` だけ |
-| `send` | `draft.to`・`draft.via`・`draft.format`・`draft.text`・`draft.href` |
+| `send` | `draft.to`・`draft.via`・`draft.format`・`draft.text`・`draft.href`（LINEはリンクがなければ省略可。共通の出典は要る） |
 | `consult` | `issue`・`stance` |
 | `stuck` | `reason`・`unblock` |
 

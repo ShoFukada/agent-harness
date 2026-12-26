@@ -476,7 +476,11 @@ export function actsHtml(r: Row, ui: Ui, win = false): string {
   else if (rowSource(c.id) !== 'card') btns = [...(via === 'stream' && win ? [talk(r.owner.how === 'main' ? '窓口と話す' : '担当と話す')] : []), ...dismiss]
   else switch (c.kind) {
     case 'inbox': btns = [talk(), b('skip', '返信不要'), ...(c.from?.href ? [b('url', '元の連絡を開く', 'quiet', `data-url="${esc(c.from.href)}"`)] : [])]; break
-    case 'send': btns = otherOpen ? fix : [b('copy', c.draft?.href ? 'コピーしてスレッドを開く' : '本文をコピー', 'pri'), b('sent', SENT_LABEL), ...fix, b('skip', '送信しない', 'quiet'), ...(c.options?.length ? [decideBtn] : [])]; break
+    case 'send': {
+      const copy = c.draft && draftFormat(c.draft) === 'line' ? 'LINE用の本文をコピー' : '本文をコピー'
+      btns = otherOpen ? fix : [b('copy', c.draft?.href ? 'コピーしてスレッドを開く' : copy, 'pri'), b('sent', SENT_LABEL), ...fix, b('skip', '送信しない', 'quiet'), ...(c.options?.length ? [decideBtn] : [])]
+      break
+    }
     case 'decide': btns = otherOpen ? fix : [decideBtn, ...fix]; break
     case 'review': btns = otherOpen ? fix : [b('accept', '承認', 'pri'), ...fix, ...(c.href && !win ? [b('url', '開く', 'quiet', isWebUrl(c.href) ? `data-url="${esc(c.href)}"` : `data-file="${esc(c.href)}"`)] : [])]; break
     case 'permit': btns = otherOpen ? fix : c.manual ? [b('sent', '対応済みにする', 'pri'), ...fix]

@@ -140,9 +140,9 @@ export const CONTEXT_FIELDS: [keyof DecisionContext, string][] = [
 ]
 
 /** 送る文面を貼る先の書式。clip-draft の --to と同じ名前。 */
-export type DraftFormat = 'slack' | 'teams' | 'mail'
-export const DRAFT_FORMATS: DraftFormat[] = ['slack', 'teams', 'mail']
-export const FORMAT_LABEL: Record<DraftFormat, string> = { slack: 'Slack', teams: 'Teams', mail: 'メール' }
+export const FORMAT_LABEL = { slack: 'Slack', teams: 'Teams', mail: 'メール', line: 'LINE' } as const
+export type DraftFormat = keyof typeof FORMAT_LABEL
+export const DRAFT_FORMATS = Object.keys(FORMAT_LABEL) as DraftFormat[]
 export type Draft = { to: string; via?: string; text: string; href?: string; format?: DraftFormat }
 /** 書式の検査（dev-standards の draft-format-lint）が返す違反の 1 件。 */
 export type LintViolation = { line: number; rule: string; text: string; fix: string }
@@ -152,7 +152,7 @@ export type DraftCheck = { format: DraftFormat; violations: LintViolation[] } | 
 /** 元のスレッドのホスト（そのサブドメインも）→ 書式。部分一致にすると mailchimp.com のような別のサービスをメールと取り違える。 */
 const FORMAT_HOSTS: [string, DraftFormat][] = [
   ['slack.com', 'slack'], ['teams.microsoft.com', 'teams'], ['teams.live.com', 'teams'],
-  ['mail.google.com', 'mail'], ['outlook.office.com', 'mail'], ['outlook.office365.com', 'mail'], ['outlook.live.com', 'mail']
+  ['mail.google.com', 'mail'], ['outlook.office.com', 'mail'], ['outlook.office365.com', 'mail'], ['outlook.live.com', 'mail'], ['line.me', 'line']
 ]
 
 /** 貼る先の書式。format が無ければ経路から推す。決まらなければ素の文字列で写す。 */
@@ -160,12 +160,13 @@ export const draftFormat = (d: Draft): DraftFormat | undefined => d.format ?? dr
 
 /**
  * 経路（via、優先）と元のスレッドのリンク（href、補完）だけから推した宛先。format は見ない（書く道具が format と食い違うかを照合する）。
- * 推せない経路（LINE・GitHub の Issue など）は undefined。
+ * 推せない経路（GitHub の Issue など）は undefined。
  */
 export function draftRoute(d: Pick<Draft, 'via' | 'href'>): DraftFormat | undefined {
   const via = d.via ?? ''
   if (/slack/i.test(via)) return 'slack'
   if (/teams/i.test(via)) return 'teams'
+  if (/\bline\b/i.test(via)) return 'line'
   if (/メール|mail|outlook/i.test(via)) return 'mail'
   let u: URL
   try {
@@ -1044,7 +1045,11 @@ const KIND_NEEDS: Partial<Record<CardKind, Need[]>> = {
     ['target|context.what', '対象', (c) => has(permitTarget(c))],
     ['undo', '戻し方', (c) => has(c.undo)]
   ],
-  send: [['draft.to', '宛先', (c) => has(c.draft?.to)], ['draft.via', '経路', (c) => has(c.draft?.via)], ['draft.text', '本文', (c) => has(c.draft?.text)], ['draft.href', '元のスレッド', (c) => has(c.draft?.href)]],
+  send: [
+    ['draft.to', '宛先', (c) => has(c.draft?.to)], ['draft.via', '経路', (c) => has(c.draft?.via)], ['draft.text', '本文', (c) => has(c.draft?.text)],
+    // LINEはトークのリンクがなくても相手の発言などを出典にできる。共通の出典は必須。
+    ['draft.href', '元のスレッド', (c) => c.draft?.format === 'line' || has(c.draft?.href)]
+  ],
   consult: [['issue', '論点', (c) => has(c.issue)], ['stance', '担当の今の考え', (c) => has(c.stance)]],
   stuck: [['reason', '何で止まっているか', (c) => has(c.reason)], ['unblock', '何をすれば進むか', (c) => has(c.unblock)]]
 }

@@ -395,16 +395,20 @@ test('追加 20: コピーは素の文字列とスレッドを押したその場
   assert.deepEqual(teams.sync, ['write - **a**', 'open https://teams.microsoft.com/l/1'])
   assert.deepEqual(teams.log, [...teams.sync, 'clip teams'])
   assert.match(teams.said.at(-1)!, /^本文をTeamsの書式でコピーし、スレッドを開きました/)
-  // 書式の決まらない宛先は clip-draft を呼ばない。
   const line = await run({ to: 'a', via: 'LINE', text: 't', href: 'https://line.me/x' })
-  assert.deepEqual([line.sync, line.log, line.said], [['write t', 'open https://line.me/x'], ['write t', 'open https://line.me/x'], [copyMessage({ opened: true })]])
+  assert.deepEqual(line.log, ['open https://line.me/x', 'clip line'])
+  assert.match(line.said.at(-1)!, /本文をLINEの書式でコピー/)
+  const rejected = await run({ to: 'a', format: 'line', text: '**a**' }, { clip: { copied: false, reason: '違反' } })
+  assert.deepEqual(rejected.log, ['clip line'])
+  assert.equal(rejected.ret, false, '検査で断った本文は押し直しても素の文字列で入れない')
+  assert.match(rejected.said.at(-1)!, /コピーできませんでした: 違反/)
   // clip-draft はクリップボードを空にしてから書くので、失敗したら中身を確かめられない。押し直しは素の文字列だけを入れ、スレッドは開き直さない。
   const failed = await run({ to: 'a', via: 'Slack', text: 't', href: 'https://acme.slack.com/x' }, { clip: new Error('swift が無い') })
   assert.equal(failed.ret, true)
   assert.equal(failed.said.at(-1), '本文をSlackの書式に変換できませんでした: swift が無い。クリップボードの中身を確認できないので、もう一度押して素の文字列でコピーしてください')
   const again = await run({ to: 'a', via: 'Slack', text: 't', href: 'https://acme.slack.com/x' }, { plainOnly: true })
   assert.deepEqual([again.ret, again.log, again.said], [false, ['write t'], ['本文を素の文字列でコピーしました']])
-  const refused = await run({ to: 'a', via: 'LINE', text: 't' }, { write: new Error('Document is not focused') })
+  const refused = await run({ to: 'a', via: 'GitHub', text: 't' }, { write: new Error('Document is not focused') })
   assert.deepEqual([refused.ret, refused.said], [false, ['本文をコピーできませんでした: Document is not focused。もう一度押してください']])
   // 素の文字列を断られても、書式つきで入れば成功として知らせる。
   const blocked = await run({ to: 'a', via: 'メール', text: '件名: x\n\n本文' }, { clip: { copied: true, subject: 'x' }, write: new Error('Document is not focused') })
@@ -623,20 +627,33 @@ test('工程は 5 つの語を並べて今の段を太字にする（R126・R135
   assert.match(t, /工程の外（調整）/)
 })
 
-test('追加 25: 見てのカードに見本（draft）があれば、窓とパネルの詳細に宛先ごとの書式でコピーする 3 つのボタンを出す。押すと素の文字列を入れてからその書式で上書きし、スレッドは開かない', async () => {
+test('LINEの送信前カードは窓とパネルに本文とコピーのボタンを出す', () => {
+  const m = aoba((v) => {
+    const card = v.cockpit!.cards.find((x) => x.id === 'd22')!
+    card.quote = 'いつにしましょうか'
+    card.draft = { to: '先方', via: 'LINE', format: 'line', text: '【日程】金曜' }
+  })
+  const sel = '/ws/aoba#d22'
+  for (const h of [page(m, { sel }), render(m, { ...newUi(), sel }, NOW, (x) => x)]) {
+    assert.match(h, /【日程】金曜/)
+    assert.match(h, /data-act="copy"[^>]*>LINE用の本文をコピー/)
+  }
+})
+
+test('追加 25: 見てのカードに見本（draft）があれば、窓とパネルの詳細に宛先ごとの書式でコピーする4つのボタンを出す。スレッドは開かない', async () => {
   const w = sample(NOW)[2]!
   const v: CockpitView = { state: 'ok', root: '/ws/harness', cockpit: parseCockpit(JSON.stringify(w.cockpit)), log: structuredClone(w.log), archive: [], figures: {}, errors: [], workers: [], notifiedOp: 0 }
   const m: Model = { boards: boardsOf([v], NOW), focused: '/ws/harness', unseen: [], errors: [] }
   const copies = (h: string) => [...h.matchAll(/data-act="copyas" data-format="(\w+)" data-key="\/ws\/harness#r9">([^<]+)</g)].map((x) => `${x[1]}:${x[2]}`)
-  const want = ['slack:Slackの書式でコピー', 'teams:Teamsの書式でコピー', 'mail:メールの書式でコピー']
+  const want = ['slack:Slackの書式でコピー', 'teams:Teamsの書式でコピー', 'mail:メールの書式でコピー', 'line:LINEの書式でコピー']
   assert.deepEqual(copies(page(m, { sel: '/ws/harness#r9' })), want)
   assert.deepEqual(copies(render(m, { ...newUi(), sel: '/ws/harness#r9' }, NOW, (x) => x)), want)
   assert.deepEqual(copies(page(m, { sel: '/ws/harness#r8' })), [], '見本の無い見ては出さない')
-  for (const f of ['slack', 'teams', 'mail'] as const) {
+  for (const f of ['slack', 'teams', 'mail', 'line'] as const) {
     const log: string[] = []
     const d = copyTarget({ ...v.cockpit!.cards.find((x) => x.id === 'r9')!.draft!, href: 'https://example.slack.com/x' }, f)
     await copyDraft(d, { openUrl: async (u) => (log.push(`open ${u}`), { opened: true }), clip: async (_t, g) => (log.push(`clip ${g}`), { copied: true }) }, async () => void log.push('write'), () => {})
-    assert.deepEqual(log, ['write', `clip ${f}`])
+    assert.deepEqual(log, f === 'line' ? ['clip line'] : ['write', `clip ${f}`])
   }
 })
 

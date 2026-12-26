@@ -93,7 +93,7 @@ process.stdin.on('data', (d) => (raw += d)).on('end', () => {
   try { items = JSON.parse(raw); if (!Array.isArray(items)) throw 0 } catch { process.stderr.write('入力が壊れている'); process.exit(2) }
   const out = []
   for (const it of items) it.text.split('\\n').forEach((line, i) => {
-    if (it.to !== 'mail' && /^\\s*[■・]/.test(line)) out.push({ id: it.id, line: i + 1, rule: 'bullet-symbol', text: line, fix: '箇条書きは「- 」、見出しは太字の 1 行にする' })
+    if ((it.to === 'slack' || it.to === 'teams') && /^\\s*[■・]/.test(line)) out.push({ id: it.id, line: i + 1, rule: 'bullet-symbol', text: line, fix: '箇条書きは「- 」、見出しは太字の 1 行にする' })
     if (it.to === 'mail' && /^\\s*- |\\*\\*/.test(line)) out.push({ id: it.id, line: i + 1, rule: 'markdown-in-mail', text: line, fix: 'メールは記号を使わない' })
   })
   process.stdout.write(JSON.stringify(out))

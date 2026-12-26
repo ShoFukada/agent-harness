@@ -89,6 +89,10 @@ test('必須の欄: 共通（仕事・何のため・なぜ今か期限・返事
   const manual: Card = { id: 'p', rev: 1, kind: 'permit', state: 'open', title: 't', purpose: 'p', manual: { where: 'ターミナル', command: 'sudo darwin-rebuild switch' } }
   assert.deepEqual(missingFields(manual).map((m) => m.key), ['manual.check'])
   assert.deepEqual(missingFields({ ...base, kind: 'report' }), [])
+  const line: Card = { ...base, kind: 'send', draft: { to: '先方', via: 'LINE', text: '本文', format: 'line' } }
+  assert.deepEqual(missingFields(line), [])
+  assert.deepEqual(missingFields({ ...line, quote: undefined }).map((m) => m.label), ['出典'])
+  assert.deepEqual(missingFields({ ...line, draft: { ...line.draft!, via: 'Slack', format: 'slack' } }).map((m) => m.key), ['draft.href'])
   // 送る前は元のスレッドの URL が出典になる。
   assert.deepEqual(missingFields({ ...base, kind: 'send', quote: undefined, draft: { to: 'a', via: 'Slack', text: 't', href: 'https://example.com' } }), [])
 })
@@ -103,14 +107,18 @@ test('送る文面の書式: format が先、無ければ経路、それでも�
   assert.equal(draftFormat({ ...d, href: 'mailto:mori@example.com' }), 'mail')
   // リンクはホストを決まったドメインとそのサブドメインだけで見る（パスやほかのサービスの名前に mail が入っていてもメールにしない）。
   assert.equal(draftFormat({ ...d, href: 'https://example.com/mail/1' }), undefined)
-  assert.equal(draftFormat({ ...d, via: 'LINE', href: 'https://mailchimp.com/' }), undefined)
+  assert.equal(draftFormat({ ...d, via: 'Online', href: 'https://mailchimp.com/' }), undefined)
   assert.equal(draftFormat({ ...d, href: 'https://acme.slack.com/archives/C1' }), 'slack')
   assert.equal(draftFormat({ ...d, href: 'https://outlook.office.com/mail/inbox' }), 'mail')
-  assert.equal(draftFormat({ ...d, via: 'LINE', href: 'not a url' }), undefined)
+  assert.equal(draftFormat({ ...d, via: 'LINEのトーク', href: 'not a url' }), 'line')
+  assert.equal(draftFormat({ ...d, href: 'https://line.me/x' }), 'line')
+  assert.equal(draftFormat({ ...d, href: 'https://line.me.example.com/' }), undefined)
   // 形の違う format は読み込みで欄ごと外れる（帳簿の欄の形の違いに出る）。
   const c = structuredClone(sample()[0]!.cockpit)
   const card = c.cards.find((x) => x.draft)!
-  ;(card.draft as { format?: string }).format = 'line'
+  card.draft!.format = 'line'
+  assert.equal(parseCockpit(JSON.stringify(c)).cards.find((x) => x.id === card.id)!.draft?.format, 'line')
+  ;(card.draft as { format?: string }).format = 'unknown'
   assert.equal(parseCockpit(JSON.stringify(c)).cards.find((x) => x.id === card.id)!.draft, undefined)
 })
 

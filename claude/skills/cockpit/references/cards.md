@@ -10,7 +10,8 @@ cockpit skill の SKILL.md から分けた細部。何を深田の番に出す�
   - 要件や設計が変わる判断で、案が分かれているものは判断にする。戻せない操作は許可にする。外に出る文面は送信前にする
   - 案がまだ分かれず、担当か窓口が深田と話して詰めたいことは相談にする（references/cards.md の「相談」）。無理に選択肢を作って判断にしない
 - push のように繰り返す許可には `scope` を書き、深田が「この案件では一任する」を押したら以後は聞かない（references/ops.md の `delegate`）
-- 顧客に聞くこと・返すことは送信前にする。送る本文そのものを `draft` に入れ、`format`（`slack`・`teams`・`mail`）の宛先の書式で書く。書式は dev-standards の決まり `rules/docs/message-formats.md`（references/cards.md の送信前の `draft`）
+- 先方に送る文面は、チャットで出し直すときも送信前カードの `draft` で出す
+- 顧客に聞くこと・返すことは送信前にする。送る本文そのものを `draft` に入れ、`format`（`slack`・`teams`・`mail`・`line`）の宛先の書式で書く。書式は dev-standards の決まり `rules/docs/message-formats.md`（references/cards.md の送信前の `draft`）
 - それ以外（UI の細部、可逆な技術判断、作るかどうかの小さな判断）はエージェントが決め、報告の `done[]` に理由（`why`）と戻し方（`undo`）を添えてまとめる（U6）。報告に深田への問いを書かない。問いがあれば判断か確認にする（報告は件数に入らず、深田が気づかない）
 - メインが自分で片付けたもの（worker の結果の取り込みなど）は要対応に出さず、`state: "done"`・`resolved_by: "owner"` で記録だけ残す
 - ワークスペースの root を push するかは、`scope: "push"` の許可にする。その案件で一任されていれば出さない（選択肢の形・一任の見分け方・hook が出させる条件は references/cards.md の「push の許可」）
@@ -78,7 +79,7 @@ cockpit skill の SKILL.md から分けた細部。何を深田の番に出す�
 | 許可 | `effect`・`target`（平文 1〜2 行）・`undo`（選択肢があれば並べる） | 許可・この案件では一任する・直しを伝える・却下 | `context`・対象の細部 |
 | 許可（手作業） | `manual.where`・`manual.command`（コピーのボタン付き）・`manual.steps`・`manual.check`（済ませたあと） | 対応済みにする・直しを伝える | なし |
 | 確認 | 成果物を開くボタン（`href`）と差分（`diff`）・`look_for`・`request`（2 行まで。続きは畳む）・頼んだ直しとその後の状態。`draft` があれば、コピーの見本と Slack・Teams・メールの書式でコピーするボタン | 承認・直しを伝える（文を書いて担当に届ける。担当と話す画面も開ける） | `evidence`・`elements` の 5 つ目以降 |
-| 送信前 | `quote`（返信なら相手の発言の原文）・`draft` の宛先・経路・本文（全文） | コピーしてスレッドを開く・送信済みにする・直しを伝える・送信しない | 元のスレッド |
+| 送信前 | `quote`（返信なら相手の発言の原文）・`draft` の宛先・経路・本文（全文） | コピーしてスレッドを開く（リンクのないLINEは本文をコピー）・送信済みにする・直しを伝える・送信しない | 元のスレッド |
 | 停止 | 止まったタスクと担当・`reason`（原文）・答えてほしいこと 1 行（`unblock`） | 答える | 試したこと |
 | 相談 | `issue`・`stance`・`known`・`undecided`・相談のメモ（`consult/<カード id>.md`）と、そこで決まったこと | 担当と協議 | なし |
 | 受信（全体のタブ） | `quote`（届いた原文の抜粋）・`asked`・`routed` | 返信不要・元の連絡を開く | なし |
@@ -96,7 +97,7 @@ cockpit skill の SKILL.md から分けた細部。何を深田の番に出す�
 - どの判断にも「直しを伝える」がある（選択肢に無い答えや「もう手で送った」のような済んだことを書いて送る）。選択肢に「自分で送る」「対応済み」を足して埋めなくてよい
 - 送信前の `draft`: `{ "to": "先方の担当者", "via": "Slack・共有チャンネル", "format": "slack", "text": "<本文そのまま。改行も保つ>", "href": "<元のスレッドか下書きを置いた場所のリンク>" }`。画面では送る見た目に近い枠で表示し、`href` があれば「コピーしてスレッドを開く」になる
   - `text` は、長さ・敬語の度合いを reply-draft skill（`~/.config/nix-darwin/claude/skills/reply-draft/SKILL.md`）に合わせ、箇条書き・見出し・強調・リンクを `format` の宛先の書式で書く。書式は dev-standards の書式の決まり（`~/.claude/plugins/marketplaces/medurance-dev-standards/rules/docs/message-formats.md`） に従い、ここに写さない。窓の「コピー」はこの本文を宛先の書式のまま貼る
-  - `format`（必須）は `text` を書いた宛先の書式: `slack`・`teams`・`mail`。`format` は `via`・`href` の宛先と合わせる（cockpit-write が照合し、本文も dev-standards の検査にかけて、合わなければ書かない。断られたら理由の行を直して書き直す）。Slack・Teams・メール以外の経路（LINE・チャットワークなど）は `via`・`href` で宛先が決まらず `format` の値がそのまま使われるので、プレーンテキストの `mail` にする。確認のカードの `draft` も `format` を持つ
+  - `format`（必須）は `text` を書いた宛先の書式: `slack`・`teams`・`mail`・`line`。`format` は `via`・`href` の宛先と合わせる（cockpit-write が照合し、本文も dev-standards の検査にかけて、合わなければ書かない。断られたら理由の行を直して書き直す）。LINEは `format: "line"` にする。トークのリンクがないときは `href` を省き、相手の発言を `quote` に書くなどして出典を示す。チャットワークなど書式の決まらない経路は `mail` にする。確認のカードの `draft` も `format` を持つ
 - 許可の `target` は対象そのもの（commit の範囲・送る本文・書き換える行）を平文 1〜2 行で書く。commit の一覧・変えたファイル・テストの件数は `links` に置く。`effect` は何が変わるか、`undo` は戻し方の手順
 - 確認の `request` は深田の依頼の原文、`request_id` は依頼の帳簿の id（`r30`）、`look_for` は見てほしい点 1〜3（どこの何を、どの観点で）、`evidence` は確かめた結果（コマンドと結果・変わったところ）の文字列の配列。`evidence` を 1 つの文字列で書かない（書く道具が断る）
 - 確認の `diff`（任意）: 差分のある成果物（コード・決まりの文書）なら、差分を開くリンク（PR の Files・compare の URL）を書く。要約だけで実物の差分を開けない確認にしない

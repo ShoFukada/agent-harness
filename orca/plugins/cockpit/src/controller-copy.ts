@@ -18,13 +18,14 @@ export function copyMessage(res?: OpenResult, clip?: ClipResult & { format: Draf
 /**
  * 送る文面をコピーし、元のスレッドを開く。素の文字列とスレッドは呼んだその場で始める（ブラウザは操作の外のクリップボードへの書き込みを、
  * パネルは操作の外で外部のブラウザを開くのを断る）。書式の決まる宛先は、そのあと clip-draft が書式つきで上書きする。
- * clip-draft はクリップボードを空にしてから書くので、失敗すると中身が残っているか分からない。そのときは true を返し、
+ * LINEはclip-draftの検査後にだけ書く。ほかの宛先では、失敗時に中身が残っているか分からないので true を返し、
  * 次に押されたら plainOnly で素の文字列だけを（押した操作の中で）入れ直す。
  */
 export async function copyDraft(d: Draft | undefined, t: Pick<Transport, 'openUrl' | 'clip'>, write: (text: string) => Promise<void>, say: (text: string) => void, plainOnly = false): Promise<boolean> {
   const format = d && draftFormat(d)
-  const plain = write(d?.text ?? '').then(() => undefined, (e: Error) => e)
-  if (plainOnly) {
+  // 見本では別の書式の本文もLINEに指定できる。LINEの検査を通る前にMarkdownを写さない。
+  const plain = format === 'line' ? undefined : write(d?.text ?? '').then(() => undefined, (e: Error) => e)
+  if (plainOnly && plain) {
     const e = await plain
     say(e ? `本文をコピーできませんでした: ${e.message}。もう一度押してください` : '本文を素の文字列でコピーしました')
     return !!e
@@ -35,9 +36,13 @@ export async function copyDraft(d: Draft | undefined, t: Pick<Transport, 'openUr
     say(plainError ? `本文をコピーできませんでした: ${plainError.message}。もう一度押してください` : copyMessage(await opening))
     return false
   }
-  say(`本文を${FORMAT_LABEL[format]}の書式に変換しています`)
+  if (format !== 'line') say(`本文を${FORMAT_LABEL[format]}の書式に変換しています`)
   const clip = await t.clip(d.text, format).catch((e: Error): ClipResult => ({ copied: false, reason: e.message }))
   if (!clip.copied) {
+    if (format === 'line') {
+      say(`LINE用の本文をコピーできませんでした${clip.reason ? `: ${clip.reason}` : ''}`)
+      return false
+    }
     say(`本文を${FORMAT_LABEL[format]}の書式に変換できませんでした${clip.reason ? `: ${clip.reason}` : ''}。クリップボードの中身を確認できないので、もう一度押して素の文字列でコピーしてください`)
     return true
   }
@@ -47,7 +52,7 @@ export async function copyDraft(d: Draft | undefined, t: Pick<Transport, 'openUr
 
 /**
  * コピーしない理由。カードの文面を、カードの書式（見てのボタンもボタンの書式ではなくカードの書式）で検査した結果が無い・検査できない・違反がある
- * ときは、素の本文も入れない（押し直しても入れない）。書式の決まらない宛先（LINE など）は検査しない。
+ * ときは、素の本文も入れない（押し直しても入れない）。書式の決まらない宛先（GitHub の Issue など）は検査しない。
  */
 export function copyBlock(d: Draft | undefined, check: DraftCheck | undefined): string | undefined {
   const f = d && draftFormat(d)

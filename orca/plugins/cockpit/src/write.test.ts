@@ -9,7 +9,8 @@ import { sample } from '../fixtures/sample.ts'
 import { orcaCli } from '../window/server.ts'
 import { init, migrate, migrateToFacts, write, type CloseOrca } from '../window/write.ts'
 import type { DeferCheck } from './defer.ts'
-import { parseCockpit, STATUS_MAX, type Card, type Cockpit, type Request, type Task } from './model.ts'
+import { parseCockpit, STATUS_MAX, type Card, type Cockpit, type DraftFormat, type Request, type Task } from './model.ts'
+import { lintBin } from './lint.ts'
 import { workspaceNameCheck } from './names.ts'
 import { applyChange, closeTargets, deferToCheck, draftsToLint, migrateFacts, migrateV3 } from './write.ts'
 
@@ -236,7 +237,7 @@ test('書く道具: 入れ子の知らない欄と、形の違うタスクの欄
   const d = card(c, 'd21')
   assert.match(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', cc: 'c' } as never }] }).errors.join('\n'), /カード d21: 書けない欄 draft.cc/)
   assert.deepEqual(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', format: 'teams' } }] }, { lint: { d21: { format: 'teams', violations: [] } } }).errors, [])
-  assert.match(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', format: 'line' } as never }] }).errors.join('\n'), /カード d21: draft の形が違う/)
+  assert.match(applyChange(c, { cards: [{ ...d, rev: 2, draft: { to: 'a', text: 'b', format: 'unknown' } as never }] }).errors.join('\n'), /カード d21: draft の形が違う/)
   assert.match(applyChange(c, { cards: [{ ...d, rev: 2, options: [{ id: 'a', label: 'A', recomended: true } as never] }] }).errors.join('\n'), /options\[0\]\.recomended/)
   assert.match(applyChange(c, { requests: [{ id: 'q1', at: '', title: 't', utterances: [{ id: 'u1', quote: '' }], kind: 'work', done_when: ['a'], evidence: [{ when: 1, kind: 'pr', ref: 'x', note: 'y' } as never] }] }, { utterances: utter }).errors.join('\n'), /依頼 q1: 書けない欄 evidence\[0\]\.note/)
   // 行に元からある欄（版 2 の仕事の background など）は書き戻せる。足すのは断る。
@@ -398,7 +399,7 @@ const lintDir = mkdtempSync(path.join(tmpdir(), 'cockpit-write-lint-'))
 const FAKE = path.join(lintDir, 'draft-format-lint')
 writeFileSync(FAKE, FAKE_LINT)
 chmodSync(FAKE, 0o755)
-const ok = (format: 'slack' | 'teams' | 'mail') => ({ format, violations: [] })
+const ok = (format: DraftFormat) => ({ format, violations: [] })
 /** 見本の青葉物流に、送る前のカード（m1）を足した帳簿。draft は旧 m1（format の無い、メールの書式の Slack 宛て）。 */
 const withOldM1 = (): Cockpit => {
   const c = aoba()
@@ -410,9 +411,9 @@ test('書く道具（R161・R162）: 新しい・開き直した・本文か宛�
   const c = aoba()
   const m1 = (draft: Card['draft']): Card => ({ ...card(c, 'd22'), id: 'm1', rev: 1, draft })
   // format が無い: via から推した候補を添えて断る。
-  assert.deepEqual(applyChange(c, { cards: [m1(OLD_M1)] }).errors, ['カード m1: draft.format が無い。draft.format を slack・teams・mail のどれかで書く（via から推した候補: slack）'])
+  assert.deepEqual(applyChange(c, { cards: [m1(OLD_M1)] }).errors, ['カード m1: draft.format が無い。draft.format を slack・teams・mail・line のどれかで書く（via から推した候補: slack）'])
   assert.match(applyChange(c, { cards: [m1({ to: 'a', href: 'https://acme.slack.com/x', text: 't' })] }).errors[0]!, /（href から推した候補: slack）/)
-  assert.match(applyChange(c, { cards: [m1({ to: 'a', via: 'LINE', text: 't' })] }).errors[0]!, /のどれかで書く$/)
+  assert.match(applyChange(c, { cards: [m1({ to: 'a', via: 'LINE', text: 't' })] }).errors[0]!, /via から推した候補: line/)
   // 宛先と食い違う: format が mail で via が Slack。
   assert.deepEqual(applyChange(c, { cards: [m1({ ...OLD_M1, format: 'mail' })] }, { lint: { m1: ok('mail') } }).errors,
     ['カード m1: draft.format は mail だが、宛先（via・href）は slack。宛先に合わせて format か via・href を修正する'])
@@ -424,8 +425,14 @@ test('書く道具（R161・R162）: 新しい・開き直した・本文か宛�
   assert.match(applyChange(c, { cards: [m1(FIXED_M1)] }).errors[0]!, /カード m1: 文面の書式を検査していない/)
   assert.match(applyChange(c, { cards: [m1(FIXED_M1)] }, { lint: { m1: { format: 'slack', error: '書式の検査（/x）を起動できない: ENOENT' } } }).errors[0]!, /起動できない: ENOENT。書式を確認できないので書かない/)
   assert.ok(applyChange(c, { cards: [m1(FIXED_M1)] }, { lint: { m1: ok('slack') } }).next)
-  // 推せない経路（LINE・GitHub の Issue）は format をそのまま使う。
-  assert.ok(applyChange(c, { cards: [m1({ to: 'a', via: 'LINE', text: 't', format: 'slack' })] }, { lint: { m1: ok('slack') } }).next)
+  const line = m1({ to: 'a', via: 'LINE', text: '【確認】', format: 'line' })
+  assert.deepEqual(draftsToLint({ cards: [line] }), [{ id: 'm1', to: 'line', text: '【確認】' }])
+  assert.ok(applyChange(c, { cards: [line] }, { lint: { m1: ok('line') } }).next)
+  for (const format of ['slack', 'mail'] as const) {
+    const wrong = m1({ ...line.draft!, format })
+    assert.match(applyChange(c, { cards: [wrong] }, { lint: { m1: ok(format) } }).errors[0]!, /宛先（via・href）は line/)
+  }
+  // 推せない経路は format をそのまま使う。
   assert.ok(applyChange(c, { cards: [m1({ to: 'a', href: 'https://github.com/o/r/issues/1', text: 't', format: 'mail' })] }, { lint: { m1: ok('mail') } }).next)
   // 見て（review）の draft も同じく検査する。
   const r5 = { ...card(c, 'r5'), rev: 2, draft: { to: '見本', text: 'x' } }
@@ -457,6 +464,24 @@ test('書く道具（R161・R162）: 返しの反映・片付け・ほかの欄�
   const fmt = withOldM1()
   fmt.cards.find((x) => x.id === 'm1')!.draft!.format = 'slack'
   assert.deepEqual(applyChange(fmt, { cards: [{ ...card(fmt, 'm1'), from_returns: ['m1-1'] }] }, { lint: { m1: { format: 'slack', error: 'CLI が無い' } } }).errors, [])
+})
+
+test('cockpit-write: LINEの本文をdev-standardsに渡し、行ごとの直し方を返す', { skip: !existsSync(lintBin()) }, async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'cockpit-line-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const c = aoba()
+  mkdirSync(path.join(root, '.orca'))
+  writeFileSync(path.join(root, '.orca', 'cockpit.json'), JSON.stringify(c))
+  const check = (text: string) => write(root, { cards: [{
+    ...card(c, 'd22'), id: 'm1', rev: 1, quote: '日程を教えてください',
+    draft: { to: '先方', via: 'LINE', format: 'line', text }
+  }] }, true)
+  const bad = await check('件名: 予定\n# 見出し\n> 引用\n**太字**\n- 例\n+ 例\n* 例\n`例`\n[例](https://example.com)\n敬具\n以上')
+  const message = bad.errors.join('\n')
+  assert.match(message, /LINEの書式.*2 行目.*【】.*3 行目.*「」/)
+  const lines = [...message.matchAll(/(\d+) 行目「/g)].map((m) => Number(m[1]))
+  assert.deepEqual([...new Set(lines)].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11])
+  assert.deepEqual((await check('【予定】\n■ 日程\n・「金曜」\n●場所\n1. 東京\n※ https://example.com\nよろしくお願いします。')).errors, [])
 })
 
 test('cockpit-write（R161・R162）: 書く前に CLI で検査する。旧 m1 は行を名指しして断り、実例（直した m1・s163〜s165）は通す。CLI が無ければ文面を含む変更だけを断る（fail closed）', async () => {
