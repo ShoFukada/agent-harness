@@ -185,6 +185,10 @@ test('種類ごとの返答（R115）: 承認に当たるボタンと「直し�
   assert.deepEqual(acts('/ws/aoba#d21'), ['decide:図はこのまま、本文で説明するで決める', 'other:直しを伝える'])
   assert.deepEqual(acts('/ws/konan#p7'), ['accept:許可', 'delegate:この案件の 本番 は一任する', 'other:直しを伝える', 'skip:却下'])
   assert.deepEqual(acts('/ws/aoba#i3'), ['talk:担当と協議', 'skip:返信不要', 'url:元の連絡を開く'])
+  // ほかの会話から届いた知らせの宛名は開く先ではない。ボタンにも材料のリンクにも出さない。
+  const chat = views()
+  chat[0]!.cockpit!.cards.find((c) => c.id === 'i3')!.from!.href = 'orca_session_id:00000000-0000-4000-8000-000000000000'
+  assert.doesNotMatch(html(model({}, chat), { ...newUi(), sel: '/ws/aoba#i3' }), /元の連絡|orca_session_id/)
   // 手作業を頼む許す（manual）は、どこで・打つコマンド・手順を先に出し、「済ませた」を主にする（2026-11-21 に switch を頼むカードで、コマンドが無く、打ったあと押すボタンも無かった）。
   const vs = views()
   const p7 = vs[1]!.cockpit!.cards.find((c) => c.id === 'p7')!
@@ -349,6 +353,10 @@ test('要対応の行の ID（追加 40）: パネルの帯の頭の行に、動
 test('パネルはどの幅でも1列で、字の大きさは12px以上', () => {
   assert.match(CSS, /\.ck \.board \{ display:grid; grid-template-columns:minmax\(0,1fr\)/)
   assert.doesNotMatch(CSS, /\.board\.panel \{ grid-template-columns:|\.tally\b/)
+  // 幅 300 で、長い材料の名前がカード全体を押し広げて本文の右端が切れ、期限が番号を隠した（12/27）。
+  assert.match(CSS, /\.ck \.body \{[^}]*grid-template-columns:minmax\(0,1fr\)/)
+  assert.doesNotMatch(CSS, /\.ck \.lk span \{[^}]*nowrap/)
+  assert.match(CSS, /@container \(max-width:360px\) \{ \.ck \.strip \.due \{[^}]*grid-column:1 \/ -1/)
   const sizes = [...CSS.matchAll(/--fs-(\w+):(\d+)px/g)]
   assert.equal(new Set(sizes.map((m) => m[1])).size, sizes.length)
   assert.ok(sizes.every((m) => Number(m[2]) >= 12))
@@ -359,6 +367,8 @@ test('文中のパスとURLを開ける。コードや相対のソースファ�
     'a.ts ./b.pdf ~/other/file.html https://example.org/x.md?x=1&b=2。`cat docs/説明.md`\n```sh\ncat /a/file.md\n```')
   assert.deepEqual([...html.matchAll(/data-file="([^"]+)"/g)].map((m) => m[1]), ['~/orca-pages/図.html', '/tmp/表.md', 'file:///a/b.ts:7', 'docs/説明.md', './a.html'])
   assert.match(html, /data-url="https:\/\/example.org\/x.md\?x=1&#38;b=2"/)
+  // 置き場所の分からない名前は押しても開けないので、字のまま出す。
+  assert.doesNotMatch(rich('合意は 青葉 版の手順書.md:26 と CLAUDE.md、「一覧.html」'), /data-file/)
   assert.match(html, /<pre>cat \/a\/file.md<\/pre>/)
 })
 

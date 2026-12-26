@@ -1,7 +1,7 @@
 // 表示の状態から HTML を作る（DOM に触らない）。窓とパネルが同じ関数を使う。
 import { issues } from './issues.ts'
 import { answerHtml, answerActs, answerWay } from './window-answer.ts'
-import { actionVerb, isNewCard, CONTEXT_FIELDS, COUNTED, COWORK_ID, dismissable, DRAFT_FORMATS, draftFormat, FORMAT_LABEL, KIND_LABEL, OTHER, permitEffect, permitTarget, TEXT_MAX, UNDO_GRACE_MS, type Card, type CardKind, type Repo } from './model.ts'
+import { actionVerb, CHAT_HANDLE, isNewCard, CONTEXT_FIELDS, COUNTED, COWORK_ID, dismissable, DRAFT_FORMATS, draftFormat, FORMAT_LABEL, KIND_LABEL, OTHER, permitEffect, permitTarget, TEXT_MAX, UNDO_GRACE_MS, type Card, type CardKind, type Repo } from './model.ts'
 import type { CockpitView, FocusResult, OwnerLive, RulingHit, TalkResult } from './protocol.ts'
 import type { Since } from './since.ts'
 import { BUCKET_LABEL, bucketOf, dueAt, fmtDate, hhmm, isHot, isOver, localDay, nearDate, upcomingMilestones, type Bucket } from './dates.ts'
@@ -128,6 +128,8 @@ export function openedMessage(label: string, href: string, how?: string): string
   const what = !name || name === 'リンク' ? linkKind(href) : name
   return isWebUrl(href) && !how ? `「${what}」をブラウザで開きました` : `「${what}」を ${how ?? 'Orca'} で開きました`
 }
+/** 元の連絡を開く先。ほかの会話から届いた知らせの宛名（orca_session_id:…）は開く先ではないので出さない。 */
+export const fromHref = (c: Pick<Card, 'from'>) => c.from?.href?.startsWith(CHAT_HANDLE) ? undefined : c.from?.href
 export const linkBtn = (label: string, href: string) =>
   `<button class="lk" type="button" ${isWebUrl(href) ? `data-url="${esc(href)}"` : `data-file="${esc(href)}"`}><i>${esc(linkKind(href))}</i><span>${esc(label)}</span></button>`
 
@@ -198,7 +200,8 @@ const TOKEN = new RegExp([
   /https?:\/\/[^\s<>"'`）)、。「」『』\uE000-\uE003]+/,
   /(?<=^|[\s「『（(、。：:"'\uE002])#\d+\b/,
   /(?:file:\/\/|~\/orca-pages\/|(?<=^|[\s「『（(、。：:"'\uE002])\/(?!\/))[^\s<>"'`）)、。「」『』\uE000-\uE003]+/,
-  /(?<=^|[\s「『（(、。：:"'\uE002])[^\s:~<>"'`（()）、。「」『』\uE000-\uE003]+\.(?:html|md)(?::\d+)?(?![\w./])/
+  // フォルダの付かない名前（「手順書.md」「青葉 版の手順書.md」）は置き場所が分からず、押しても開けないのでリンクにしない。
+  /(?<=^|[\s「『（(、。：:"'\uE002])[^\s:~<>"'`（()）、。「」『』/\uE000-\uE003]*\/[^\s:~<>"'`（()）、。「」『』\uE000-\uE003]+\.(?:html|md)(?::\d+)?(?![\w./])/
 ].map((re) => re.source).join('|'), 'gi')
 
 export function inlineRich(s: string, repo?: Repo, standalone = false): string {
@@ -508,7 +511,7 @@ export function cardContent(r: VRow, ui: Ui, svg: (raw: string) => string): { fi
   const sources = c.kind === 'decide' || c.kind === 'permit' ? { ...r, card: { ...c, compare: undefined } } : r
   more.push(fld('なぜ今', rich(c.why, c.repo)), ...backgroundParts(sources, svg, r.v?.figures ?? {}))
   const links = [
-    c.from?.href && linkBtn('元の連絡', c.from.href), d?.href && linkBtn('元のスレッド', d.href),
+    fromHref(c) && linkBtn('元の連絡', fromHref(c)!), d?.href && linkBtn('元のスレッド', d.href),
     c.href && c.kind !== 'review' && c.kind !== 'consult' && linkBtn('開く', c.href),
     c.diff && c.kind !== 'review' && linkBtn('差分', c.diff),
     ...(c.links ?? []).map((l) => linkBtn(l.label, l.href))
@@ -579,7 +582,7 @@ function bodyHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, fi
       break
   }
   const links = [
-    ...(c.from?.href ? [{ label: '元の連絡', href: c.from.href }] : []),
+    ...(fromHref(c) ? [{ label: '元の連絡', href: fromHref(c)! }] : []),
     ...(c.draft?.href ? [{ label: '元のスレッド', href: c.draft.href }] : []),
     ...(c.href ? [{ label: c.kind === 'review' ? '成果物' : '開く', href: c.href }] : []),
     ...(c.diff ? [{ label: '差分', href: c.diff }] : []),
@@ -667,7 +670,7 @@ export function actsHtml(r: Row, ui: Ui, win = false): string {
   if (r.agent) btns = [b('focus', `${whose}${r.agent.chat ? 'チャット' : '端末'}を開く`, 'pri'), ...dismiss]
   else if (rowSource(c.id) !== 'card') btns = [...(via === 'stream' && win ? [talk(r.owner.how === 'main' ? '窓口と話す' : '担当と話す')] : []), ...dismiss]
   else switch (c.kind) {
-    case 'inbox': btns = [talk(), b('skip', '返信不要'), ...(c.from?.href ? [b('url', '元の連絡を開く', 'quiet', `data-url="${esc(c.from.href)}"`)] : [])]; break
+    case 'inbox': btns = [talk(), b('skip', '返信不要'), ...(fromHref(c) ? [b('url', '元の連絡を開く', 'quiet', `data-url="${esc(fromHref(c)!)}"`)] : [])]; break
     case 'send': {
       const copy = c.draft && draftFormat(c.draft) === 'line' ? 'LINE用の本文をコピー' : '本文をコピー'
       btns = otherOpen ? fix : [b('copy', c.draft?.href ? 'コピーしてスレッドを開く' : copy, 'pri'), b('sent', SENT_LABEL), ...fix, b('skip', '送信しない', 'quiet'), ...(c.options?.length ? [decideBtn] : [])]

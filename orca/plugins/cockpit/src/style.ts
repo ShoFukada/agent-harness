@@ -150,6 +150,7 @@ body { margin:0; }
 .ck .due.dnext.soon { color:var(--ink); font-weight:600; }
 .ck .strip .peek { grid-column:1 / -1; font-size:var(--fs-s); color:var(--ink2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ck .strip[aria-expanded="true"] .peek { display:none; }
+@container (max-width:360px) { .ck .strip .due { grid-row:auto; grid-column:1 / -1; text-align:left; } }
 .ck .k-inbox { --kc:var(--k-inbox); } .ck .k-send { --kc:var(--k-send); } .ck .k-decide { --kc:var(--k-decide); } .ck .k-review { --kc:var(--k-review); }
 .ck .k-permit { --kc:var(--k-permit); } .ck .k-stuck { --kc:var(--k-stuck); } .ck .k-talk { --kc:var(--k-talk); } .ck .k-report { --kc:var(--k-report); } .ck .k-consult { --kc:var(--k-consult); }
 
@@ -195,7 +196,7 @@ body { margin:0; }
 }
 
 /* 開いた票の中身 */
-.ck .body { padding:0 16px 16px 16px; display:grid; gap:12px; min-width:0; }
+.ck .body { padding:0 16px 16px 16px; display:grid; grid-template-columns:minmax(0,1fr); gap:12px; min-width:0; }
 .ck .fld { display:grid; gap:4px; min-width:0; }
 .ck .fld > .lb { font-size:var(--fs-xs); font-weight:600; color:var(--ink3); }
 .ck .fld > div, .ck .fld > p { margin:0; overflow-wrap:anywhere; }
@@ -232,9 +233,9 @@ body { margin:0; }
 .ck .tblwrap { overflow-x:auto; }
 .ck .links { display:flex; flex-wrap:wrap; gap:8px; }
 .ck .msg + .links { margin-top:8px; }
-.ck .lk { display:inline-flex; align-items:center; gap:8px; border:1px solid var(--ink3); background:var(--surface); border-radius:6px; padding:0 8px; font-size:var(--fs-s); color:var(--ink); max-width:100%; }
-.ck .lk i { font-style:normal; font-size:var(--fs-xs); font-weight:700; color:var(--ink3); }
-.ck .lk span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ck .lk { display:inline-flex; align-items:center; gap:8px; border:1px solid var(--ink3); background:var(--surface); border-radius:6px; padding:0 8px; font-size:var(--fs-s); color:var(--ink); max-width:100%; text-align:left; }
+.ck .lk i { flex-shrink:0; font-style:normal; font-size:var(--fs-xs); font-weight:700; color:var(--ink3); }
+.ck .lk span { min-width:0; overflow-wrap:anywhere; }
 .ck a.inl, .ck button.inl { border:0; background:none; padding:0; color:var(--focus); text-decoration:underline; text-underline-offset:2px; }
 .ck .owner { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; font-size:var(--fs-xs); color:var(--ink3); }
 .ck .owner b { color:var(--ink2); font-weight:600; }

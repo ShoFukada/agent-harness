@@ -2,7 +2,7 @@ import { actionVerb, COWORK_ID, STAGES, stageOf, FORMS, FORM_LABEL, KIND_LABEL, 
 import { fmtDate, nearDate, tokyoDay, upcomingMilestones } from './dates.ts'
 import { REPLY_LABEL, STOP_LABEL, byUrgency, countedRow, statusFallback, routeProblem, type IdleTask, type JobState, type JobView, type Row, type TaskView } from './state.ts'
 import {
-  issueBadges, actsHtml, draftText, coworkHtml, cardContent, excerptHtml, standbyHtml, points, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
+  fromHref, issueBadges, actsHtml, draftText, coworkHtml, cardContent, excerptHtml, standbyHtml, points, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
   type Board, type Model, type Theme, type Ui, type VRow
 } from './view.ts'
 import { markdown } from './markdown.ts'
@@ -253,7 +253,7 @@ function moreView(r: VRow, svg: Svg): string {
     ...backgroundParts({ ...r, card: { ...c, ...(c.kind === 'decide' ? { compare: undefined, figure: undefined } : {}), ...(c.kind === 'send' ? { quote: undefined } : {}) } }, svg, r.v?.figures ?? {})
   ].filter(Boolean)
   const links = [
-    ...(c.from?.href ? [{ label: '元の連絡', href: c.from.href }] : []),
+    ...(fromHref(c) ? [{ label: '元の連絡', href: fromHref(c)! }] : []),
     ...(c.draft?.href ? [{ label: '元のスレッド', href: c.draft.href }] : []),
     ...(c.href && c.kind !== 'review' ? [{ label: '開く', href: c.href }] : []),
     ...(c.diff && c.kind !== 'review' ? [{ label: '差分', href: c.diff }] : []),
