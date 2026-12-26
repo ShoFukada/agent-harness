@@ -823,9 +823,11 @@ test('仕事の形と担当・worker（t159）: 形の無い仕事は書けず�
   const watch = { automation: 'a1', targets: ['Slack #x'], to: 'main' }
   assert.match(applyChange(c, { streams: [{ id: 'w1', title: '見張り', form: 'watch', watch }], owners: [{ id: 'o9', title: '見張り', stream: 'w1', session: 'sess-9' }] }).errors.join('\n'), /仕事 w1: 見張る仕事に担当（o9）は置かない/)
   assert.match(applyChange(c, { owners: [{ id: 'o9', title: '別の担当', stream: 's2', session: 'sess-9' }] }).errors.join('\n'), /仕事 s2: 開いた担当が o1・o9 の 2 人いる/)
-  // 一緒に作る仕事の担当だけを外すと、共同作業中の行が消えるので断る。形を任せるに変えるか、タスクを済ませれば外せる。
+  // 一緒に作る仕事の担当だけを外すと、共同作業中の行が消えるので断る。形を任せるに変えても、変更前の担当を片付ける根拠が要る。
   assert.match(applyChange(c, { owners: [{ ...o1, state: 'done' }] }).errors.join('\n'), /仕事 s2: 一緒に作る仕事に済んでいないタスク（t2）があるのに、開いた担当がいない/)
-  assert.deepEqual(applyChange(c, { owners: [{ ...o1, state: 'done' }], streams: [{ ...s2, form: 'delegate' }] }).errors, [])
+  const delegate = { streams: [{ ...s2, form: 'delegate' }] }
+  assert.match(applyChange(c, { ...delegate, owners: [{ ...o1, state: 'done' }] }).errors.join(), /closed_by/)
+  assert.deepEqual(applyChange(c, { ...delegate, owners: [{ ...o1, state: 'done', closed_by: 'R5' }] }, { rulings: [{ id: 'R5' }] }).errors, [])
   // 担当のいない仕事を一緒に作る形に変えるなら、担当の行を同じ書き込みで足す（担当を立ててから 25 分、行が無かった minato の s6）。
   const lead = { id: 'o9', title: '配車画面の改修', stream: 's1', session: 'sess-9', worker: { run_id: 'run_l', task_id: 'task_lead' } }
   const noOwner = { ...c, owners: c.owners!.filter((o) => o.stream !== 's1') }

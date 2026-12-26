@@ -1,6 +1,6 @@
 # 整理・棚卸しの指示を実行する
 
-cockpit skill の SKILL.md から分けた手順。窓の全体タブにある「整理・棚卸し」から深田が送った指示（`cockpit.user.json` の `type: "tidy"` の操作）を反映するときに読む（r132。深田の依頼「workerとかコックピットとかが古くなることあって」）。
+cockpit skill の SKILL.md から分けた手順。窓の全体タブにある「整理・棚卸し」や窓・パネルの「片付ける」から深田が送った指示（`cockpit.user.json` の `type: "tidy"` の操作）を反映するときに読む（r132。深田の依頼「workerとかコックピットとかが古くなることあって」）。
 
 指示はほかの操作と同じ合図（`【操縦席】未反映の操作があります（整理・棚卸し（<種類>）op <番号>: <文の頭>）`）で届き、本文に指示の全文が載る。定期実行はせず、深田が送ったときだけ実行する（R181）。
 
@@ -29,13 +29,20 @@ cockpit skill の SKILL.md から分けた手順。窓の全体タブにある�
    - 担当・worker の受け取りは立てた直後の 1 回の書き込みで帳簿に書く（担当は `owners[]`、worker はタスクの `worker`。references/workers.md）
 7. 題・概要・状況の文は、深田が前の流れを覚えていなくても初見で分かるように書く（R187）。報告の題は「workerとworktreeを整理した（4件を片付け、1件は許可待ち）」のように、対応した数と残りを入れる
 
+## 担当の「片付ける」
+
+担当がターンを終えて24時間以上たち、作業がなく、タスクが済か外の待ちだけなら、操縦席の行に「片付け候補」と出る。候補に出ただけでは片付けない。
+
+- 「片付ける」は種類を付けず、`担当の片付け（s2/o1）`のように仕事と担当を指定する。上の取り消し猶予を守り、今の担当と作業の状態をもう一度確かめる。交代済み、作業が再開した、確認が残る場合は閉じずに理由を報告する
+- 指定された担当だけをreferences/workers.mdに従って片付ける。外の待ち（相手の返事、出来事、確認日）はタスクに残す。担当の`state: "done"`と`closed_by: "op:<番号>"`、結果の報告（`tidy_ops: [<番号>]`）を一緒に書く
+
 ## workerとworktreeの整理（workers）
 この案件（この窓口の帳簿）の worker と worktree だけを見る。別の案件の分は触らず、出さない（R132）。
 
 1. 今の状態を読む: `node ~/.config/agent-harness/orca/plugins/cockpit/window/state.ts <root>` の `tasks`（今の Dispatch と worker の様子）と `checks.stale_tasks`、`orca orchestration worker-list`、`orca worktree ps --json`（この案件の root 配下にある worktree）、`~/.config/agent-harness/bin/worktree-sweep`（`--apply` なし。一覧を出すだけ）
 2. 片付けるもの:
    - worker_done を返したのに取り込んでいない worker: 取り込み手順（worktree-flow skill の「窓口・担当・worker」）に沿って取り込むか、取り込めない理由を報告に書く
-   - 止まったまま・Orca に見つからない worker: 結んだタスクの `worker` を消すか、立て直す。どちらにしたかを報告に書く。担当（`owners[]` の開いた行。チャットがターンを終えると Dispatch は exited・failed になる）は worker として片付けない（`worker-release` しない）。担当を片付けるのは、仕事が済んだか形を変えたときだけ（立て直した旧担当は `orca-launch --replace` が片付ける。残っていれば references/workers.md の立て直しの手順）
+   - 止まったまま・Orca に見つからない worker: 結んだタスクの `worker` を消すか、立て直す。どちらにしたかを報告に書く。担当（`owners[]` の開いた行。チャットがターンを終えると Dispatch は exited・failed になる）は worker として片付けない（`worker-release` しない）。任せる仕事は完了時に担当を片付ける。一緒に作る担当は深田がその担当を指定して片付けを指示するまで残す（立て直した旧担当は `orca-launch --replace` が片付ける。残っていれば references/workers.md の立て直しの手順）
    - 担当の受け取りがタスクの `worker` に残る古い行: 担当の行の `worker` に移し、タスクの `worker` を消す（references/workers.md の最後の行）
    - 取り込み済みで使い終わった worktree: worktree-flow skill の references/cleanup.md の順に 1 つずつ消す。`worktree-sweep --apply` は使わない（`~/orca/workspaces` 配下の全案件の worktree を消すため）。一覧は、`sweep.json` のうち `main` がこの窓口の root になっている行だけを使う（cleanup.md と同じ絞り方）。「判断が要る」と出たもの、未 commit や main に無い commit があるものは許可のカードにする
    - 帳簿のタスクに結ばれていない worktree・worker: 取り込むか捨てるかが分からなければ許可のカードにする

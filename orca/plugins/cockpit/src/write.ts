@@ -1,13 +1,13 @@
 // 帳簿（cockpit.json）を書く道具の中身。窓口は Write・Edit で cockpit.json を書かず、この検査を通した変更だけを書く（R47-1）。
 // ファイルに触らない純粋な関数で、CLI（window/write.ts）が読み書きとロックを受け持つ。
 import {
-  ASK_ID, badFields, CHAT_HANDLE, busyDispatch, CARD_SHAPE, returnId, tidyOpsOf, cardHeadError, DRAFT_FORMATS, draftRoute, FORMAT_LABEL, FORMS, INTAKE_SHAPE, LEGACY_TASK_KEYS, missingFields, overlay, parseCockpit, REQUEST_SHAPE, RUN_ID, STATUS_MAX, TASK_MARKS, TASK_SHAPE, timeOf, unmappedElements, upgradeCard, WATCH_SHAPE, WORKER_SHAPE,
-  type AskRecord, type Card, type CardView, type Cockpit, type DraftCheck, type DraftFormat, type Intake, type Op, type Owner, type Request, type Stream, type StreamForm, type Task, type TaskMark, type TaskWorker, type UserLog, type Utterance
+  ASK_ID, cleanupText, isCleanupOp, badFields, CHAT_HANDLE, busyDispatch, CARD_SHAPE, returnId, tidyOpsOf, cardHeadError, DRAFT_FORMATS, draftRoute, FORMAT_LABEL, FORMS, INTAKE_SHAPE, LEGACY_TASK_KEYS, missingFields, overlay, parseCockpit, REQUEST_SHAPE, RUN_ID, STATUS_MAX, TASK_MARKS, TASK_SHAPE, timeOf, unmappedElements, upgradeCard, WATCH_SHAPE, WORKER_SHAPE,
+  type AskRecord, type Card, type CardView, type Cockpit, type DraftCheck, type DraftFormat, type Intake, type Op, type Owner, type Request, type Ruling, type Stream, type StreamForm, type Task, type TaskMark, type TaskWorker, type UserLog, type Utterance
 } from './model.ts'
 import type { DispatchFact } from './protocol.ts'
 import type { DeferCheck, DeferItem } from './defer.ts'
 import { workspaceNameCheck } from './names.ts'
-import { basisChanges, judgeTasks, openOutsideWaits, sortedForWaits, streamBasis, type TaskView } from './state.ts'
+import { basisChanges, outsideOnly, judgeTasks, openOutsideWaits, sortedForWaits, streamBasis, type TaskView } from './state.ts'
 
 /**
  * 書く変更。どの欄も id 単位の追加と置き換えで、全体を置き換える入口は作らない（ほかの行を書き間違いで消さないため）。
@@ -42,12 +42,13 @@ export type WriteResult = { next?: Cockpit; errors: string[]; warnings: string[]
 
 /**
  * applyChange に渡す、帳簿の外から読んだもの。どれも省けて、省いた欄は空として扱う。
- * - utterances・notices は発言と知らせの記録、log は窓の操作の記録（cockpit.user.json）、archive は控え（cockpit.archive.json）のカード
+ * - utterances・notices・rulings は発言・知らせ・判断の記録、log は窓の操作の記録（cockpit.user.json）、archive は控え（cockpit.archive.json）のカード
  * - lint は draftsToLint の文面を書式の検査にかけた結果（カード id ごと）、defer は deferToCheck の文を先送りの検査にかけた結果（id.欄ごと）、
  *   close は closeTargets の Dispatch を Orca で読んだ結果（workerKey ごと）
  * - now は待ちと済の判定に使う時刻。省くと入口で 1 回だけ読む（帳簿全体の検査どうしで時刻をずらさないため）
  */
 export type ApplyInput = {
+  rulings?: Ruling[]
   utterances?: Utterance[]
   notices?: Utterance[]
   log?: UserLog
@@ -98,7 +99,7 @@ const REQUEST_KEYS: Keys = {
   nested: { utterances: ['id', 'quote'], evidence: ['when', 'kind', 'ref', 'card', 'rev'], source: ['session', 'at', 'quote'] }
 }
 const STREAM_KEYS: Keys = { top: ['id', 'title', 'summary', 'status', 'status_basis', 'sources', 'form', 'watch'], nested: { watch: ['automation', 'targets', 'to'] } }
-const OWNER_KEYS: Keys = { top: ['id', 'title', 'stream', 'agent', 'session', 'terminal', 'worker', 'state'], nested: { worker: ['task_id', 'run_id'] } }
+const OWNER_KEYS: Keys = { top: ['id', 'title', 'stream', 'agent', 'session', 'terminal', 'worker', 'state', 'closed_by'], nested: { worker: ['task_id', 'run_id'] } }
 const INTAKE_KEYS: Keys = { top: ['through', 'none', 'checked_through', 'notices_through', 'no_wait'], nested: {} }
 const ASK_KEYS: Keys = { top: ['id', 'card', 'task', 'stream', 'memo', 'from_returns', 'held_returns', 'notify'], nested: { notify: ['return_id', 'task', 'message_id'] } }
 
@@ -263,19 +264,45 @@ const releaseHint = (d: string | undefined, w: TaskWorker | undefined) =>
     : w ? `受け取り ${w.task_id} の Dispatch（orca orchestration dispatch-show --task ${w.task_id} で引く）を worker-release（worker_done を返していなければ worker-stop）で片付け`
       : '担当のチャットか端末を閉じて片付け'
 
+/** 片付けの根拠は同じ案件の記録で照合する。担当の行からの操作は、別の担当に流用できない。 */
+function closeEvidence(input: Input, owner: Owner, by?: string): boolean {
+  if (!by) return false
+  if (by.startsWith('u-')) return input.utterances.some((x) => x.id === by)
+  if (/^R[0-9]+$/.test(by)) return input.rulings.some((x) => x.id === by)
+  const op = input.log.ops.find((x) => `op:${x.op_id}` === by)
+  if (!op || op.type === 'undo' || input.log.ops.some((x) => x.type === 'undo' && x.undo_of === op.op_id)) return false
+  return !isCleanupOp(op) || op.text === cleanupText(owner)
+}
+
 /**
- * 済んだ仕事に worker と担当を残さない（R240・t168）:
+ * 済んだ仕事のworkerと担当（R240・t168）:
  * - 新しく済にするタスクの worker、記録を外す・替えるタスクの元の worker の Dispatch がまだ動いていれば断る（worker_done を待つか止める）
  * - 担当の受け取りを外す・替えるなら、元の受け取りの Dispatch が動いているか端末が残っていれば断る
- * - 新しく済にするタスクで仕事のタスクが全部済になるなら、開いた担当を断る（片付けて state を done にする）。done の担当でも、Dispatch が動いているか
+ * - 一緒に作る担当は深田さんの指示か交代まで残す。ほかの仕事でタスクが全部済になるなら、開いた担当を断る（片付けて state を done にする）。done の担当でも、Dispatch が動いているか
  *   端末が生きている（worker_done のあと worker-release していない）なら断る
  * 終わった worker の記録（task の worker 欄）は履歴として残したまま済にしてよい。
  */
-function closeErrors(c: Cockpit, next: Cockpit, ch: Change, checks: Record<string, CloseCheck>, after: () => Judged): string[] {
+function closeErrors(c: Cockpit, next: Cockpit, ch: Change, input: Input, after: () => Judged): string[] {
+  const checks = input.close
   const rows = closingRows(c, ch.tasks)
   const unbound = unboundOwners(c, ch.owners)
-  if (!rows.length && !unbound.length) return []
+  if (!rows.length && !unbound.length && !ch.owners?.length) return []
   const errors: string[] = []
+  // 形や所属を同時に変えても、書き込み前に一緒に作っていた担当には根拠が要る。
+  for (const o of next.owners ?? []) {
+    if (o.state !== 'done' || !ch.owners?.some((x) => x.id === o.id)) continue
+    const old = c.owners?.find((x) => x.id === o.id)
+    if (old?.state === 'done' && old.closed_by === o.closed_by) continue
+    if (!c.streams.some((s) => s.id === old?.stream && s.form === 'cowork') &&
+        !next.streams.some((s) => s.id === o.stream && s.form === 'cowork')) continue
+    // orca-launch --replace は旧担当のstateだけを変え、同じ仕事に別の受け取りの新しい担当を足す。
+    const replaced = old && old.state !== 'done' && same(o, { ...old, state: 'done' }) && next.owners?.some((n) =>
+      n.stream === o.stream && n.state !== 'done' && n.worker && n.worker.task_id !== old.worker?.task_id &&
+      (n.session || n.terminal) !== (old.session || old.terminal) && !c.owners?.some((x) => x.id === n.id))
+    if (replaced) continue
+    const by = o.closed_by
+    if (!closeEvidence(input, old ?? o, by)) errors.push(`担当${o.id}「${o.title}」: 一緒に作る担当を片付けるには、深田さんの指示の根拠をclosed_byに書く（発言u-…・取り消していない操作op:…・判断R…）。${by ? `「${by}」は根拠に使えない` : '完了報告だけでは片付けない'}`)
+  }
   const look = (w: TaskWorker, what: string): { dispatch?: string; fact: DispatchFact | null } | string => {
     const x = checks[workerKey(w)]
     if (!x) return `${what}: Dispatch が動いているかを確かめていない（cockpit-write を通して書き直す）`
@@ -300,6 +327,7 @@ function closeErrors(c: Cockpit, next: Cockpit, ch: Change, checks: Record<strin
   const { judged } = after()
   const streams = [...closedStreams(rows)].filter((id) => !next.tasks.some((t) => t.stream === id && judged.get(t.id)?.state !== 'ok'))
   for (const { o, workers } of ownersIn(c, ch.owners ?? [], new Set(streams))) {
+    if (o.state !== 'done' && next.streams.some((s) => s.id === o.stream && s.form === 'cowork')) continue
     const facts = workers.map((w) => look(w, `担当 ${o.id}`))
     if (o.state !== 'done') {
       const d = facts.map((x) => (typeof x === 'string' ? undefined : x.dispatch)).find(Boolean)
@@ -415,7 +443,7 @@ function judge(c: Cockpit, log: UserLog, archive: Card[], now: number): Judged {
  * - 形の無い仕事のタスク・担当は書かない（形を先に決める）。見張る仕事に担当は置かない
  * - 1 つの仕事に開いた担当は 1 人まで
  * - 担当の受け取り（owners[].worker）をタスクの worker に書かない（タスクの worker は worker だけ。担当を worker の停止・取り込み・片付けに数えないため）
- * - 一緒に作る仕事に済んでいないタスクがあれば、開いた担当を置く（R145 の「共同作業中」の行は担当から作る。担当なしで worker を立てる・担当だけ外すと行が消える）
+ * - 一緒に作る仕事に作業が残る間は開いた担当を置く（R145 の「共同作業中」の行は担当から作る。担当なしで worker を立てる・担当だけ外すと行が消える）
  * 済は窓と同じ判定で決める（確認の承認で済になったタスクは数えない）。
  */
 function formErrors(before: Cockpit, next: Cockpit, ch: Change, after: () => Judged): string[] {
@@ -436,7 +464,9 @@ function formErrors(before: Cockpit, next: Cockpit, ch: Change, after: () => Jud
     if (!s.form && open.length) errors.push(`仕事 ${id}: 形（form）が無いので、担当を置けない。先に仕事の form を決める`)
     if (s.form === 'watch' && open.length) errors.push(`仕事 ${id}: 見張る仕事に担当（${open.map((o) => o.id).join('・')}）は置かない。担当が要るなら任せるか一緒に作る仕事を別に作る`)
     if (open.length > 1) errors.push(`仕事 ${id}: 開いた担当が ${open.map((o) => o.id).join('・')} の ${open.length} 人いる。1 つの仕事の担当は 1 人にし、前の担当は state を done にする`)
-    if (s.form === 'cowork' && left.length && !open.length)
+    // 外の待ちを引き継いだ仕事では、待ちが解けて作業が再開するまで担当を立て直さない。
+    if (s.form === 'cowork' && left.length && !open.length &&
+        !(owners.some((o) => o.stream === id && o.state === 'done' && o.closed_by) && outsideOnly(judged, id)))
       errors.push(`仕事 ${id}: 一緒に作る仕事に済んでいないタスク（${left.map((t) => t.id).join('・')}）があるのに、開いた担当がいない。orca-launch --lead ${id} で担当を立てて受け取りを同じ書き込みで owners に足すか、form を delegate に変える（worker を直接立てない）`)
   }
   const leads = new Map(owners.flatMap((o) => (o.worker?.task_id ? [[o.worker.task_id, o.id] as const] : [])))
@@ -656,6 +686,7 @@ function ownerErrors(o: Owner, rows: Rows): string[] {
   if (typeof o.title !== 'string' || !o.title.trim()) out.push(`担当 ${o.id}: title が無い`)
   if (['stream', 'agent', 'session', 'terminal'].some((k) => o[k as keyof Owner] !== undefined && typeof o[k as keyof Owner] !== 'string') || (o.state !== undefined && o.state !== 'open' && o.state !== 'done'))
     out.push(`担当 ${o.id}: stream・agent・session・terminal は文字列、state は open か done`)
+  if (o.closed_by !== undefined && (typeof o.closed_by !== 'string' || o.state !== 'done')) out.push(`担当${o.id}: closed_byは片付けるときに文字列で書く`)
   if (!has(rows.streams, o.stream)) out.push(`担当 ${o.id}: 仕事 ${o.stream} が無い`)
   // 空の session は「チャットの担当だが session が分からない」と区別できず、窓が Dispatch から引き直す道も塞ぐ。
   if (o.session === '') out.push(`担当 ${o.id}: session が空。分からなければ session の欄ごと書かない`)
@@ -849,7 +880,7 @@ function ledgerErrors(c: Cockpit, next: Cockpit, ch: Change, x: Input): { errors
   const errors = [
     ...waitSortErrors(before.read, asRead(next), x.utterances, x.notices, doneBefore),
     ...formErrors(c, next, ch, after),
-    ...closeErrors(c, next, ch, x.close, after)
+    ...closeErrors(c, next, ch, x, after)
   ]
   const basis = basisErrors(c, next, ch, after)
   return { errors: [...errors, ...basis.errors], streams: basis.streams }
@@ -863,7 +894,7 @@ function ledgerErrors(c: Cockpit, next: Cockpit, ch: Change, x: Input): { errors
  */
 export function applyChange(c: Cockpit, change: unknown, input: ApplyInput = {}): WriteResult {
   const x: Input = {
-    utterances: input.utterances ?? [], notices: input.notices ?? [], log: input.log ?? { ops: [] }, archive: input.archive ?? [],
+    rulings: input.rulings ?? [], utterances: input.utterances ?? [], notices: input.notices ?? [], log: input.log ?? { ops: [] }, archive: input.archive ?? [],
     lint: input.lint ?? {}, defer: input.defer ?? {}, close: input.close ?? {}, now: input.now ?? Date.now()
   }
   if (!isObj(change)) return { errors: ['変更は JSON のオブジェクトで渡す'], warnings: [] }

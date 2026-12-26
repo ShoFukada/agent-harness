@@ -1,6 +1,6 @@
 // worker が返すデータ。描画や押す操作の種類には依存しない。
 import { DAY } from './dates.ts'
-import type { Card, Cockpit, UserLog } from './model.ts'
+import { isCleanupOp, openTidyOps, type Card, type Cockpit, type UserLog } from './model.ts'
 import type { BoardSummary, CardDetail, CockpitView, Summary } from './protocol.ts'
 import { CLOSED_DAYS, derive, requestMissing, type OrcaFacts } from './state.ts'
 import type { Ws } from '../window/boards.ts'
@@ -55,7 +55,9 @@ export function forBoard(v: CockpitView, now: number): CockpitView {
   const figuresUsed = new Set(cards.map(figureOf))
   const figures = Object.fromEntries(Object.entries(v.figures).filter(([id]) => figuresUsed.has(id)))
   // 承認・取り消しと「済ませた」は状態の計算に、末尾の番号は操作直後の「元に戻す」に使う。
-  const ops = log.ops.filter((o, i) => i === log.ops.length - 1 || ids.has(o.item_id) || o.type === 'undo' || o.type === 'dismiss')
+  // 片付けを頼んだあとは、別の操作が続いても窓口の反映までボタンを戻さない。
+  const pending = new Set(openTidyOps(cockpit, log).filter(isCleanupOp))
+  const ops = log.ops.filter((o, i) => i === log.ops.length - 1 || ids.has(o.item_id) || pending.has(o) || o.type === 'undo' || o.type === 'dismiss')
   return {
     root, state, cockpit, archive, errors, notifiedOp, handoff, figures, drafts, log: { ops },
     ...related(cockpit, log, { workers, owners, ownersStale, current, dispatches, questions, coordinating, terminals, terminalsPartial })

@@ -2,7 +2,7 @@ import { actionVerb, COWORK_ID, STAGES, stageOf, FORMS, FORM_LABEL, KIND_LABEL, 
 import { fmtDate, nearDate, tokyoDay, upcomingMilestones } from './dates.ts'
 import { REPLY_LABEL, STOP_LABEL, byUrgency, countedRow, statusFallback, routeProblem, type IdleTask, type JobState, type JobView, type Row, type TaskView } from './state.ts'
 import {
-  actsHtml, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, lintHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
+  actsHtml, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, lintHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
   type Board, type Model, type Theme, type Ui, type VRow
 } from './view.ts'
 import { markdown } from './markdown.ts'
@@ -126,11 +126,11 @@ function cardRow(b: Board, r: VRow, cur: string | undefined, now: number, closed
   // 右の列は期限だけにする（1 つの列に 1 種類の値。ui.md）。止まった問いの聞いてからの時間は 2 行目に回し、番号は詳細の下に置く（R67）。
   const asked = r.agent?.ask?.from && c.since && !closed ? `・${ago(c.since, now)}前から` : ''
   const from = r.agent?.ask?.from && !c.title.endsWith('が返事を待っている') ? r.agent.ask.from : ''
-  const sub = (r.agent?.ask?.from ? `${from}${asked}`.replace(/^・/, '') : undefined) ?? t?.task.title
-  return `<button type="button" class="cardrow k-${c.kind}${closed ? ' cl' : ''}${replyWait([r]) ? ' reply' : ''}" data-${closed ? 'dsel' : 'sel'}="${esc(keyOf(r))}" aria-current="${cur === keyOf(r)}">
+  const sub = r.cleanup ? undefined : (r.agent?.ask?.from ? `${from}${asked}`.replace(/^・/, '') : undefined) ?? t?.task.title
+  return cleanupRow(r, `<button type="button" class="cardrow k-${c.kind}${closed ? ' cl' : ''}${replyWait([r]) ? ' reply' : ''}" data-${closed ? 'dsel' : 'sel'}="${esc(keyOf(r))}" aria-current="${cur === keyOf(r)}">
     <span class="kd">${leadWord(r, closed)}</span>
     <span class="tt"><span class="tl"><span class="ti">${esc(c.title)}</span></span>${subLinesHtml([markTag(mark), ...tags(r)], recOf(r), sub)}</span>
-    <span class="du${closed ? ' cl' : ''}">${right}</span></button>`
+    <span class="du${closed ? ' cl' : ''}">${right}</span></button>`)
 }
 
 const FORM_ORDER = FORMS

@@ -2,7 +2,7 @@ import { constants as fsConstants, promises as fsp } from 'node:fs'
 import path from 'node:path'
 import { parseArchive, parseCockpit, parseUserLog, RUN_ID, VERSION, type Card, type Cockpit, type UserLog } from '../src/model.ts'
 import { workspaceNameCheck } from '../src/names.ts'
-import { lockCockpit, parseUtterances, readInOrca, writeAtomic } from '../src/store.ts'
+import { lockCockpit, parseRulings, parseUtterances, readInOrca, writeAtomic } from '../src/store.ts'
 import { checkDrafts, type LintOpts } from '../src/lint.ts'
 import { checkDefer, type DeferOpts } from '../src/defer.ts'
 import { applyChange, closeTargets, deferToCheck, draftsToLint, migrateFacts, migrateV3, withBasis, type CloseCheck, type CloseTarget, type MigrateFacts, type MigrateV3, type WriteResult } from '../src/write.ts'
@@ -69,7 +69,8 @@ export async function write(root: string, change: unknown, check = false, lintOp
     const { raw, log, utterances, notices, archive } = await readLedger(root)
     const before: string[] = []
     parseCockpit(JSON.stringify(raw), before)
-    const r = applyChange(raw, change, { utterances, log, lint, defer, notices, archive, close })
+    const rulings = rowsOf('owners') ? parseRulings(await readInOrca(root, '.orca/cockpit/rulings.jsonl') ?? '') : []
+    const r = applyChange(raw, change, { rulings, utterances, log, lint, defer, notices, archive, close })
     if (!r.next) return r
     const after: string[] = []
     parseCockpit(JSON.stringify(r.next), after)

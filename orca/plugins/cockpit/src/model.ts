@@ -118,7 +118,14 @@ export type Owner = {
   /** 担当を立てたときの受け取り（orca-launch --lead の runId・taskId）。タスクの worker と同じ形で、タスクには書かない。 */
   worker?: TaskWorker
   state?: 'open' | 'done'
+  /** 一緒に作る担当の片付けを深田さんが指示した発言・操作・判断のid。 */
+  closed_by?: string
 }
+
+/** 自由な指示（tidy）。担当を立て直したあとも、押したときの担当だけを指す。 */
+const CLEANUP = '担当の片付け（'
+export const isCleanupOp = (op: Op) => op.type === 'tidy' && op.text?.startsWith(CLEANUP)
+export const cleanupText = (o: Owner) => `${CLEANUP}${o.stream}/${o.id}）。この担当だけを片付け、外の待ちは残す。作業が再開していれば片付けずに報告する。`
 
 /** 連絡を拾う経路（Slack・Teams・メール）。見張りが読んだ時刻を書く。止まっていれば画面が「見ていない」と出す。 */
 export type Route = { id: string; label: string; read_at?: string; error?: string; stale_minutes?: number }

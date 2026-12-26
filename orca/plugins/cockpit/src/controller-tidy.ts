@@ -1,4 +1,5 @@
 // 整理・棚卸し（r132）: 種類を選ぶと既定の文を欄に入れ、右に欄を出す。「送る」は tidy の操作を書き、合図はほかの操作と同じく常駐のプロセスが窓口に送る。
+import type { Row } from './state.ts'
 import type { Ctx } from './controller-ctx.ts'
 import { pickWhole } from './controller-nav.ts'
 import { TIDY_KINDS, TIDY_LABEL, UNDO_GRACE_MS } from './model.ts'
@@ -6,6 +7,8 @@ import { boardOf } from './window-view.ts'
 import { pendingSame, tidyDraftFor } from './window-tidy.ts'
 
 export type Tidy = {
+  /** 担当の行から窓口に直接頼む。整理の欄で書きかけの文は残す。 */
+  cleanup(row?: Row): void
   /** 整理・棚卸しの欄のボタン（data-tidy）。root は窓が今描いている案件。 */
   onTidy(el: HTMLElement, root: string | undefined): void
   /** 指示の書きかけ（data-tidydraft）。描き直さずに覚え、送るのボタンと添え書きだけ切り替える。 */
@@ -37,10 +40,14 @@ export function tidy(c: Ctx): Tidy {
     ta.scrollIntoView({ block: 'nearest' })
   }
 
-  async function tidySend(root: string): Promise<void> {
-    const text = (ui.tidyDraft?.[root] ?? '').trim()
+  function cleanup(row?: Row) {
+    if (row?.cleanup && !row.cleanup.requested) void tidySend(row.root, row.cleanup.text)
+  }
+
+  async function tidySend(root: string, cleanup?: string): Promise<void> {
+    const text = cleanup ?? (ui.tidyDraft?.[root] ?? '').trim()
     if (!text || ui.tidySending) return
-    const kind = TIDY_KINDS.find((x) => x === ui.tidyKind?.[root])
+    const kind = cleanup ? undefined : TIDY_KINDS.find((x) => x === ui.tidyKind?.[root])
     ui.tidySending = root
     c.draw()
     try {
@@ -48,10 +55,10 @@ export function tidy(c: Ctx): Tidy {
       // 応答のログの末尾は、同じ案件に別の画面が続けて書いた操作のことがある。取り消しは自分の書いた指示を指す。
       const op = res.view.log.ops.at(-1)!
       // 送っているあいだに書き換えていたら、書きかけを残す。
-      if ((ui.tidyDraft?.[root] ?? '').trim() === text) delete ui.tidyDraft![root]
+      if (!cleanup && (ui.tidyDraft?.[root] ?? '').trim() === text) delete ui.tidyDraft![root]
       c.replace(res.view)
       ui.toast = undefined
-      ui.undos.push({ root, opId: op.op_id, itemId: '', rev: 0, label: '送りました', title: kind ? TIDY_LABEL[kind] : '自由な指示', to: '窓口', until: Date.parse(op.at) + UNDO_GRACE_MS })
+      ui.undos.push({ root, opId: op.op_id, itemId: '', rev: 0, label: '送りました', title: cleanup ? '担当の片付け' : kind ? TIDY_LABEL[kind] : '自由な指示', to: '窓口', until: Date.parse(op.at) + UNDO_GRACE_MS })
       c.tick()
     } catch (e) {
       c.fail(e)
@@ -72,5 +79,5 @@ export function tidy(c: Ctx): Tidy {
     if (note) note.hidden = !same
   }
 
-  return { onTidy, onInput }
+  return { onTidy, onInput, cleanup }
 }

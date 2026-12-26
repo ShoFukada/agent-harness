@@ -103,6 +103,20 @@ body { margin:0; }
   .ck .strip .meta .ws ~ .jobname { display:none; } .ck .strip .ws { max-width:none; }
   .ck .flag.live, .ck .acts .hint { display:none; } }
 
+.ck .cleanup { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; font-size:var(--fs-s); color:var(--ink2); overflow-wrap:anywhere; }
+.ck .cleanup .keep { grid-column:1; padding:0 16px 8px; }
+.ck .cleanup .head, .ck.win .cleanup .cardrow { color:var(--ink); }
+.ck.win .cleanup .keep { padding-left:12px; }
+.ck .cleanup > :last-child { grid-column:2; grid-row:1 / span 2; margin:8px 12px; }
+.ck.win .cleanup:has([aria-current="true"]) { background:var(--sunk); box-shadow:inset 3px 0 0 var(--focus); }
+.ck.win .cleanup .cardrow[aria-current="true"] { background:transparent; box-shadow:none; }
+.ck .cleanup + .cardrow, .ck .cardrow + .cleanup { border-top:1px solid var(--rule2); }
+@container wpane (min-width:521px) { .ck.win .cleanup .keep { padding-left:calc(var(--fs-xs) * 6 + 24px); } }
+@container (max-width:400px) {
+  .ck .cleanup { display:block; }
+  .ck .cleanup .keep { display:block; padding:0 8px 0 16px; text-wrap:balance; }
+  .ck .cleanup > :last-child { display:block; margin-left:16px; }
+}
 .ck .strip { position:relative; min-width:0; scroll-margin:84px 0 16px; }
 .ck .strip + .strip { border-top:1px solid var(--rule2); }
 .ck .strip[aria-expanded="true"] { box-shadow:inset 3px 0 0 var(--focus); }

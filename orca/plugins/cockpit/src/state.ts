@@ -1,7 +1,7 @@
 // カードの状態・私の番の並び・件数・案件の今（仕事ごとの状態）を決める 1 か所。窓・パネル・hook とメインが読む CLI（window/state.ts）はここを通す。
 // 手書きの値を事実の代わりに出すと、画面とメインの認識が事実と食い違ったため（2026-11-16）。
 import {
-  COUNTED, COWORK_ID, KIND_LABEL, isSynthetic, taskSig, missingFields, overlay, shownTask, timeOf, metCount, waitMet, worstState,
+  COUNTED, COWORK_ID, cleanupText, openTidyOps, KIND_LABEL, isSynthetic, taskSig, missingFields, overlay, shownTask, timeOf, metCount, waitMet, worstState,
   type AskMark, type AskThread, type Card, type CardEffect, type CardKind, type CardView, type Cockpit, type ConsultMemo, type ReturnMark, type Owner, type Request, type Ruling, type ShownWhy, type Stream, type Task, type TaskSeen, type TaskShown, type TaskState, type UserLog, type Utterance, type Wait, type WaitKind
 } from './model.ts'
 import type { AgentRow, Ask, DispatchFact, OwnerLive, QuestionFact, StopReason } from './protocol.ts'
@@ -61,6 +61,7 @@ export type Row = CardView & {
   owner: OwnerRef
   stream?: Stream
   agent?: AgentRow
+  cleanup?: { text: string; reason?: string; requested: boolean }
 }
 
 /**
@@ -242,6 +243,12 @@ export const coworkIdle = (c: Cockpit | undefined, facts?: OrcaFacts): IdleOwner
 export const lastParagraph = (text: string | undefined) =>
   (text ?? '').split(/\n\s*\n/).map((p) => p.replace(/\*\*/g, '').replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean).at(-1)
 
+/** 済と外の待ちだけなら、残る待ちを返す。作業や深田さんの判断が残れば片付けない。 */
+export function outsideOnly(tasks: Map<string, TaskView>, stream: string): TaskView[] | undefined {
+  const left = [...tasks.values()].filter((t) => t.task.stream === stream && t.state !== 'ok')
+  return left.every((t) => t.state === 'wait' && ['person', 'event', 'date', 'reply'].includes(t.hold?.kind ?? '')) ? left : undefined
+}
+
 /**
  * 一緒に作る仕事（cowork）を、カードの有無に関わらず 1 行作る（R128・R145）。頼むカードがある仕事の返事待ちでない行は、derive が要対応の見出しに回す（R259）。開くボタンは担当のチャットか端末を前に出す（詰まりの行と同じ経路）。
  * 深田さんの返事待ちは同じ行で示す: 担当がターンを終えて開いたまま（orca agent list の state が done）、担当の問いの詰まり（AskUserQuestion・許可の確認）、
@@ -249,9 +256,12 @@ export const lastParagraph = (text: string | undefined) =>
  * 協議中のカードは承認などの返答が要るので残す。利用枠・ログイン切れ・エラーで止まった担当は、その詰まりの行を残し、返事待ちにしない。
  * 担当が自分の Run で立てた worker が終わっていないあいだは、ターンの終わりも協議中のカードも返事待ちにせず「worker の作業待ち」と出す（問いの停止は除く）。
  * 任せる・見張るの担当は出さない（担当は窓口に status や worker_done を返してターンを終えるので、ターンの終わりが深田さんの番ではない）。
- * 担当の様子を読めない場所（パネル・hook の state）では作らない。absorbed はこの行に寄せた行。
+ * 担当の様子を読めない場合は作らない。absorbed はこの行に寄せた行。
  */
-function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, queue: Row[], all: Row[]): { rows: Row[]; absorbed: Set<Row> } {
+function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, input: {
+  queue: Row[]; all: Row[]; tasks: Map<string, TaskView>; log: UserLog; now: number
+}): { rows: Row[]; absorbed: Set<Row> } {
+  const { queue, all, tasks, log, now } = input
   const absorbed = new Set<Row>()
   if (!facts?.owners) return { rows: [], absorbed }
   const rows = coworkOwners(c).flatMap((o): Row[] => {
@@ -275,7 +285,18 @@ function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, queu
     const asksBack = !!question && (ASKS_BACK.test(question) || /【選べる案】/.test(text ?? ''))
     // ターンを終えたチャットの担当の返事を読めなければ、問いで終わったかが分からないので返事待ちに倒す。
     const unread = state === 'done' && owner.how !== 'terminal' && !text
-    const waiting = !failed && (!!asked || ((!busy || asksBack || unread) && (state === 'done' || (talking && state !== 'working'))))
+    // チャットは最後の返事と同じターンの更新時刻、端末はdoneになった時刻。読めない時刻を0時とみなさない。
+    const ended = owner.how === 'terminal' ? facts.workers.find(self)?.since : live?.updatedAt
+    const left = state === 'done' && !facts.ownersStale && !busy && !failed && !asked && !talking &&
+      ended !== undefined && ended > 0 && now - ended >= DAY && !facts.questions?.some((q) => q.stream === s.id)
+      ? outsideOnly(tasks, s.id) : undefined
+    const instruction = cleanupText(o)
+    const cleanup = left && {
+      text: instruction,
+      reason: left.length ? `残す理由：${left[0]!.label}${left.length > 1 ? `ほか${left.length - 1}件` : ''}` : undefined,
+      requested: openTidyOps(c, log).some((op) => op.text === instruction)
+    }
+    const waiting = !cleanup && !failed && (!!asked || ((!busy || asksBack || unread) && (state === 'done' || (talking && state !== 'working'))))
     // 詳細の「最後のやり取り」には、題にした最後の段落より前だけを出す（同じ文を 2 度出さない。Neon）。題で切れた長い問いは全文を残す。
     const paras = (text ?? '').split(/\n\s*\n/).filter((p) => p.trim())
     const context = waiting && question && question.length <= 120 ? paras.slice(0, -1).join('\n\n') : text
@@ -283,12 +304,12 @@ function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, queu
     const card: Card = {
       id: `${COWORK_ID}${s.id}`, rev: live?.updatedAt ?? 0, kind: 'talk', state: 'open', stream: s.id,
       ...(waiting && at && { since: at }),
-      title: !waiting ? `共同作業中（担当は${state === 'working' ? '作業中' : busy && !failed ? ' worker の作業待ち' : state ? (OWNER_WORD[state] ?? '入力待ち') : '状態不明'}）`
+      title: cleanup ? '片付け候補' : !waiting ? `共同作業中（担当は${state === 'working' ? '作業中' : busy && !failed ? ' worker の作業待ち' : state ? (OWNER_WORD[state] ?? '入力待ち') : '状態不明'}）`
         : asked?.agent?.ask?.kind === 'permit' ? asked.card.title : question ? askLine(question) : `担当「${owner.title}」が返事を待っている`,
       tasks: [...new Set(c.tasks.filter((t) => t.stream === s.id && t.state !== 'ok').map((t) => t.id))],
       ...(context && { last: { text: context, by: '担当', ...(at && { at }) } }),
       // 返事の本文が読めたときは、開くボタンで足りるので「次」を書かない（Neon）。
-      next: !waiting ? (failed ? '担当が止まっている。止まった行の直し方を確認する'
+      next: cleanup ? undefined : !waiting ? (failed ? '担当が止まっている。止まった行の直し方を確認する'
         : busy && state !== 'working' ? '担当は worker の報告を待っている。報告が届くと担当が続ける' : '担当が作業中。開くと途中の様子を確認できる')
         : text ? undefined : `${owner.how === 'terminal' ? '端末' : 'チャット'}から返事の本文を読めませんでした。開いて確認してください`
     }
@@ -297,7 +318,7 @@ function coworkRows(c: Cockpit, root: string, facts: OrcaFacts | undefined, queu
       worktree: live?.worktree, ...(owner.how !== 'terminal' && { chat: true }), session: owner.session,
       ...(waiting && { ask: { kind: 'question' as const, text: text ?? card.title, from: `担当（${owner.title}）があなたの返事を待っている` } })
     }
-    return [{ card, status: 'mine', pending: false, root, ws: c.workspace.name, owner, stream: s, agent }]
+    return [{ card, status: 'mine', pending: false, root, ws: c.workspace.name, owner, stream: s, agent, ...(cleanup && { cleanup }) }]
   })
   return { rows, absorbed }
 }
@@ -411,12 +432,12 @@ export function derive(c: Cockpit, log: UserLog, archive: Card[], root: string, 
   const fromAgents = stuckRows(c, root, (facts?.workers ?? []).filter((a) => !leftover.includes(a)), written)
   const fromDispatch = dispatchStuck(c, root, tasks, written, new Set(fromAgents.flatMap((r) => r.card.tasks ?? [])), dismissed)
   const found = [...mine, ...[...fromAgents, ...questionRows(c, root, facts, now)].filter((r) => !dismissed.has(`${r.card.id}@${r.card.rev}`)), ...fromDispatch]
-  const cowork = coworkRows(c, root, facts, found, rows)
+  const cowork = coworkRows(c, root, facts, { queue: found, all: rows, tasks, log, now })
   const idle = idleTasks(c, tasks, facts, opts.taskSeen, now)
   const rest = found.filter((r) => !cowork.absorbed.has(r))
   // 深田さんに頼むカードがある仕事の「共同作業中」の行は、要対応のその仕事の見出しにまとめ、一緒に進めているに同じ仕事を重ねない（R259）。
   const asking = new Set(rest.filter(countedRow).map((r) => r.card.stream))
-  const heads = cowork.rows.filter((r) => !r.agent?.ask && asking.has(r.card.stream))
+  const heads = cowork.rows.filter((r) => !r.cleanup && !r.agent?.ask && asking.has(r.card.stream))
   const queue = [...rest, ...cowork.rows.filter((r) => !heads.includes(r))].sort(byUrgency)
   const counts = Object.fromEntries(Object.keys(RANK).map((k) => [k, 0])) as Counts
   for (const r of queue) counts[r.card.kind]++
@@ -634,7 +655,7 @@ function leadOf(c: Cockpit, t: Task, facts: OrcaFacts | undefined): Owner | unde
  * 8. 外の待ち（wait）: 相手・出来事・日付の前は待ち、空き枠は順番待ち
  * 9. 前提待ち: after のタスクが済んでいない
  * 10. 着手できる（日付の待ちは、その日が来てもここ。済の証拠にしない）
- * facts が無い（書く道具・パネル）と worker の様子は入れない。
+ * facts が無い（書く道具など）と worker の様子は入れない。
  */
 export function judgeTasks(c: Cockpit, log: UserLog, views: CardView[], facts: OrcaFacts | undefined, now: number): Map<string, TaskView> {
   const byTask = new Map<string, CardView[]>()

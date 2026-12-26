@@ -50,7 +50,7 @@ function setup(views: CockpitView[] = [view()], opts: { panel?: boolean; window?
     async op(input) {
       calls.push(['op', input])
       const v = structuredClone(views.find((x) => x.root === input.root)!)
-      v.log.ops.push({ op_id: ++opId, at: new Date(Date.now()).toISOString(), item_id: input.item_id, item_rev: input.item_rev, type: input.type } as never)
+      v.log.ops.push({ op_id: ++opId, at: new Date(Date.now()).toISOString(), item_id: input.item_id, item_rev: input.item_rev, type: input.type, text: input.text } as never)
       return { view: v }
     },
     talk: async (...a) => (calls.push(['talk', ...a]), { opened: true, how: '担当のチャット' }),
@@ -513,4 +513,30 @@ test('記録の再読と、メインへの合図は op と notify を送って�
   await s.flush()
   assert.deepEqual(s.calls.at(-1), ['notify', R])
   assert.equal(s.ui.toast?.text, 'メインに届けました')
+})
+
+for (const opts of [{ window: true }, { panel: true }]) test(`${opts.panel ? 'パネル' : '窓'}の片付け候補から対象の担当だけを窓口に頼み、取り消せる`, async () => {
+  const v = view()
+  const c = v.cockpit!
+  c.streams.find((x) => x.id === 's2')!.form = 'cowork'
+  c.cards = []
+  c.tasks = [{ ...c.tasks.find((x) => x.id === 't2')!, wait: { kind: 'person', who: '先方', what: '構成案の確認' } }]
+  v.owners = [{ session: 'sess-aws', kind: 'chat', state: 'done', updatedAt: NOW - 86_400_000 }]
+  const s = setup([v], opts)
+  const button = '[data-act="cleanup"]'
+  assert.equal(s.$(button)?.textContent, '片付ける')
+  assert.match(s.$('.cleanup')!.textContent!, /残す理由：先方の返事待ち（構成案の確認）/)
+  s.ui.tidyDraft = { [R]: '書きかけ' }
+  s.click(button)
+  await s.flush()
+  const op = ops(s)[0]!
+  assert.match(String(op.text), /担当の片付け（s2\/o1）/)
+  assert.deepEqual(ops(s), [{ root: R, item_id: '', item_rev: 0, type: 'tidy', text: op.text }])
+  assert.equal(s.ui.tidyDraft[R], '書きかけ')
+  assert.equal(s.$(button), null)
+  assert.match(s.$('.cleanup')!.textContent!, /依頼済み/)
+  s.click('[data-act="undo"]')
+  await s.flush()
+  assert.equal(ops(s)[1]?.undo_of, 101)
+  assert.ok(s.$(button))
 })

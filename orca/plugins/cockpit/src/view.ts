@@ -509,6 +509,14 @@ export const rowIdHtml = (r: Pick<Row, 'card'>) => {
   return id ? `<span class="cid">番号<span class="cv">${esc(id)}</span></span>` : ''
 }
 
+/** 行を開くボタンと片付けを頼むボタンを入れ子にしない。 */
+export function cleanupRow(r: Row, head: string): string {
+  if (!r.cleanup) return head
+  const { reason, requested } = r.cleanup
+  return `<div class="cleanup">${head}${reason ? `<span class="keep">${esc(reason)}</span>` : ''}
+    ${requested ? '<span>片付けを依頼済み</span>' : `<button type="button" class="btn" data-act="cleanup" data-key="${esc(keyOf(r))}" aria-label="片付ける（${esc(r.stream?.title)}）">片付ける</button>`}</div>`
+}
+
 export function stripHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => string, showWs: boolean, withId = false): string {
   const c = r.card
   const k = keyOf(r)
@@ -522,9 +530,9 @@ export function stripHtml(r: VRow, ui: Ui, now: number, svg: (raw: string) => st
     r.status === 'fixing' ? `<span>${r.pending ? '修正依頼済み（受領待ち）' : '修正待ち'}</span>` : r.talking ? '<span>協議中</span>' : ''
   ].filter(Boolean).join('')
   return `<article class="strip k-${c.kind}${isHot(c.due, now) ? ' hot' : ''}" aria-expanded="${open}" data-strip="${esc(k)}" id="s-${esc(k)}">
-    <button class="head" type="button" data-sel="${esc(k)}" aria-label="${esc(KIND_LABEL[c.kind])}: ${esc(c.title)}">
-      <span class="meta">${meta}</span>${dueHtml(c.due, now)}<span class="title">${esc(c.title)}</span>${open ? '' : `<span class="peek sp">${mono(peek(c, now))}</span>`}
-    </button>
+    ${cleanupRow(r, `<button class="head" type="button" data-sel="${esc(k)}" aria-label="${esc(r.cleanup ? r.stream?.title : KIND_LABEL[c.kind])}: ${esc(c.title)}">
+      <span class="meta">${meta}</span>${dueHtml(c.due, now)}<span class="title">${esc(c.title)}</span>${open || r.cleanup ? '' : `<span class="peek sp">${mono(peek(c, now))}</span>`}
+    </button>`)}
     ${open ? `<div class="body">${bodyHtml(r, ui, now, svg, fig)}${actsHtml(r, ui)}</div>` : ''}
   </article>`
 }

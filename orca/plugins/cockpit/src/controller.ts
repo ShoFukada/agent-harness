@@ -183,6 +183,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       applyTheme()
       return draw()
     }
+    if (el.dataset.act === 'cleanup') return tid.cleanup(rowOfEl(el))
     if (el.dataset.act !== undefined) return act.onAct(el.dataset.act, rowOfEl(el), el)
     const r = rowOfEl(el)
     const root = r?.root ?? (win ? c.shownRoot : undefined) ?? c.feed.views[0]?.root

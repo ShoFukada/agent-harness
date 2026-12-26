@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { sample } from '../fixtures/sample.ts'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { appendOp, notifyMain, signalPlan } from './store.ts'
+import { write } from '../window/write.ts'
+import { forBoard } from './delivery.ts'
+import { cleanupText, type Cockpit, type UserLog } from './model.ts'
+import { derive, type OrcaFacts } from './state.ts'
+import { applyChange } from './write.ts'
+import { DAY } from './dates.ts'
+
+const now = Date.parse('2026-12-26T12:00:00+09:00')
+function example(): Cockpit {
+  const c = structuredClone(sample(now)[0]!.cockpit)
+  c.streams = [{ id: 's2', title: '構成案', form: 'cowork' }]
+  c.owners = c.owners!.filter((o) => o.stream === 's2')
+  c.tasks = c.tasks.filter((t) => t.stream === 's2')
+  c.cards = []
+  return c
+}
+const finished = (c: Cockpit) => ({ ...c.tasks[0]!, state: 'ok' as const, next: '' })
+const closing = (c: Cockpit) => ({ ...c.owners![0]!, state: 'done' as const })
+const facts = (age = DAY): OrcaFacts => ({ workers: [], owners: [{ session: 'sess-aws', state: 'done', kind: 'chat', updatedAt: now - age, last: '構成案を提出しました。' }] })
+const show = (c: Cockpit, f = facts(), log: UserLog = { ops: [] }) => derive(c, log, [], '/a', f, now)
+
+test('担当の行と最後のタスクを済にする書き込み', () => {
+  const c = example()
+  const tasks = [finished(c)]
+  assert.deepEqual(applyChange(c, { tasks }).errors, [])
+  const withLead = structuredClone(c)
+  withLead.owners![0]!.worker = { run_id: 'run_test', task_id: 'task_test' }
+  const close = { 'run_test/task_test': { fact: { state: 'ready', liveness: 'live' } } }
+  assert.deepEqual(applyChange(withLead, { tasks }, { close }).errors, [])
+  assert.match(applyChange(withLead, { tasks, owners: [{ ...closing(withLead), closed_by: 'R1' }] },
+    { close, rulings: [{ id: 'R1' }] }).errors.join(), /まだ動いている/)
+  c.streams[0]!.form = 'delegate'
+  assert.match(applyChange(c, { tasks }).errors.join(), /開いたまま/)
+  assert.deepEqual(applyChange(c, { tasks, owners: [closing(c)] }).errors, [])
+  c.streams[0]!.form = 'cowork'
+  c.tasks = tasks
+  const before = show(c, facts(DAY - 1))
+  assert.equal(before.queue[0]!.card.title, '構成案を提出しました。')
+  assert.equal(before.queue[0]!.agent?.ask?.kind, 'question')
+  assert.equal(before.total, 1)
+  const after = show(c)
+  assert.equal(after.queue[0]!.card.title, '片付け候補')
+  assert.ok(after.queue[0]!.cleanup)
+  assert.equal(after.queue[0]!.agent?.ask, undefined)
+  assert.equal(after.total, 0)
+  assert.equal(after.jobs[0]!.state, 'done')
+})
+
+test('片付け候補は動いている担当・作業待ち・時刻や状態が不明な担当を含めない。端末ならdoneになった時刻で決める', () => {
+  const c = example()
+  assert.equal(show(c).queue[0]!.cleanup, undefined)
+  c.tasks = []
+  const f = facts()
+  const owner = f.owners![0]!
+  for (const patch of [{ state: 'working' as const }, { updatedAt: undefined }, { updatedAt: 0 }])
+    assert.equal(show(c, { ...f, owners: [{ ...owner, ...patch }] }).queue[0]!.cleanup, undefined)
+  for (const patch of [{ ownersStale: true }, { coordinating: { o1: ['ctx1'] } }])
+    assert.equal(show(c, { ...f, ...patch }).queue[0]!.cleanup, undefined)
+  assert.ok(show(c).queue[0]!.cleanup)
+  c.owners = [{ ...c.owners![0]!, session: undefined, terminal: 'term_1' }]
+  const term = { terminalId: 'term_1', title: '担当', agent: 'claude', state: 'done' as const, since: now - DAY }
+  assert.ok(show(c, { workers: [term], owners: [] }).queue[0]!.cleanup)
+  assert.equal(show(c, { workers: [{ ...term, since: term.since + 1 }], owners: [] }).queue[0]!.cleanup, undefined)
+})
+
+test('外の待ちの理由を出し、片付け後も待ちは残す。順番待ちや待ちが解けた仕事は担当が要る', () => {
+  const c = example()
+  const change = { owners: [{ ...closing(c), closed_by: 'R3' }] }
+  const input = { now, rulings: [{ id: 'R3' }] }
+  for (const wait of [
+    { kind: 'person' as const, who: '先方', what: '調査結果' },
+    { kind: 'event' as const, what: '審査の終了' },
+    { kind: 'date' as const, on: '2027-01-15', what: '公開状況' }
+  ]) {
+    c.tasks[0]!.wait = wait
+    const reason = show(c).queue[0]!.cleanup?.reason
+    assert.ok(reason?.includes(wait.what))
+    const r = applyChange(c, change, input)
+    assert.deepEqual(r.errors, [])
+    assert.equal(r.next!.tasks[0]!.state, 'open')
+    assert.deepEqual(r.next!.tasks[0]!.wait, wait)
+    assert.deepEqual(applyChange(r.next!, { streams: c.streams }, input).errors, [])
+  }
+  c.tasks[0]!.wait = { kind: 'date', on: '2026-12-26', what: '公開状況' }
+  assert.equal(show(c).queue[0]!.cleanup, undefined)
+  assert.match(applyChange(c, change, input).errors.join(), /開いた担当がいない/)
+  c.tasks[0]!.wait = { kind: 'slot', why: '手が空き次第' }
+  assert.equal(show(c).queue[0]!.cleanup, undefined)
+  assert.match(applyChange(c, change, input).errors.join(), /開いた担当がいない/)
+})
+
+test('一緒に作る担当の片付けは実在する発言・判断・操作に限る。済と同時でも、別の担当や取り消した操作は使えない', () => {
+  const c = example()
+  const o = closing(c)
+  const tasks = [finished(c)]
+  const at = new Date(now - DAY).toISOString()
+  const op = { op_id: 4, at, item_id: '', item_rev: 0, type: 'tidy' as const, text: cleanupText(o) }
+  const log = { ops: [op] }
+  const run = (closed_by?: string, ops: UserLog = log) => applyChange(c, { tasks, owners: [{ ...o, closed_by }] },
+    { log: ops, utterances: [{ id: 'u-8', at }], rulings: [{ id: 'R2' }] })
+  for (const id of [undefined, '', 'u-80', 'R20', 'op:40', 'n-8']) assert.match(run(id).errors.join(), /closed_by/)
+  for (const id of ['u-8', 'R2', 'op:4']) assert.deepEqual(run(id).errors, [])
+  const undo = { ...op, op_id: 5, type: 'undo' as const, undo_of: 4 }
+  assert.match(run('op:4', { ops: [op, undo] }).errors.join(), /closed_by/)
+  assert.match(run('op:4', { ops: [{ ...op, text: cleanupText({ ...o, id: 'o9' }) }] }).errors.join(), /closed_by/)
+  c.tasks = tasks
+  assert.equal(show(c, facts(), log).queue[0]!.cleanup?.requested, true)
+  assert.equal(show(c, facts(), { ops: [op, undo] }).queue[0]!.cleanup?.requested, false)
+  const v = forBoard({ cockpit: c, root: '/a', state: 'ok', archive: [], figures: {}, errors: [], notifiedOp: 0, workers: [],
+    log: { ops: [op, { ...op, op_id: 6, text: '別の指示' }] } }, now)
+  assert.equal(show(c, facts(), v.log).queue[0]!.cleanup?.requested, true)
+})
+
+test('立て直しは同じ仕事の新しい受け取りと居場所を伴うときだけ通す', () => {
+  const c = example()
+  c.tasks = []
+  const old = c.owners![0]!
+  old.worker = { run_id: 'run_1', task_id: 'task_old' }
+  const lead = { ...old, id: 'o2', session: 'sess-2', worker: { run_id: 'run_1', task_id: 'task_new' }, state: 'open' }
+  const run = (next: object) => applyChange(c, { owners: [closing(c), next] }).errors
+  assert.deepEqual(run(lead), [])
+  for (const patch of [{ worker: undefined }, { worker: old.worker }, { session: old.session }, { state: 'done' }])
+    assert.match(run({ ...lead, ...patch }).join(), /closed_by/)
+})
+
+test('書く道具は同じ案件のrulings.jsonlから片付けの根拠を読む', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'cowork-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(path.join(dir, '.orca/cockpit'), { recursive: true })
+  const c = example()
+  c.tasks = []
+  writeFileSync(path.join(dir, '.orca/cockpit.json'), JSON.stringify(c))
+  const change = { owners: [{ ...closing(c), closed_by: 'R109' }] }
+  assert.match((await write(dir, change, true)).errors.join(), /closed_by/)
+  writeFileSync(path.join(dir, '.orca/cockpit/rulings.jsonl'), '{"id":"R109"}\n')
+  assert.deepEqual((await write(dir, change)).errors, [])
+})
+
+test('片付ける操作を記録し、猶予後に案件の窓口へ送り、報告と担当の片付けを一度に書ける', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'cowork-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(path.join(root, '.orca'))
+  const c = example()
+  c.tasks = [finished(c)]
+  c.main = { run_id: 'run_cowork' }
+  c.applied_ops = []
+  writeFileSync(path.join(root, '.orca/cockpit.json'), JSON.stringify(c))
+  const text = show(c).queue[0]!.cleanup!.text
+  const input = { root, item_id: '', item_rev: 0, type: 'tidy' as const, text }
+  const log = await appendOp(root, c, input)
+  await assert.rejects(appendOp(root, c, input), /同じ指示が反映待ち/)
+  const op = log.ops[0]!
+  const at = Date.parse(op.at)
+  assert.deepEqual(signalPlan(c, log, 0, at).due, [])
+  const sent: string[] = []
+  const result = await notifyMain(c, signalPlan(c, log, 0, at + 11000).due, async (run, _, body) => {
+    sent.push(run, body)
+    return { sent: true }
+  })
+  assert.equal(sent[0], 'run_cowork')
+  assert.ok(sent[1]!.includes(text))
+  assert.equal(result.lastOp, op.op_id)
+  const report = { id: 'x1', kind: 'report', state: 'open', rev: 1, at: op.at, stream: 's2', title: '構成案の担当を片付けた',
+    tidy_ops: [op.op_id], done: [{ what: '担当の片付け', why: '深田さんの指示', undo: '担当を立て直す' }] }
+  const r = await write(root, { owners: [{ ...closing(c), closed_by: 'op:' + op.op_id }], cards: [report] })
+  assert.deepEqual(r.errors, [])
+  assert.deepEqual(r.next!.applied_ops, [op.op_id])
+  assert.equal(show(r.next!).queue.length, 0)
+})

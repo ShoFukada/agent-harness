@@ -439,6 +439,7 @@ a{color:var(--focus)}
 <ul>
 <li>J3が4・5より上にあるのは、workerが動いていても終わっていても、次に動くのが深田さんだから。worker_doneの取り込み待ちより深田さん待ちが勝つ</li>
 <li>J5のworkerの様子は、Orcaの今のDispatch（<code>orca orchestration worker-show</code>）から窓とhookが引く。書く道具とパネルはOrcaの様子を入れずに判定する</li>
+<li>一緒に作る担当がターンを終えて24時間以上たち、作業がなく、タスクが済か外の待ちだけなら「片付け候補」と出す。要対応には数えない。窓とパネルの「片付ける」は対象の担当を指定した<code>tidy</code>の操作で窓口に届く。外の待ちは残す</li>
 <li>担当はworkerに数えない。担当の受け取りは <code>owners[].worker</code> に書き、タスクの <code>worker</code> に古い担当の受け取りが残っていても（Dispatchのチャットが同じ仕事の開いた担当のもの）、J4・J5に当てない。開いた担当のいる仕事の着手できるタスクは、J10で「担当「&lt;題&gt;」が受け持つ」と出る（t159）</li>
 <li>待ちは4種類だけ書ける。深田さんを待つものは <code>wait</code> に書かず、頼むカードの <code>tasks</code> から指す。person・eventの待ちを解いた事実は、発言・知らせ・操作・議事録を <code>wait.met[]</code> の <code>by</code> で指して書く</li>
 <li>カードの効果は図5の右の列。J1の「承認」は、窓口がまだ反映していない今のrevへの取り消されていない承認か、窓口が深田さんの操作で閉じたカードの今のrevへの承認</li>
@@ -740,8 +741,8 @@ a{color:var(--focus)}
 <tr id="W21"><td class="n">W21</td><td>依頼の書き換えで、カードの <code>element_map</code> が指す済の条件が無くなる・変わる</td><td>A4・B6</td><td>「要素2の行き先r30#2の済の条件が無くなる」</td><td>なし</td></tr>
 <tr id="W22"><td class="n">W22</td><td>送る文面に <code>draft.format</code> が無い・宛先と合わない・<code>draft-format-lint</code> に違反する（検査できなければ断る）</td><td>カードを書くとき</td><td>「draft.formatが無い。slack・teams・mailのどれかで書く」</td><td>R161・R162</td></tr>
 <tr id="W23"><td class="n">W23</td><td>質問の返しの印（<code>asks</code>）の形が違う。<code>from_returns</code>・<code>held_returns</code> は &lt;質問id&gt;-&lt;数&gt; だけ</td><td>C10</td><td>「質問 ask3: from_returns は ask3-&lt;数&gt; の配列」</td><td>なし</td></tr>
-<tr id="W24"><td class="n">W24</td><td>仕事の形と担当・worker が食い違う: 形の無い仕事を書く・形の無い仕事にタスクや担当を結ぶ、見張る仕事に担当を置く、1 つの仕事に開いた担当が 2 人、担当の受け取り（<code>owners[].worker</code>）をタスクの <code>worker</code> にも書く、一緒に作る仕事に済んでいないタスクがあるのに開いた担当がいない、開いた担当に <code>session</code>・<code>terminal</code> が無い</td><td>A5・担当を立てたとき</td><td>「仕事 s6: 一緒に作る仕事に済んでいないタスク（t18）があるのに、開いた担当がいない」</td><td>R51・R145（t159）</td></tr>
-<tr id="W25"><td class="n">W25</td><td>済んだ仕事に worker・担当を残す: 済にするタスクの worker の今の Dispatch がまだ動いている（worker_done を返しておらず端末も生きている）、済にせずに worker の記録を外す・替えるときに前の worker が動いている、その書き込みで仕事のタスクが全部済になるのに担当が開いたまま、done にした担当の Dispatch が動いているか端末が残っている。終わった worker の <code>worker</code> 欄は残したまま済にできる</td><td>A8</td><td>「仕事 s14: この書き込みでタスクが全部済になるが、担当 o4 が開いたまま。orca orchestration worker-release --dispatch …で片付け、同じ書き込みで担当の state を done にする」</td><td>R240（t168）</td></tr>
+<tr id="W24"><td class="n">W24</td><td>仕事の形と担当・worker が食い違う: 形の無い仕事を書く・形の無い仕事にタスクや担当を結ぶ、見張る仕事に担当を置く、1 つの仕事に開いた担当が 2 人、担当の受け取り（<code>owners[].worker</code>）をタスクの <code>worker</code> にも書く、一緒に作る仕事に済んでいないタスクがあるのに開いた担当がいない（深田さんの指示で担当を片付け、外の待ちだけ残る場合を除く）、開いた担当に <code>session</code>・<code>terminal</code> が無い</td><td>A5・担当を立てたとき</td><td>「仕事 s6: 一緒に作る仕事に済んでいないタスク（t18）があるのに、開いた担当がいない」</td><td>R51・R145（t159）</td></tr>
+<tr id="W25"><td class="n">W25</td><td>済んだ仕事に worker・担当を残す: 済にするタスクの worker の今の Dispatch がまだ動いている（worker_done を返しておらず端末も生きている）、済にせずに worker の記録を外す・替えるときに前の worker が動いている、任せる仕事のタスクが全部済になるのに担当が開いたまま、done にした担当の Dispatch が動いているか端末が残っている。終わったworkerの記録と、一緒に作る担当は残したまま済にできる。一緒に作る担当を閉じるには深田さんの指示の根拠（<code>closed_by</code>に発言・操作・判断のid）が要る。立て直しで旧担当と新担当を一緒に書く場合を除く</td><td>A8</td><td>「仕事 s14: この書き込みでタスクが全部済になるが、担当 o4 が開いたまま。orca orchestration worker-release --dispatch …で片付け、同じ書き込みで担当の state を done にする」</td><td>R240（t168）</td></tr>
 </tbody>
 </table></div>
 <details><summary>細部</summary>
