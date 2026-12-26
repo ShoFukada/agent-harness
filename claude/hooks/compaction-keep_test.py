@@ -5,15 +5,64 @@
 カードの相談と窓からの質問（consult_returns.py）の試験は consult_returns_test.py にある。
 """
 
+import io
 import json
 import os
+import runpy
 import subprocess
+import sys
 import unittest
+from unittest.mock import patch
 
 from keep_testing import Base, HOOK, SESSION, read
 
 
+class ToolArguments(Base):
+    def test_unrelated_options_and_extra_arguments_fail_before_writing(self):
+        for args in (("rulings", self.root, "--since", "R80"), ("rule", self.root, "--json"),
+                     ("resume", self.root, "--agent", "claude"), ("slots", self.root, "extra"),
+                     ("unreflected", self.root, "--js"), ("consult-marks", "--json"),
+                     ("ask-context", self.root, "ask1", "--return", "ask1-1"),
+                     ("consult-context", self.root, "d1", "--agent", "claude"),
+                     ("register-chat", self.root, "d1", "chat", "--since", "R1")):
+            with self.subTest(args=args):
+                done = subprocess.run([HOOK, *args], input='{"kind":"decision","text":"決定"}',
+                                      text=True, capture_output=True, env=self.env())
+                self.assertEqual((done.returncode, done.stdout), (1, ""))
+                self.assertIn("compaction-keep:", done.stderr)
+        self.assertEqual(self.jsonl("rulings.jsonl"), [])
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".orca", "cockpit", "keep.json")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, ".orca", "consult", "chats.json")))
+
+    def test_optional_root_defaults_to_cwd_and_kind_filters_the_output(self):
+        self.rule(kind="decision", text="決定")
+        self.rule(kind="constraint", text="制約", quote="原文")
+        for args, expected in (([], "R1 [decision] 決定\nR2 [constraint] 制約 原文「原文」\n"),
+                               ([self.root, "decision"], "R1 [decision] 決定\n")):
+            done = subprocess.run([HOOK, "rulings", *args], cwd=self.root, text=True, capture_output=True, env=self.env())
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, expected, ""))
+
+
 class OnlyTheMain(Base):
+    def test_registered_chat_has_priority_over_ask_without_changing_the_environment(self):
+        folder = os.path.join(self.root, ".orca", "consult")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "chats.json"), "w") as f:
+            json.dump({"chat": {"card": "d1"}}, f)
+        env = self.env(ORCA_AGENT_SESSION_ID="chat", CONSULT_ASK=self.root + "#ask1")
+        env.pop("CONSULT_CARD", None)
+        inp = {"hook_event_name": "UserPromptSubmit", "cwd": self.root, "session_id": SESSION, "prompt": "続き"}
+        with patch.dict(os.environ, env, clear=True), patch.object(sys, "stdin", io.StringIO(json.dumps(inp))), patch.object(sys, "path", sys.path[:]):
+            runpy.run_path(HOOK)["hook"]()
+            self.assertNotIn("CONSULT_THREAD", os.environ)
+            self.assertNotIn("CONSULT_CARD", os.environ)
+        self.assertEqual(self.jsonl("utterances.jsonl")[0]["card"], "d1")
+
+    def test_broken_targets_do_not_fall_back_to_the_main(self):
+        for target in ({"CONSULT_CARD": "bad"}, {"CONSULT_ASK": self.root + "#bad"}):
+            self.assertEqual(self.hook("UserPromptSubmit", env=self.env(**target), prompt="相談"), "")
+        self.assertEqual(self.jsonl("utterances.jsonl"), [])
+
     def test_a_workspace_without_a_cockpit_is_left_alone(self):
         os.remove(os.path.join(self.root, ".orca", "cockpit.json"))
         self.assertEqual(self.hook("UserPromptSubmit", prompt="こんにちは"), "")
