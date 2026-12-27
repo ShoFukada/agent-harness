@@ -12,8 +12,10 @@ import { draftLinter } from '../src/lint.ts'
 import { boardsOf, keyOf, newUi, ROW_ACTS, rowSource, talkVia, type Board, type VRow } from '../src/view.ts'
 import { renderWindow, todoRows, todoSections } from '../src/window-view.ts'
 import type { AutomationRun, OwnerLive, WindowView } from '../src/protocol.ts'
-import { SIGNAL } from '../src/store.ts'
-import { automationFact } from './orca-snapshot.ts'
+import { createBoards } from './boards.ts'
+import { unreflectedReturns } from '../src/unreflected.ts'
+import { emptyFiles, SIGNAL } from '../src/store.ts'
+import { automationFact, emptyCache, emptySnapshot, readSnapshot } from './orca-snapshot.ts'
 import { askCli, createServer, orcaCli, parseTailnetHosts, stopReason, tabsOf, type AskCmd, type Consult, type Options, type Orca, type PluginRow, type PsAgent, type PsRow } from './server.ts'
 import { askMessage, askNotice, askTitle } from './ask-tabs.ts'
 import type { WorkerShow } from './orca-state.ts'
@@ -242,6 +244,23 @@ test('ページだけにトークンを埋め、TS は型を除いて配る。�
   assert.doesNotMatch(await js.text(), /: Ui\b/)
   assert.equal((await fetch(`${origin}/src/store.ts`)).status, 404)
   assert.equal((await fetch(`${origin}/window/server.ts`)).status, 404)
+})
+
+test('読み込み表示は HTML に含み、JS だけを ETag で再検証する', async () => {
+  const { origin } = await start([])
+  const page = await fetch(origin)
+  assert.equal(page.headers.get('cache-control'), 'no-store')
+  assert.match(await page.text(), /操縦席を読み込んでいます…/)
+  const url = origin + '/window/page.ts'
+  const js = await fetch(url)
+  const etag = js.headers.get('etag')
+  assert.ok(etag)
+  assert.equal(js.headers.get('cache-control'), 'no-cache')
+  const cached = await fetch(url, { headers: { 'if-none-match': etag } })
+  assert.equal(cached.status, 304)
+  assert.equal(cached.headers.get('etag'), etag)
+  assert.equal(await cached.text(), '')
+  assert.equal((await fetch(url, { headers: { 'if-none-match': '"old"' } })).status, 200)
 })
 
 test('ページが import でたどるファイルは全部配る', async () => {
@@ -1972,6 +1991,101 @@ test('13 60秒以内の再接続で一覧を読み直さず、古ければ同時
   t.mock.method(Date, 'now', () => later)
   await Promise.all([read(), read()])
   assert.equal(reads, 2)
+})
+
+test('案件の読み直しは最大4案件まで並べ、全案件の結果を揃える', async () => {
+  const { orca } = fakeOrca([])
+  const work = Array.from({ length: 9 }, (_, i) => ({
+    root: '/case' + i, files: { ...emptyFiles(), cockpit: JSON.parse(cockpit('案件' + i)) }
+  }))
+  let active = 0
+  let peak = 0
+  let reads = 0
+  orca.runInbox = async () => {
+    reads++
+    peak = Math.max(peak, ++active)
+    await new Promise(resolve => setImmediate(resolve))
+    active--
+    return []
+  }
+  const snap = await readSnapshot({ orca, cache: emptyCache(), workspaces: () => work, publish() {}, sync: async () => {} }, emptySnapshot())
+  assert.equal(peak, 4)
+  assert.equal(reads, work.length)
+  for (const { root } of work) {
+    assert.ok(snap.facts.has(root))
+    assert.ok(snap.currents.has(root))
+    assert.ok(snap.questionsBy.has(root))
+    assert.ok(snap.ownerPaths.has(root))
+  }
+})
+
+test('60秒後は更新中でも既知の案件を先に送り、更新が済むと両方の接続に届ける', async t => {
+  const { a, rows } = workspaces()
+  const { origin, port, orca } = await start(rows, a)
+  const { token, query, read } = await pinned(origin, a)
+  const first = await read()
+  const now = Date.now
+  t.mock.method(Date, 'now', () => now() + 60_001)
+  const gate = Promise.withResolvers<void>()
+  let reads = 0
+  orca.ps = async () => { reads++; await gate.promise; return rows.filter(r => r.path !== a) }
+  const open = () => listen(port, token + '&' + query.slice(1))
+  const one = open()
+  try {
+    assert.deepEqual(await one.until(() => true), first)
+    const two = open()
+    assert.deepEqual(await two.until(() => true), first)
+    assert.equal(reads, 1)
+    gate.resolve()
+    for (const stream of [one, two]) await stream.until(v => v.errors.some(e => e.includes('見つかりません')))
+  } finally {
+    gate.resolve()
+  }
+})
+
+test('全案件の警告だけ変わった broadcast は同じ固定ページを再送しない', async () => {
+  const { a, rows } = workspaces()
+  const { origin, port, dir, s } = await start(rows, a)
+  const all = listen(port, s.token)
+  await all.until(v => !!board(v, a)?.current)
+  const { token, query } = await pinned(origin, a)
+  const panel = listen(port, token + '&' + query.slice(1))
+  await panel.until(() => true)
+  writeFileSync(path.join(dir, 'alerts.json'), JSON.stringify({ alerts: [{ text: 'alert' }] }))
+  await all.until(v => v.errors.some(e => e.includes('alert')))
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(panel.got.length, 1)
+})
+
+test('仕分け済みの発言を省いても、未紐付け・新着・返しの反映と記入漏れの判定を保つ', async () => {
+  const root = tmp('cockpit-intake-')
+  const boards = createBoards({ dir: root, orca: fakeOrca([]).orca, changed: async () => {} })
+  const at = '2026-01-01'
+  const c = sample()[0]!.cockpit
+  c.intake = { checked_through: 'u1', through: 'u5', none: ['u3'] }
+  c.requests = [
+    { id: 'r1', at, title: '済', legacy: true, state: 'done', from_return: 'ret', utterances: [{ id: 'u2', quote: '内容' }] },
+    { id: 'r2', at, title: '漏れ' }
+  ]
+  const files = { ...emptyFiles(), missing: false, cockpit: c,
+    utterances: Array.from({ length: 9 }, (_, i) => ({ id: 'u' + (i + 1), at, relay: i === 7, prompt: '内容' })),
+    consults: [{ card: 'old', path: 'memo', returnsPath: 'returns', returns: [{ return_id: 'ret', requests: [{ utterance: 'u7' }], decisions: [{ utterance: 'u9' }] }] }]
+  }
+  boards.wss.set(root, { root, files })
+  const now = Date.now()
+  const full = boardsOf([{ ...await boards.cockpitView(root), utterances: files.utterances, returned: ['u7'] }], now)[0]!.d
+  const missing = unreflectedReturns([], [], files.consults)
+  assert.deepEqual(full.unsorted.map(g => g.id), ['u4', 'u5', 'u6', 'u9'])
+  for (const mode of [true, 'panel'] as const) {
+    const view = await boards.cockpitView(root, mode)
+    assert.deepEqual(view.returned, ['u7'])
+    assert.deepEqual(view.utterances?.map(u => u.id), ['u4', 'u5', 'u6', 'u9'])
+    if (mode === 'panel') assert.deepEqual(view.cockpit?.requests?.map(r => r.id), ['r2'])
+    const d = boardsOf([view], now)[0]!.d
+    assert.deepEqual(d.unsorted, full.unsorted)
+    assert.deepEqual(d.gaps, full.gaps)
+  }
+  assert.deepEqual(unreflectedReturns([], [], files.consults), missing)
 })
 
 // 実機の口は使わず、1秒の配置と60秒の読み直しだけ任意の時点で走らせる。

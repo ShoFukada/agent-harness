@@ -93,6 +93,15 @@ export type SnapshotDeps<W extends SnapshotWs> = {
 
 export const agentsIn = (s: OrcaSnapshot, root: string, files: Files) => orcaAgents(root, s.ps, s.terms, files.cockpit, s.facts.get(root), s.currents.get(root), s.failures)
 
+/** 案件ごとの CLI 呼び出しを同時に最大 4 案件まで進める。 */
+async function eachWorkspace<T>(items: Iterable<T>, read: (item: T) => Promise<void>) {
+  const queue = [...items].values()
+  async function run() {
+    for (const item of queue) await read(item)
+  }
+  await Promise.all(Array.from({ length: 4 }, run))
+}
+
 /** Orca を 1 回読む。prev は前の回で、読めなかった事実は前の回の値を引き継ぐ。 */
 export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, prev: OrcaSnapshot): Promise<OrcaSnapshot> {
   const { orca, cache } = d
@@ -134,9 +143,10 @@ export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, pre
   const ended = new Set<string>()
   const stuck = new Map<string, string>()
   if (!next.error)
-    for (const ws of d.workspaces()) {
+    // Map は root ごとに独立し、ended は追加のみ。全案件が終わってから質問を絞る。
+    await eachWorkspace(d.workspaces(), async ws => {
       const c = ws.files.cockpit
-      if (!c) continue
+      if (!c) return
       const chain = { tasks: orca.runTasks, link: orca.taskLink }
       try {
         if (!next.ownersStale) next.ownerPaths.set(ws.root, await ownerPaths(c, next.owners, termAt, chain, cache.links, showOnce))
@@ -161,7 +171,7 @@ export async function readSnapshot<W extends SnapshotWs>(d: SnapshotDeps<W>, pre
       // 読めなければ readStuckBand が理由をログに出し、帯は出さない。
       const band = orca.runInbox && (await readStuckBand({ runInbox: orca.runInbox }, ws.root, c, Date.now(), ws.warnings))
       if (band) stuck.set(ws.root, band)
-    }
+    })
   next.stuckBy = stuck
   if (ended.size) next.questions = next.questions.filter((q) => !ended.has(q.id))
   if (!next.error) next.coordinatingBy = await readCoordinating(orca, cache, next, d.workspaces())
@@ -209,7 +219,10 @@ async function readCoordinating(orca: Orca, cache: SnapshotCache, s: OrcaSnapsho
   const next = new Map<string, Record<string, string[]>>()
   if (idle.some(([, o]) => o.length) && orca.runs && orca.runWorkers) {
     await readRuns(orca.runs, cache.runsBy).catch((e: Error) => console.error(`run-list: ${e.message}`))
-    for (const [ws, o] of idle) if (o.length) next.set(ws.root, await coordinating(o, cache.runsBy, orca.runWorkers, ws.files.cockpit?.main?.run_id))
+    const runWorkers = orca.runWorkers
+    await eachWorkspace(idle, async ([ws, o]) => {
+      if (o.length) next.set(ws.root, await coordinating(o, cache.runsBy, runWorkers, ws.files.cockpit?.main?.run_id))
+    })
   }
   return next
 }

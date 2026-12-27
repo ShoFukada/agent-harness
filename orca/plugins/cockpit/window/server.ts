@@ -103,6 +103,12 @@ export function createServer(opts: Options) {
   let alerts: string[] = []
   let focus: Focus = {}
   const clients = new Map<http.ServerResponse, string | null>()
+  const lastSent = new WeakMap<http.ServerResponse, string>()
+  function sendView(res: http.ServerResponse, data: string) {
+    if (res.destroyed || lastSent.get(res) === data) return
+    res.write(data)
+    lastSent.set(res, data)
+  }
   let arrangement: ReturnType<typeof setInterval> | undefined
   let warning = ''
   let shown: string[] | undefined
@@ -134,7 +140,7 @@ export function createServer(opts: Options) {
   let askSweep: ReturnType<typeof setInterval> | undefined
   // close() のあとに、Orca の返事を待っていた回が端末を閉じに進まないようにする。
   let stopped = false
-  const jsCache = new Map<string, { mtime: number; code: string }>()
+  const jsCache = new Map<string, { etag: string; code: string }>()
   const sig = signals({ orca, dir: opts.dir, broadcast })
   const boards = createBoards({
     ...opts, refreshed: () => {
@@ -172,7 +178,7 @@ export function createServer(opts: Options) {
     const summaries = summaryBoards().map(ws => summaryOf(ws, factsOf(ws), now))
     const ws = wss.get(root)
     const facts = ws && factsOf(ws)
-    const v = await cockpitView(root, true)
+    const v = await cockpitView(root, 'panel')
     if (!v.cockpit) errors.push(...v.errors)
     const here = at !== root && v.cockpit && facts ? workspaceStreams(v.cockpit, root, at, ps, terms, facts, ownerPaths.get(root)) : undefined
     const worktreeName = here && (ps.find(row => row.path === at)?.displayName || path.basename(at))
@@ -187,7 +193,7 @@ export function createServer(opts: Options) {
       for (const at of new Set(clients.values())) {
         if (!visible(at)) continue
         const data = `data: ${JSON.stringify(await windowView(at))}\n\n`
-        for (const [res, target] of clients) if (target === at && visible(at)) res.write(data)
+        for (const [res, target] of clients) if (target === at && visible(at)) sendView(res, data)
       }
     }, 30)
   }
@@ -262,17 +268,19 @@ export function createServer(opts: Options) {
     const imports = nonce && Object.fromEntries([...SERVED].map(rel => ['/' + rel, '/' + rel + query]))
     const map = nonce ? `<script type="importmap" nonce="${nonce}">${JSON.stringify({ imports })}</script>` : ''
     return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="cockpit-token" content="${pageToken(at)}"><title>操縦席</title><link rel="icon" href="/favicon.ico${query}"></head><body>${map}<script type="module" src="/window/page.ts${query}"></script></body></html>`
+<meta name="cockpit-token" content="${pageToken(at)}"><title>操縦席</title><link rel="icon" href="/favicon.ico${query}"></head><body><div id="loading" role="status" style="padding:12px;font:14px system-ui;opacity:.7">操縦席を読み込んでいます…</div>${map}<script type="module" src="/window/page.ts${query}"></script></body></html>`
   }
 
-  async function js(rel: string): Promise<string> {
+  async function js(rel: string) {
     const file = path.join(PLUGIN, rel)
-    const mtime = (await fsp.stat(file)).mtimeMs
+    const { mtimeMs, size } = await fsp.stat(file)
+    const etag = `W/"${mtimeMs}-${size}"`
     const hit = jsCache.get(rel)
-    if (hit?.mtime === mtime) return hit.code
+    if (hit?.etag === etag) return hit
     const code = stripTypeScriptTypes(await fsp.readFile(file, 'utf8'))
-    jsCache.set(rel, { mtime, code })
-    return code
+    const entry = { etag, code }
+    jsCache.set(rel, entry)
+    return entry
   }
 
   async function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -323,9 +331,9 @@ export function createServer(opts: Options) {
     const host = req.headers.host ?? ''
     const fixed = at !== null && host === seatHost(at, port)
     const nonce = fixed && url.pathname === '/' ? randomBytes(16).toString('base64') : undefined
-    const reply = (status: number, type: string, text: string) => {
+    const reply = (status: number, type: string, text: string, etag?: string) => {
       res.writeHead(status, {
-        'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+        'content-type': type, ...(etag ? { etag, 'cache-control': 'no-cache' } : { 'cache-control': 'no-store' }), 'x-content-type-options': 'nosniff',
         'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'" + (nonce ? `; script-src 'self' 'nonce-${nonce}'` : '')
       })
       res.end(text)
@@ -337,15 +345,20 @@ export function createServer(opts: Options) {
       if (url.pathname === '/') return reply(200, 'text/html; charset=utf-8', page(at, nonce))
       if (url.pathname === '/favicon.ico') return reply(204, 'image/x-icon', '')
       const rel = url.pathname.slice(1)
-      if (SERVED.has(rel)) return reply(200, 'text/javascript; charset=utf-8', await js(rel))
+      if (SERVED.has(rel)) {
+        const { etag, code } = await js(rel)
+        const match = req.headers['if-none-match']?.split(',').some(tag => tag.trim() === '*' || tag.trim() === etag || tag.trim() === etag.slice(2))
+        return reply(match ? 304 : 200, 'text/javascript; charset=utf-8', match ? '' : code, etag)
+      }
       if (url.pathname === '/events') {
         if (!tokenOk(url.searchParams.get('token'), at)) return json(403, { error: 'トークンが違います' })
-        if (at !== null) {
+        if (at !== null && !knownPath(at)) {
           if (boards.refreshing) await boards.refreshing
-          if (!knownPath(at) || Date.now() - boards.snap.at >= POLL_MS) await refreshOrca()
+          if (!knownPath(at)) await refreshOrca()
           if (stopped || res.destroyed) return void res.end()
         }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
+        res.flushHeaders()
         req.socket.setTimeout(0)
         const openWindow = at === null && ![...clients.values()].includes(null)
         clients.set(res, at)
@@ -353,9 +366,9 @@ export function createServer(opts: Options) {
           clients.delete(res)
           if (!clients.size) stopPolling()
         })
-        res.write(`data: ${JSON.stringify(await windowView(at))}\n\n`)
+        sendView(res, `data: ${JSON.stringify(await windowView(at))}\n\n`)
         if (stopped || res.destroyed) return
-        if (openWindow) background()
+        if (openWindow || (at !== null && Date.now() - boards.snap.at >= POLL_MS)) background()
         startPolling()
         return
       }

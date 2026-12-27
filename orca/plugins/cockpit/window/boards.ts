@@ -13,7 +13,8 @@ import { TERMINAL_LIMIT, type Orca } from './orca-cli.ts'
 import { agentsIn, automationFact, emptyCache, emptySnapshot, readSnapshot, type OrcaSnapshot } from './orca-snapshot.ts'
 import type { AskWs } from './ask-tabs.ts'
 import type { SignalWs } from './notify.ts'
-import { compact } from '../src/delivery.ts'
+import { unsortedRows } from '../src/state.ts'
+import { compact, forBoard } from '../src/delivery.ts'
 import { projectRepo } from './open.ts'
 import { HttpError } from './actions.ts'
 
@@ -98,20 +99,27 @@ export function createBoards(opts: {
     }
   }
 
-  async function cockpitView(root: string | undefined, slim = false): Promise<CockpitView> {
+  async function cockpitView(root: string | undefined, slim: boolean | 'panel' = false): Promise<CockpitView> {
     const ws = root ? wss.get(root) : undefined
     const files = ws?.files ?? emptyFiles()
     const base = await board(root, ws, files)
     if (!slim) return base
+    // 依頼や相談を絞る前に仕分ける。残るのは未仕分けだけなので、through が落ちても再検査の結果は同じ。
+    const c = files.cockpit
+    const returned = c ? returnedUtterances(c, files.rulings, files.consults, files.asks) : undefined
+    const rows = c ? unsortedRows(c, files.utterances, new Set(returned)) : []
+    const checks = {
+      utterances: rows.map(({ id, at, prompt }) => ({ id, at, prompt: prompt?.slice(0, 80) })),
+      returned, firstSeen: files.firstSeen, taskSeen: files.taskSeen, automations: autoFacts(c)
+    }
+    if (slim === 'panel') return { ...forBoard(base, Date.now()), ...checks, signal: base.signal }
     const proof = files.cockpit ? requestCards(files.cockpit, files.log) : new Set<string>()
     const { cockpit, archive } = compact(files.cockpit, files.archive, Date.now(), proof, base)
     const askSent = root ? await readAskSent(opts.dir).then((v) => v[root] ?? [], () => undefined) : undefined
     return {
       ...base, cockpit, archive, askSent,
-      // 仕分けの検査は intake の位置より後と結ばれていない行だけを見るので、本文は頭だけ送る。
-      utterances: files.utterances.map((u) => ({ ...u, prompt: u.prompt?.slice(0, 80) })), firstSeen: files.firstSeen, taskSeen: files.taskSeen,
-      returned: files.cockpit ? returnedUtterances(files.cockpit, files.rulings, files.consults, files.asks) : undefined,
-      consults: consultsFor(files.consults, cockpit, archive), automations: autoFacts(files.cockpit), asks: slimAsks(files.asks)
+      ...checks,
+      consults: consultsFor(files.consults, cockpit, archive), asks: slimAsks(files.asks)
     }
   }
 

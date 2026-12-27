@@ -45,15 +45,21 @@ function width() {
 if (scope) addEventListener('resize', width)
 
 function show(): void {
-  if (!last) return
+  document.getElementById('loading')?.remove()
+  const errors = [...(last?.errors ?? []), ...(lost ? ['常駐のプロセスに繋がりません'] : [])]
+  notice.textContent = ''
+  if (!last) {
+    notice.textContent = errors.join('。')
+    return
+  }
   if (scope) {
     const missing = !last.boards.length
     const app = notice.previousElementSibling as HTMLElement
     app.hidden = missing
-    notice.textContent = missing ? last.errors.join('。') : ''
+    notice.textContent = missing ? errors.join('。') : ''
     if (missing) return
   }
-  ctl.receive({ views: last.boards, summaries: last.summaries, focused: last.focused, unseen: last.unseen, live: last.live, errors: [...last.errors, ...(lost ? ['常駐のプロセスに繋がりません'] : [])] })
+  ctl.receive({ views: last.boards, summaries: last.summaries, focused: last.focused, unseen: last.unseen, live: last.live, errors })
   ctl.draw()
 }
 

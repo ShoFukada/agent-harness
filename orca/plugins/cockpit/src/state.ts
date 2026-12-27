@@ -563,7 +563,7 @@ export function requestViews(c: Cockpit, log: UserLog, archive: Card[], tasks: M
  * 仕分けていない発言。intake の through より後の発言と、checked_through より後で through 以前のうち、どの依頼にも none にも結ばれていないもの。
  * id の無い行（発言に id を付ける前の記録）は結べないので見ない。intake の無い帳簿（移し替えの前）は検査しない。
  */
-export function unsortedOf(c: Cockpit, utterances: Utterance[], returned: ReadonlySet<string> = new Set()): Gap[] {
+export function unsortedRows(c: Cockpit, utterances: Utterance[], returned: ReadonlySet<string>) {
   if (!c.intake) return []
   const ids = utterances.filter((u): u is Utterance & { id: string } => !!u.id)
   const at = (id: string | undefined) => (id ? ids.findIndex((u) => u.id === id) : -1)
@@ -572,6 +572,10 @@ export function unsortedOf(c: Cockpit, utterances: Utterance[], returned: Readon
   const bound = new Set([...(c.intake.none ?? []), ...(c.requests ?? []).flatMap((r) => (r.utterances ?? []).map((u) => u.id))])
   return ids
     .filter((u, i) => !u.relay && !returned.has(u.id) && (i > through || (i > checked && !bound.has(u.id))))
+}
+
+export function unsortedOf(c: Cockpit, utterances: Utterance[], returned: ReadonlySet<string> = new Set()): Gap[] {
+  return unsortedRows(c, utterances, returned)
     .map((u) => ({ kind: 'utterance', id: u.id, title: (u.prompt ?? '').replace(/\s+/g, ' ').slice(0, 60), missing: ['仕分け'], since: u.at }))
 }
 
