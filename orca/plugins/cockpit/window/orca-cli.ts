@@ -16,6 +16,7 @@ export type RepoRow = { gitRemoteIdentity?: { canonicalKey: string } | null; id:
 export type Orca = {
   repos(): Promise<RepoRow[]>
   browser(args: string[]): Promise<Record<string, unknown>>
+  openDefault?(target: string): Promise<void>
   chrome(target: string): Promise<void>
   reveal?(): Promise<void>
   ps(): Promise<PsRow[]>
@@ -69,8 +70,8 @@ export type Orca = {
   openFile(root: string, abs: string, line?: number): Promise<void>
 }
 
-const openApp = (app: string, ...args: string[]) =>
-  new Promise<void>((resolve, reject) => execFile('/usr/bin/open', ['-a', app, ...args], { timeout: 15_000 }, (err) => (err ? reject(err) : resolve())))
+const openApp = (...args: string[]) =>
+  new Promise<void>((resolve, reject) => execFile('/usr/bin/open', args, { timeout: 15_000 }, (err) => (err ? reject(err) : resolve())))
 
 export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
   // input は標準入力に渡す（深田さんの書いた文を引数にせず --body-file - で渡し、引用符・改行・「--」で始まる文でも壊さない）。
@@ -245,8 +246,9 @@ export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
       return repos
     },
     browser: (args) => run(['browser', ...args]),
-    chrome: (target) => openApp('Google Chrome', target),
-    reveal: () => openApp('Orca')
+    openDefault: (target) => openApp(target),
+    chrome: (target) => openApp('-a', 'Google Chrome', target),
+    reveal: () => openApp('-a', 'Orca')
   }
 }
 

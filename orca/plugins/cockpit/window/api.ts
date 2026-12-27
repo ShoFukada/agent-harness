@@ -60,7 +60,8 @@ export function createApi(ctx: ApiCtx): Api {
       ws, orca, dir: opts.dir, rows: ctx.snap().ps, active: active && rowOf(active)?.path, window: true, home: opts.home,
       roots: async () => row ? descendants(ctx.snap().ps, row).map((r) => r.path) : [ws.root],
       editor: orca.openFile
-    }, { root: ws.root, cardId: str(b.cardId), external: b.external === true, ...(web ? { url: str(b.url) } : { path: str(b.path) }) })
+    }, { root: ws.root, cardId: str(b.cardId), external: b.external === true, defaultBrowser: b.defaultBrowser === true,
+      ...(web ? { url: str(b.url) } : { path: str(b.path) }) })
   }
 
   type Target = { terminal: string; how: string } | { worktree: string; how: string; tab?: string } | { how: string; reason: string }

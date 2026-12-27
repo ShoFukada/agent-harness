@@ -155,7 +155,7 @@ export type DraftCheck = { format: DraftFormat; violations: LintViolation[] } | 
 
 /** 元のスレッドのホスト（そのサブドメインも）→ 書式。部分一致にすると mailchimp.com のような別のサービスをメールと取り違える。 */
 const FORMAT_HOSTS: [string, DraftFormat][] = [
-  ['slack.com', 'slack'], ['teams.microsoft.com', 'teams'], ['teams.live.com', 'teams'],
+  ['slack.com', 'slack'], ['teams.microsoft.com', 'teams'], ['teams.cloud.microsoft', 'teams'], ['teams.live.com', 'teams'],
   ['mail.google.com', 'mail'], ['outlook.office.com', 'mail'], ['outlook.office365.com', 'mail'], ['outlook.live.com', 'mail'], ['line.me', 'line']
 ]
 

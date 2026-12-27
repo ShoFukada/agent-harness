@@ -108,14 +108,16 @@ export function copier(c: Ctx): (r: VRow, format?: DraftFormat, external?: boole
     copying = true
     const k = format ? `${keyOf(r)}:${format}` : keyOf(r)
     try {
+      const draft = copyTarget(selectedDraft(r, c.ui), format)
+      const destination = draft && draftFormat(draft)
+      const defaultBrowser = !external && (destination === 'slack' || destination === 'teams')
       const openUrl = async (url: string) => adminLink(url, r.card)
         ? { opened: false, reason: '管理者用のリンクは開きません' }
-        : c.t.openUrl(url, r.root, { cardId: r.card.id, external })
-      const draft = copyTarget(selectedDraft(r, c.ui), format)
+        : c.t.openUrl(url, r.root, { cardId: r.card.id, external, ...(defaultBrowser && { defaultBrowser }) })
       const prev = plainNext.get(k)
-      const current = draft && prev && prev.original === draft.text && prev.format === draftFormat(draft)
+      const current = draft && prev && prev.original === draft.text && prev.format === destination
       const retry = await copyDraft(draft, { openUrl, clip: c.t.clip }, c.t.copy, c.toast, current ? prev.retry : undefined)
-      if (retry && draft) plainNext.set(k, { original: draft.text, format: draftFormat(draft), retry })
+      if (retry && draft) plainNext.set(k, { original: draft.text, format: destination, retry })
       else plainNext.delete(k)
       // 知らせの帯が、次に押す「送信済みにする」に掛からないようにする。
       showActs(c, keyOf(r))

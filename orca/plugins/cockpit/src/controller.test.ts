@@ -285,6 +285,24 @@ test('書式の確認が済んでいない文面はコピーせず、済んだ�
   assert.match(s.ui.toast!.text, /^本文をSlackの書式でコピーし、スレッドを開きました。/)
 })
 
+for (const [host, format] of [
+  ['example.slack.com', 'slack'], ['teams.microsoft.com', 'teams'], ['teams.cloud.microsoft', 'teams']
+] as const) test(`${host} のスレッドはコピー後に既定ブラウザ、Shift なら Chrome で開く`, async () => {
+  const v = view()
+  const href = `https://${host}/thread/1`
+  const card = v.cockpit!.cards.find((x) => x.id === 'd22')!
+  card.draft = { ...card.draft!, via: '顧客', href }
+  v.drafts = { d22: { format, violations: [] } }
+  const s = setup([v])
+  const button = `[data-act="copy"][data-key="${R}#d22"]`
+  s.click(button)
+  await s.flush()
+  assert.deepEqual(s.calls.at(-1), ['openUrl', href, R, { cardId: 'd22', external: false, defaultBrowser: true }])
+  s.doc.querySelector(button)!.dispatchEvent(new s.w.MouseEvent('click', { bubbles: true, shiftKey: true }))
+  await s.flush()
+  assert.deepEqual(s.calls.at(-1), ['openUrl', href, R, { cardId: 'd22', external: true }])
+})
+
 test('タブ: 全体はタスクを選び、仕事の行は開け閉めし、対応済みは先頭を選ぶ。j・k は今のタブの中で動く', () => {
   const s = setup()
   s.click('[data-tab="whole"]')

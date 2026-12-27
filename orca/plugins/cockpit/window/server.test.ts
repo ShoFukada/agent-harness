@@ -1462,6 +1462,25 @@ test('開けるのは本線と、その子孫（担当とその worker）の wor
   ])
 })
 
+test('スレッドは既定ブラウザでログインの注意を付けずに開き、管理者用と不正な URL は断る', async () => {
+  const { a, rows } = workspaces()
+  const { s, port, post, calls, orca } = await start(rows, a)
+  await listen(port, s.token).until(ready)
+  const opened: string[] = []
+  orca.openDefault = async (url) => void opened.push(url)
+  const urls = ['https://example.slack.com/archives/C1', 'https://teams.microsoft.com/l/message/1', 'https://teams.cloud.microsoft/l/message/1']
+  for (const url of urls)
+    assert.deepEqual((await post('openurl', { url, defaultBrowser: true })).body, { opened: true, how: '既定のブラウザ' })
+  for (const url of ['https://example.com/?user=admin%40example.com', 'javascript:alert(1)', 'file:///etc/passwd', 'https://user:pass@example.com/'])
+    assert.equal((await post('openurl', { url, defaultBrowser: true })).body.opened, false, url)
+  assert.deepEqual(opened, urls)
+  assert.deepEqual(calls.filter(([k]) => k === 'browser' || k === 'chrome'), [])
+  orca.openDefault = async () => { throw Error() }
+  assert.deepEqual((await post('openurl', { url: urls[0], defaultBrowser: true })).body, { opened: false, reason: '既定のブラウザで開けませんでした' })
+  assert.equal((await post('openurl', { url: urls[0], external: true })).body.how, 'Chrome')
+  assert.deepEqual(calls.filter(([k]) => k === 'chrome'), [['chrome', urls[0]]])
+})
+
 test('URL は http と https だけを前面の子の Orcaで開く', async () => {
   const { a, child, rows } = workspaces()
   const { s, port, post, calls, setFocus } = await start(rows, a)

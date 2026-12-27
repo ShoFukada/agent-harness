@@ -18,7 +18,7 @@ export function projectRepo(repos: RepoRow[] | undefined, root: string, rows: Wo
 }
 
 type Context = {
-  orca: Pick<Orca, 'repos' | 'browser' | 'chrome' | 'reveal'>
+  orca: Pick<Orca, 'repos' | 'browser' | 'chrome' | 'openDefault' | 'reveal'>
   active?: string
   ws: Ws
   rows: Worktree[]
@@ -128,6 +128,10 @@ async function open(c: Context, input: OpenInput): Promise<OpenResult> {
     const u = URL.parse(href)
     if (!u || !['http:', 'https:'].includes(u.protocol) || u.username || u.password) return failed('http と https の URL だけ開きます')
     target = u.href
+    if (input.defaultBrowser === true) {
+      await (c.orca.openDefault ?? c.orca.chrome)(target)
+      return { opened: true, how: '既定のブラウザ' }
+    }
   } else {
     const { file, line } = splitLine(href.startsWith('file://') ? fileURLToPath(href) : href)
     const page = await localPage(file, c.home)
@@ -167,7 +171,7 @@ const opening = new Map<string, Promise<OpenResult>>()
 export function openTarget(c: Context, input: OpenInput): Promise<OpenResult> {
   const key = c.active ?? c.ws.root
   const run = (opening.get(key) ?? Promise.resolve()).then(() => open(c, input))
-    .catch(() => failed(input.external ? 'Chromeで開けませんでした' : 'ファイルを開けませんでした'))
+    .catch(() => failed(input.defaultBrowser ? '既定のブラウザで開けませんでした' : input.external ? 'Chromeで開けませんでした' : 'ファイルを開けませんでした'))
   opening.set(key, run)
   void run.then(() => { if (opening.get(key) === run) opening.delete(key) })
   return run

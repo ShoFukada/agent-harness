@@ -187,7 +187,7 @@ export type AnswerResult = { sent: boolean; how?: string; op?: number; reason?: 
  * terminal は、相談のタブを開いたのに協議の記録を残せなかったときの、そのタブの handle。
  */
 export type TalkResult = { opened: boolean; how: string; tab?: string; reason?: string; note?: string; terminal?: string }
-export type OpenOptions = { cardId?: string; external?: boolean }
+export type OpenOptions = { cardId?: string; external?: boolean; defaultBrowser?: boolean }
 export type OpenInput = OpenOptions & { root: string; path?: string; url?: string }
 /** 失敗時は reason、開いた後の案内や配色の変更に失敗した理由は note に入れる。 */
 export type OpenResult = { opened: boolean; how?: string; reason?: string; note?: string }

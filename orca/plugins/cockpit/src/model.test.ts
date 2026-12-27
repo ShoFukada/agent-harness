@@ -104,6 +104,7 @@ test('送る文面の書式: format が先、無ければ経路、それでも�
   assert.equal(draftFormat({ ...d, via: 'Teams のチャネル' }), 'teams')
   assert.equal(draftFormat({ ...d, via: 'メール（Gmail）' }), 'mail')
   assert.equal(draftFormat({ ...d, via: '顧客', href: 'https://teams.microsoft.com/l/message/1' }), 'teams')
+  assert.equal(draftFormat({ ...d, href: 'https://teams.cloud.microsoft/l/message/1' }), 'teams')
   assert.equal(draftFormat({ ...d, href: 'mailto:mori@example.com' }), 'mail')
   // リンクはホストを決まったドメインとそのサブドメインだけで見る（パスやほかのサービスの名前に mail が入っていてもメールにしない）。
   assert.equal(draftFormat({ ...d, href: 'https://example.com/mail/1' }), undefined)
