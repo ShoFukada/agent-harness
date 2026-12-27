@@ -66,6 +66,7 @@ export type Row = CardView & {
   summary?: LiveSummary | null
   staleSummary?: boolean
   ownerUnknown?: boolean
+  failed?: boolean
   /** 担当がターンを終え、次は自分の番と書いている（返事待ちに数えない）。 */
   leadTurn?: boolean
   /** after_card から作る手順番号と次の題。 */
@@ -339,7 +340,7 @@ function coworkRows(c: Cockpit, root: string, supplied: OrcaFacts | undefined, i
       worktree: live?.worktree, ...(owner.how !== 'terminal' && { chat: true }), session: owner.session,
       ...(waiting && { ask: { kind: 'question' as const, text: text ?? excerpt, from: `担当（${owner.title}）があなたの返事を待っている` } })
     }
-    return [{ card, status: 'mine', pending: false, root, ws: c.workspace.name, owner, stream: s, agent, excerpt, summary, ownerUnknown: unknown && !summary, staleSummary: stale, ...(leadTurn && { leadTurn }), ...(cleanup && { cleanup }) }]
+    return [{ card, status: 'mine', pending: false, root, ws: c.workspace.name, owner, stream: s, agent, excerpt, summary, ownerUnknown: unknown && !summary, staleSummary: stale, ...(failed && { failed }), ...(leadTurn && { leadTurn }), ...(cleanup && { cleanup }) }]
   })
   return { rows, absorbed }
 }
@@ -859,7 +860,7 @@ function jobViews(c: Cockpit, tasks: Map<string, TaskView>, queue: Row[], cowork
         : ext ? 'outside'
         : worst === 'idle' || worst === 'wait' ? 'idle'
         // タスクを持たない常設の相談役は、担当を閉じるまで続く。タスクが全部済んだ仕事とは区別する。
-        : !ts.length && lead ? 'working'
+        : !ts.length && lead ? (lead.failed ? 'stopped' : 'working')
         : 'done'
       const label = state === 'customer' && waiting?.card.awaiting?.who ? `${waiting.card.awaiting.who}の返事待ち`
         : (state === 'customer' || state === 'outside') && ext ? ext.label

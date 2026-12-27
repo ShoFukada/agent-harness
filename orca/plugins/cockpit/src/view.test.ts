@@ -18,6 +18,15 @@ const model = (over: Partial<Model> = {}, vs = views()): Model => ({ boards: boa
 const html = (m: Model = model(), ui: Ui = newUi()) => render(m, ui, NOW, svg)
 const text = (h: string) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
+test('上段の相談役にもエラー停止を表示する', () => {
+  const v = views()[0]!
+  const c = v.cockpit!
+  c.streams.find((s) => s.id === 's2')!.form = 'cowork'
+  c.tasks = c.tasks.filter((t) => t.stream !== 's2')
+  v.workers = [{ terminalId: null, session: 'sess-aws', chat: true, title: '担当', agent: null, state: 'done', stop: 'error', since: NOW }]
+  assert.match(html(model({}, [v])), /<b>AWS 構成案<\/b><strong>止まっている<\/strong>/)
+})
+
 test('上の帯: 私の番の合計だけを出し、種類ごとの件数の帯は出さない（種類は票の語、急ぎは期限の見出しで読む。R82・R91）', () => {
   const t = text(html())
   assert.match(t, /私の番 10/)

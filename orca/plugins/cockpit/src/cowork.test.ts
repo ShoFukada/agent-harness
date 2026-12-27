@@ -44,6 +44,36 @@ test('タスクのない相談役は担当が開いている間だけ作業中�
   assert.deepEqual(job(f), ['done', '済', 'completed', false])
 })
 
+test('タスクのない相談役がエラーで止まったら仕事も止まっている', () => {
+  const c = example()
+  c.tasks = []
+  const d = show(c, { workers: [{ terminalId: null, session: 'sess-aws', chat: true, title: '担当', agent: null, state: 'done', stop: 'error', since: now }] })
+  assert.equal(d.jobs[0]!.state, 'stopped')
+  assert.equal(d.jobs[0]!.label, '止まっている')
+})
+
+test('タスクのない相談役でも確認カードと送信後の返事待ちを優先する', () => {
+  const c = example()
+  c.tasks = []
+  const f = { workers: [] }
+  const review = sample(now)[0]!.cockpit.cards.find((x) => x.kind === 'review')!
+  c.cards = [{ ...review, stream: 's2', tasks: [] }]
+  assert.equal(show(c, f).jobs[0]!.state, 'mine')
+  c.cards = [{ id: 'w1', rev: 1, stream: 's2', kind: 'send', state: 'waiting', title: '構成案の送付',
+    awaiting: { who: '田中さん', what: '構成案への返事', since: new Date(now).toISOString() } }]
+  assert.equal(show(c, f).jobs[0]!.state, 'customer')
+})
+
+test('担当が作業中でも、全タスクが済の仕事とタスクのない任せる仕事は済', () => {
+  const c = example()
+  const f: OrcaFacts = { workers: [], owners: [{ session: 'sess-aws', state: 'working', kind: 'chat' }] }
+  c.tasks = [finished(c)]
+  assert.equal(show(c, f).jobs[0]!.state, 'done')
+  c.tasks = []
+  c.streams[0]!.form = 'delegate'
+  assert.equal(show(c, f).jobs[0]!.state, 'done')
+})
+
 test('担当の返事が段落の途中で切れても、行の題は仕事の名前のまま', () => {
   const c = example()
   const f = facts(1)
