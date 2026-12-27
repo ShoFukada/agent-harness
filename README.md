@@ -63,7 +63,6 @@ Orca で複数のコーディングエージェントを並べて動かすとき
 | 操縦席（`orca/plugins/cockpit`） | 全案件で自分の番のもの（判断・許可・送信前など）を、期限順の1列に並べる画面。押した操作は窓口に届き、迷うものは仕事の担当のチャットへ渡せる |
 | orca-launch（`bin/orca-launch`） | worker（別の worktree の端末で動く Claude Code・Codex・agy）を、worker 用の設定で立ち上げ、指示を Orca の orchestration の Task として渡す。役割表の `worker` を使う。`--lead` なら一緒に作る仕事は `consult`、任せる仕事は `delegate` を使う |
 | stallwatch（`bin/stallwatch`） | Orca の監視外で止まったもの（Orca そのもの・各ワークスペースのメイン・操縦席の窓・launchd の定時ジョブ）を数分おきに見て、macOS の通知と操縦席の窓の上の帯に出す。モデルは呼ばない |
-| account-failover（`bin/account-failover`） | 今の Claude の席が利用枠の上限に達したら、優先度が高く空いている席へ切り替え、Orca の中で動く claude（端末・チャット）を全部、同じ枠のまま切り替え先の席へ移す。全部の席が上限なら、利用枠が戻る時刻を知らせる。モデルは呼ばない |
 
 ## 毎日の使い方
 
@@ -129,24 +128,7 @@ macOS、Orca 1.4.259 以降、Node 24 以降、Python 3.9 以降を前提とし�
 
 6. 取り込み済みの worktree はその場で片付ける。Orca の自動掃除では全案件で merged と bot-workspaces を使い、残すものに Git のロックを付ける（[docs/scripts.md](docs/scripts.md)）。
 
-7. 席の切り替え（account-failover）を launchd で 1 分おきに動かす。`--seat` に切り替えてよい席のメールアドレスを優先度の高い順に並べる（Orca の `orca account list` に出る席だけ）。PATH には orca CLI のある Orca.app の bin を入れる。先に Orca の設定「アカウントを切り替えたとき端末の Claude を」を keep（Never restart）にし、「上限がリセットされたらチャットを自動で続ける」（`nativeChatAutoContinueAfterUsageLimit`）をオンにする（Dispatch の無い窓口のチャットは、これで新しい席で続く）。何をするかは [docs/scripts.md](docs/scripts.md) の「利用枠の上限で席を切り替える」にある
-   ```xml
-   <key>ProgramArguments</key>
-   <array>
-     <string>/usr/bin/python3</string>
-     <string>/Users/you/.config/agent-harness/bin/account-failover</string>
-     <string>--seat</string><string>me@example.com</string>
-     <string>--seat</string><string>second@example.com</string>
-   </array>
-   <key>StartInterval</key><integer>60</integer>
-   <key>EnvironmentVariables</key>
-   <dict>
-     <key>PATH</key><string>/Applications/Orca.app/Contents/Resources/bin:/usr/bin:/bin</string>
-   </dict>
-   <key>StandardOutPath</key><string>/Users/you/Library/Logs/account-failover.log</string>
-   <key>StandardErrorPath</key><string>/Users/you/Library/Logs/account-failover.log</string>
-   ```
-   入れる前に `--dry-run`（`--assume-full` を足すと今の席を上限と見なす）でどの席へ移り、どの claude をどう移すかを確かめる。あわせて `--inventory` で、今どの claude がどの席で動いているかも確かめる。stallwatch の `--job` に足すと、失敗した回が窓の帯に出る
+7. 席を自動で切り替えるには、予備の席にログインしてから Orca の Settings → Accounts で「Switch accounts automatically」をオンにする。上限時の確認は [docs/scripts.md](docs/scripts.md) を参照。
 
 8. Orca本体の見張り（orca-watch）をlaunchdの `KeepAlive` で常駐させる。PATHにはorca CLIのある Orca.app のbinと、`ioreg` のある `/usr/sbin` を入れる。何をするかは [docs/scripts.md](docs/scripts.md) の「Orca本体が落ちたら起動し直す」にある
    ```xml
@@ -225,13 +207,12 @@ home.file.".local/bin/orca-launch".source =
 | `githooks/pre-push`・`githooks/pre_push_test.py` | このリポジトリは公開なので、顧客名と案件名が、ファイル・ファイル名・commit の文のどこかにあれば push を止める。名前の一覧は非公開の `~/.config/nix-darwin/claude/client-names.txt`。新しい clone では `git config core.hooksPath ~/.config/agent-harness/githooks` で有効にする（nix-darwin の switch でも入る） |
 | `bin/stallwatch`・`bin/stallwatch_test.py` | 止まったものの見張りとそのテスト。記録先は `~/Library/Application Support/stallwatch/`（`STALLWATCH_HOME`）、見つけたものの書き出し先は窓が読む `~/Library/Application Support/cockpit/alerts.json`（`COCKPIT_DIR`） |
 | `bin/cockpit-mail` | Orca の外のプロセスから案件の窓口の Run に知らせるコマンド。中身と試験は `orca/plugins/cockpit/window/mail.ts`・`mail.test.ts` |
-| `bin/account-failover`・`bin/account_failover_test.py` | 利用枠の上限に達したときの席の切り替えとそのテスト。記録先は stallwatch と同じ `STALLWATCH_HOME`（`failover-state.json`・`failover.json`・`failover-history.jsonl`） |
 | `bin/orca-watch`・`bin/orca_watch_test.py` | Orca本体が人のいないあいだに落ちたときの起動し直しとそのテスト。記録先はstallwatchと同じ `STALLWATCH_HOME`（`orca-watch-state.json`・`orca-watch.json`・`orca-watch.pause`） |
 | `claude/` | Claude Codeに読ませるskill・agent・hookと、workerのsandboxの外で動くスクリプト（下の「claude/」） |
 | `gemini/plugins/harness/` | agy（Antigravity CLI）のプラグイン。`hooks.json` はagyの5つのイベントで `claude/hooks/agy-hook.py` を呼ぶだけで、どのhookを動かすかは持たない。nix-darwinが `~/.gemini/config/plugins.json` のentriesに `gemini/plugins` のフォルダを書く。`~/.gemini/config/skills.json` は、nix-darwinのactivationとagyの起動のたびに、`agy-hook.py SyncSkills` が `~/.claude/skills`、`~/.claude/settings.json` の `permissions.additionalDirectories` の各フォルダの `.claude/skills`、有効なプラグイン（enabledPlugins）のskillのフォルダから作る。作業中のリポジトリの `.claude/skills` は、起動のときに一覧と SKILL.md のパスを渡す |
 | `docs/harness-map.html` | 見取り図。役・知らせの経路・帳簿の読み書き・状態の決め方・席の切り替えを図で示す1つのHTML。設計が変わる取り込みのたびに直す（cockpit skillの references/workers.md） |
 | `docs/harness-detail.html` | 詳しい図。ファイルごとの読み書き・仕事の形と工程・カードの種類・タスクの状態の決まり方・処理の流れ5本・書く道具が断る規則を図で示す1つのHTML |
-| `docs/scripts.md` | 常駐スクリプト（stallwatch・orca-watch・account-failover）が何をどの条件でするかの詳しい説明 |
+| `docs/scripts.md` | 常駐スクリプト（stallwatch・orca-watch）が何をどの条件でするかの詳しい説明 |
 | `docs/worker-sandbox.md` | worker の sandbox が何をなぜ許し、何をなぜ止めているかの解説 |
 
 ## claude/
@@ -247,7 +228,7 @@ Claude Codeの `~/.claude/` に張る道具です。並びは `~/.claude/` と�
 
 外に置くものは環境変数で受け取ります。
 
-- `claude/bin/` のスクリプトは、workerのsettingsの `denyRead` を自分でも塞ぐため、そのパスを `$ORCA_WORKER_SETTINGS` から読む（無ければ動かずに止まる）。orca-launch は worker を起こすときに `--settings` と同じ絶対パスをこの変数にも入れ、account-failover は端末の claude を今の席で起こし直すときに元のプロセスの値をそのまま渡す
+- `claude/bin/` のスクリプトは、workerのsettingsの `denyRead` を自分でも塞ぐため、そのパスを `$ORCA_WORKER_SETTINGS` から読む（無ければ動かずに止まる）。orca-launch は worker を起こすときに `--settings` と同じ絶対パスをこの変数にも入れる
 - `claude/hooks/periodic-reminder.sh` は、カードの相談で使う役割の文書を `$CLAUDE_ROLES_DIR`（既定は `~/.config/nix-darwin/claude/roles`）から読む
 - `claude/hooks/sandbox-exclude-guard.py` は、sandboxの外で動かしてよいスクリプトを、自分の場所から見た `../bin` で決める。settings.worker.json の `excludedCommands` には、このcloneの `claude/bin/` のパスを書く
 
@@ -258,7 +239,6 @@ Claude Codeの `~/.claude/` に張る道具です。並びは `~/.claude/` と�
 python3 bin/orca_launch_test.py
 python3 bin/stallwatch_test.py
 python3 bin/worktree_files_test.py
-python3 bin/account_failover_test.py
 python3 bin/orca_watch_test.py
 for t in claude/bin/*_test.py claude/hooks/*_test.py claude/skills/*/*_test.py; do python3 "$t"; done
 python3 claude/skills/diagrams/build_catalog.py --check

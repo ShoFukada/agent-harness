@@ -307,6 +307,17 @@ cat "$f"
         (a,) = self.alerts().values()
         self.assertIn("W29 文面集の修正", a["text"], "再起動のあとに worker だけが止まったら知らせる")
 
+    def test_orca_watch_alerts_only_reach_the_banner_until_expiry(self):
+        self.ps([self.main_agent()])
+        home = os.path.join(self.tmp, "home")
+        os.makedirs(home, exist_ok=True)
+        with open(os.path.join(home, "orca-watch.json"), "w") as fh:
+            json.dump({"alerts": [{"id": "restart", "text": "再起動"},
+                                  {"id": "past", "text": "期限切れ", "until": 1}]}, fh)
+        self.run_watch()
+        self.assertEqual(set(self.alerts()), {"restart"})
+        self.assertEqual(self.notes_lines(), [])
+
     def test_quiet_when_nothing_is_stopped(self):
         self.ps([self.main_agent()], kids=[{"paneKey": "w", "state": "working", "stateStartedAt": now_ms() - 5 * MIN}])
         self.run_watch()

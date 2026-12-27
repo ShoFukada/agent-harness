@@ -1,6 +1,6 @@
 # 知らせの経路と受け方
 
-worktree-flow skill の SKILL.md から分けた決まり。担当・worker・カードの相談・窓口へ知らせを送るとき、coordinator として知らせを受けたとき、読み逃した知らせを探すとき、席の切り替えの知らせが来たときに読む。
+worktree-flow skill の SKILL.md から分けた決まり。担当・worker・カードの相談・窓口へ知らせを送るとき、coordinator として知らせを受けたとき、読み逃した知らせを探すとき、利用枠の上限に当たったときに読む。
 
 ## 知らせの経路
 エージェントの会話の中へ届ける知らせは `orca orchestration send` の 1 本にそろえる（R191。深田が選んだ）。経路の決まりはこの節だけにまとめ、ほかの文書はここを参照する。
@@ -13,9 +13,8 @@ worktree-flow skill の SKILL.md から分けた決まり。担当・worker・�
 
 - 画面は今の割り当てのまま: 窓口・担当・カードの相談・Bot はチャット、worker と窓からの質問は端末。受け方は画面によって違う（下の「知らせを受ける（coordinator）」）
 - 送り主: エージェントは自分の会話から送る（端末は `--from "$ORCA_TERMINAL_HANDLE"`、チャットは `--from` なし。チャットは `--from orca_session_id:` で送り主を指定できない）。Orca の外のプロセス（操縦席の窓・見張り）は送り主の端末が無いと `no_active_sender_terminal` で断られるので、AI を動かさない郵便受けの端末（タブ名「操縦席｜郵便受け」）を `--from` に指定する。見張りが会話へ送るのは判断が要る件だけで、ほかは通知と窓の帯に出す
-- `orca terminal send` で端末に直接打ち込むのは次の場合だけ。受け手が `check` を打てないか、Orca の知らせが届く前に起こし直す必要があるため
+- `orca terminal send` で端末に直接打ち込むのは次の場合だけ。受け手が `check` を打てないため
   - 質問のタブ宛て（窓が送る 2 回目以降の質問と「返しを書いて」、窓口が送る反映の知らせ）。質問の相手は Read・Grep・Glob しか使えない
-  - 席の切り替えで端末を起こし直すとき（agent-harness の account-failover）
   - 顧客の相談スレッドの引き継ぎ（`consult --handoff <顧客> <テーマ>`）。Neon はコマンドを使えない
 - 窓口から Bot へ送る経路は作らない（Bot は自分の automation でだけ起きる）
 
@@ -35,9 +34,7 @@ coordinator は知らせのたびに Orca に起こされる。チャットに�
 - 担当・worker・窓口のどれが止まっても誰かが気づく形にしてある: worker が止まれば担当（または窓口）に escalation が来る。担当が止まれば窓口に escalation が来る。窓口自身が止まったことは、会話の外の見張り（agent-harness の bin/stallwatch、launchd で 5 分おき）が通知と操縦席の窓の帯で深田に知らせる
 
 ## 利用枠の上限に当たったとき
-席の切り替えと、切り替えたあとに古い席の claude（端末・チャット）を今の席へ移す仕組みは、agent-harness の `docs/scripts.md`（`~/.config/agent-harness/docs/scripts.md`）の「利用枠の上限で席を切り替える」にまとめてある。窓口と担当が守るのは次の 5 つ。
-- Run の受信箱に「席の切り替えで <題> の裏の claude を止めた。Dispatch は生きているので立て直さない」が届いたら、その担当を立て直さない。続けて届く Orca の「Worker exited without reporting」も同じ件で、担当は次のメッセージで今の席の claude として同じ会話のまま起きる
-- Run の受信箱に「席の切り替えで <題> の claude を、同じ端末で同じ会話のまま今の席で起こし直す……worker-start で立て直さない」が届いたら、その worker を立て直さない（Orca は端末の claude が終わると Dispatch を failed で閉じ、「Worker exited without reporting」を出す）。coordinator が担当なら、account-failover が担当の名で続き（follow-up の Dispatch）を送る。窓口が coordinator のとき（Orca ではチャットを送り主に指定できない）は「`send --to dispatch:<id>` で続きを送る」と頼まれるので、その Dispatch 宛てに続きを送る
-- 「席の切り替えで起こし直した。バックグラウンドの監視は止まったので、要るものは張り直す」を受けたら、止まった監視（`tail -F`・Monitor など）のうち要るものを張り直してから続ける
-- 窓の帯に「古い席の claude のまま」が出たら、帯に書かれた次の操作（確認の画面に答える、worker の設定で起こし直すなど）を片付けるか深田さんに回す。作業中のものは手が空けば account-failover が移す
-- 全部の席が上限のあいだ（窓の帯に最初に戻る席と時刻が出る）は、worker を新しく立てない
+- Orca の使用量表示で予備の席を確認する。全席が上限なら新しい worker を立てず、復帰時刻を担当に伝える
+- Orca が対象の会話を再開したか、元の端末と `orca orchestration worker-show --dispatch <id>` で確かめる。切り替え中に重ねて起動しない
+- 席の切り替え前後で worker の印、設定や制限に差があれば記録する。差だけで再開を失敗扱いにしない（R321）
+- 同じ Dispatch が生きていればそのまま続ける。監視が止まっていれば必要なものを張り直す。再開できなければ上の表に従って停止理由を扱う

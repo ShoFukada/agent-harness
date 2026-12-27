@@ -51,7 +51,7 @@ worktree-flow skill の SKILL.md から分けた細部。`orca-launch` が確認
   - チャットの題をあとで変えるときは `orca chat rename --session <id> --name "<題>"` を使う。id には `orca worktree ps --json` の対象チャットの `agents[].orcaSessionId` を渡す
 - 担当は窓口の子の worktree（担当の居場所。commit はしない）に立つ。`orca-launch --lead` は作成後にその場所を Git でロックする。会話を閉じても印を残し、片付けるときに references/cleanup.md の順で外す。窓口と同じ worktree に立てると、操縦席を見つけた窓口用の hook（periodic-reminder・compaction-keep）が担当をメインと見なし、操縦席の更新を求め、圧縮のあとに担当の送信を止めてしまう。Orca の worker-start には環境変数を渡す手段が無いので、居場所で分ける（操縦席は git に入れないため、子の worktree には無い）
 - Gemini の担当は、Orca が `agy --dangerously-skip-permissions` で起動する（確認の画面は出ない）。危険な操作は agy の hook（agent-harness の claude/hooks/agy-hook.py が Claude と同じ hook を呼ぶ）だけが止める。別系統の目として Claude に相談・レビューを頼むときは `claude-ro` を使う（下の「Gemini から Claude に相談する」）
-- Claude の担当は窓口と同じ設定（sandboxなし）で動き、立てたときにOrcaで選ばれている席（Claudeのアカウント）を使う。席が切り替わると、account-failover が担当の裏で動く claude を止め、担当は次のメッセージで同じ会話・同じ Dispatch のまま現在の席で再起動する（references/notify.md の「利用枠の上限に当たったとき」）
+- Claude の担当は窓口と同じ設定（sandboxなし）で動き、立てたときにOrcaで選ばれている席（Claudeのアカウント）を使う。上限に当たったら references/notify.md の「利用枠の上限に当たったとき」を読む
 - 続きの仕事を渡す: `orca orchestration send --to dispatch:<担当の今の Dispatch の id> --subject "<題>" --body-file <brief>`。担当が作業中なら今の応答の後に届き、終わっていれば続きの Task になる。操縦席の担当の行の `worker` は最初の Task のまま書き換えない（現在の Dispatch は操縦席の判定がたどる）
 
 ## Gemini から Claude に相談する

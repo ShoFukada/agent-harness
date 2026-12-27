@@ -23,7 +23,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import cockpit_ledger as ledger  # noqa: E402
 import orca_cli  # noqa: E402
-from startup_screen import SCREEN_LINES, startup_screen  # noqa: E402,F401  # account-failover もここから読む
 
 HOME = os.environ.get("STALLWATCH_HOME") or os.path.expanduser("~/Library/Application Support/stallwatch")
 COCKPIT_DIR = os.environ.get("COCKPIT_DIR") or os.path.expanduser("~/Library/Application Support/cockpit")
@@ -76,7 +75,7 @@ def alert(aid, text, root=None, confirm=False):
 
 
 def orca(*args, timeout=30):
-    """account-failover と orca-watch 向けに (result, エラーの 1 行, runtimeId) を保つ。"""
+    """orca-watch 向けに (result, エラーの 1 行, runtimeId) を保つ。"""
     reply = orca_cli.orca(*args, timeout=timeout, report=False)
     if reply.get("ok"):
         return reply.get("result") or {}, None, (reply.get("_meta") or {}).get("runtimeId")
@@ -84,26 +83,6 @@ def orca(*args, timeout=30):
     if isinstance(err, str):
         return None, reply.get("unparsed", err), None
     return None, ((err or {}).get("message") or "ok でない")[:160], None
-
-
-def seat_screens(home):
-    """席の置き場所（Orca の席の home）の設定から、その席で claude を対話で起こすと出て入力を止める確認の画面の名前の一覧。
-    フォルダの信頼は作業場所ごとなのでここでは見ない。.claude.json と settings.json の読み方は Claude Code 2.1 の条件に合わせている。"""
-    if not home:
-        return []
-    path = os.path.join(home, ".claude.json")
-    if not os.path.exists(path):
-        return ["初回の設定の画面"]  # その席でまだ一度も claude を起こしていない
-    cfg, settings = load(path, None), load(os.path.join(home, "settings.json"), {})
-    if not isinstance(cfg, dict):
-        return []  # 書きかけなどで読めないだけのときは、外さない
-    out = []
-    if not cfg.get("hasCompletedOnboarding"):
-        out.append("初回の設定の画面")
-    mode = ((settings if isinstance(settings, dict) else {}).get("permissions") or {}).get("defaultMode")
-    if mode and mode != "auto" and not cfg.get("hasSeenAutoDefaultNudge"):
-        out.append("auto mode を既定にするかの確認")
-    return out
 
 
 def pick_main(agents):
@@ -454,11 +433,10 @@ def check_jobs(jobs, services):
 
 
 def check_side(now):
-    """account-failover（全席が上限・切り替えた・古い席から移せなかった claude）と orca-watch（Orca を起動し直した・止めた）が書いた知らせ。
-    alerts.json の書き手をここ 1 つに保つため、帯へはここで合流させる。"""
-    # どちらも知らせるべきものは書いた時点で自分で通知しているので、ここでは帯にだけ出す（quiet）。
-    return [dict(alert(a["id"], a["text"]), quiet=True) for name in ("failover.json", "orca-watch.json")
-            for a in load(os.path.join(HOME, name), {}).get("alerts", []) if not a.get("until") or now < a["until"]]
+    """orca-watch が通知済みの知らせを、有効な間だけ窓の帯にも出す。"""
+    alerts = load(os.path.join(HOME, "orca-watch.json"), {}).get("alerts", [])
+    return [dict(alert(a["id"], a["text"]), quiet=True)
+            for a in alerts if not a.get("until") or now < a["until"]]
 
 
 def notify(texts, title=None):
