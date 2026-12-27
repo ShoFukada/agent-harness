@@ -74,8 +74,10 @@ export async function clipDraft(text: string, format: DraftFormat, opts: ClipOpt
     }
     // 旧版の空出力とメール件名も受ける。書き込み済みなので再実行しない。
     const output = out.stdout.trim()
-    if (!output) return { copied: true }
-    if (output.startsWith('件名: ')) return { copied: true, subject: output.slice(4) }
+    if (!output) return format === 'slack' || format === 'teams'
+      ? { copied: false, reason: 'clip-draft の応答が空で、宛名の処理を確認できませんでした' }
+      : { copied: true }
+    if (format === 'mail' && output.startsWith('件名: ')) return { copied: true, subject: output.slice(4) }
     const result = JSON.parse(output) as { subject: string | null; mentions: NonNullable<ClipResult['mentions']> }
     const { subject, mentions } = result ?? {}
     const names = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string')

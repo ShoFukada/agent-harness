@@ -1476,16 +1476,26 @@ test('URL は http と https だけを前面の子の Orcaで開く', async () =
 
 test('送る文面のコピーは本文と書式を clip-draft の呼び出しに渡し、書式の形が違えば断る', async () => {
   const got: unknown[][] = []
-  const s = createServer({ port: 0, dir: tmp('cockpit-dir-'), orca: fakeOrca([]).orca, clip: async (text, format) => (got.push([text, format]), { copied: true, subject: '件名' }) })
+  const success = { copied: true, mentions: { leading: ['@田中'], inline: ['@佐藤'] } }
+  const failure = { copied: false, reason: '書込失敗', mentionNotice: 'メンション対象あり（貼付後に@で選択）　先頭に追加 @田中' }
+  const s = createServer({ port: 0, dir: tmp('cockpit-dir-'), orca: fakeOrca([]).orca, clip: async (text, format) => {
+    got.push([text, format])
+    if (format === 'teams') return success
+    if (format === 'slack') return failure
+    return { copied: true, subject: '件名' }
+  } })
   servers.push(s)
   const origin = `http://127.0.0.1:${await s.listen()}`
   const post = (body: unknown) =>
     fetch(`${origin}/api/clip`, { method: 'POST', headers: { 'content-type': 'application/json', origin, 'x-cockpit-token': s.token }, body: JSON.stringify(body) })
   const ok = await post({ text: '- **a**', format: 'teams' })
-  assert.deepEqual([ok.status, await ok.json()], [200, { copied: true, subject: '件名' }])
+  assert.deepEqual([ok.status, await ok.json()], [200, success])
+  const failed = await post({ text: '@田中', format: 'slack' })
+  assert.deepEqual([failed.status, await failed.json()], [200, failure])
+  assert.deepEqual(await (await post({ text: '件名: 件名', format: 'mail' })).json(), { copied: true, subject: '件名' })
   assert.equal((await post({ text: '【日程】', format: 'line' })).status, 200)
   for (const bad of [{ text: 'a', format: 'unknown' }, { text: 1, format: 'slack' }]) assert.equal((await post(bad)).status, 400)
-  assert.deepEqual(got, [['- **a**', 'teams'], ['【日程】', 'line']])
+  assert.deepEqual(got, [['- **a**', 'teams'], ['@田中', 'slack'], ['件名: 件名', 'mail'], ['【日程】', 'line']])
 })
 
 test('見ての「直してほしいこと」は本文つきの talk として記録し、合図の本文の頭に載せる', async () => {

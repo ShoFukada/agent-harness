@@ -281,7 +281,7 @@ test('書式の確認が済んでいない文面はコピーせず、済んだ�
   s.click(`[data-act="copy"][data-key="${R}#d22"]`)
   await s.flush()
   assert.equal(s.clip.length, 0)
-  assert.deepEqual(s.calls.filter((c) => c[0] === 'clip' || c[0] === 'openUrl').map((c) => c[0]), ['openUrl', 'clip'])
+  assert.deepEqual(s.calls.filter((c) => c[0] === 'clip' || c[0] === 'openUrl').map((c) => c[0]), ['clip', 'openUrl'])
   assert.match(s.ui.toast!.text, /^本文をSlackの書式でコピーし、スレッドを開きました。/)
 })
 
@@ -915,12 +915,24 @@ for (const format of ['slack', 'teams'] as const) test(`${format} のコピー�
   }
   const notice = 'メンション対象あり（貼付後に@で選択）　先頭に追加 @田中　文中で置換 @佐藤'
   s.t.clip = async () => ({ copied: true, mentions: { leading: ['@田中'], inline: ['@佐藤'] } })
+  const stillVisible = () => {
+    mock.timers.tick(10000)
+    s.ctl.draw()
+    assert.ok(s.$('.toast .tx')?.textContent?.endsWith(notice))
+  }
   assert.ok((await copy()).endsWith(notice))
+  stillVisible()
   s.t.clip = async () => ({ copied: false, reason: '書き込み失敗', mentionNotice: notice })
   const failure = await copy()
   assert.match(failure, /書き込み失敗/)
   assert.ok(failure.endsWith(notice))
+  stillVisible()
   assert.deepEqual(s.clip, [])
-  assert.equal(await copy(), '本文を素の文字列でコピーしました。' + notice)
+  const retried = await copy()
+  assert.match(retried, /^本文を素の文字列でコピーし、スレッドを開きました/)
+  assert.ok(retried.endsWith(notice))
+  stillVisible()
+  s.key('Escape')
+  assert.equal(s.$('.toast .tx'), null)
   assert.deepEqual(s.clip, ['確認は @佐藤 にお願いします。'])
 })

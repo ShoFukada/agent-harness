@@ -47,7 +47,7 @@ export type Ctx = {
   draw(): void
   /** 知らせと取り消しの残り時間を 1 秒ごとに描き直す。 */
   tick(): void
-  toast(text: string): void
+  toast(text: string, keep?: boolean): void
   fail(e: unknown): void
   replace(v: CockpitView): void
 }

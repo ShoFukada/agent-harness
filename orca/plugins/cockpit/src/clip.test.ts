@@ -188,3 +188,25 @@ exit 1
 `, { mode: 0o755 })
   assert.deepEqual(await clipDraft('@田中\n本文', 'slack', { bin }), { copied: false, reason: '書き込み失敗', mentionNotice })
 })
+
+test('偽の clip-draft で JSON の正常・空・不正・型違いと旧メール件名を確認する', async () => {
+  const bin = path.join(dir, 'json-stub')
+  writeFileSync(bin, `#!/bin/sh
+[ "$1" = "--json" ] || exit 2
+printf '%s' "$OUTPUT"
+`, { mode: 0o755 })
+  const run = (format: 'teams' | 'slack' | 'mail', OUTPUT: string) =>
+    clipDraft('本文', format, { bin, env: { OUTPUT } })
+  const mentions = { leading: ['@田中'], inline: ['@佐藤'] }
+  for (const to of ['teams', 'slack'] as const) {
+    assert.deepEqual(await run(to, JSON.stringify({ to, subject: null, mentions })), { copied: true, mentions })
+    for (const output of ['', '  \n', '件名: 件名', '{', 'null', JSON.stringify({ to, subject: 1, mentions }),
+      JSON.stringify({ to, subject: null, mentions: { leading: ['@田中'], inline: [1] } })]) {
+      const failed = await run(to, output)
+      assert.equal(failed.copied, false)
+      assert.ok(failed.reason)
+    }
+  }
+  assert.deepEqual(await run('mail', '件名: 予定'), { copied: true, subject: '予定' })
+  assert.deepEqual(await run('mail', JSON.stringify({ to: 'mail', subject: '予定', mentions: empty })), { copied: true, subject: '予定', mentions: empty })
+})

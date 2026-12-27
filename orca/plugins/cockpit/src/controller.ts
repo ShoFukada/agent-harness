@@ -141,14 +141,22 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       const now = Date.now()
       if (ui.toast && ui.toast.until <= now) ui.toast = undefined
       ui.undos = ui.undos.filter((u) => u.until > now)
-      if (!ui.toast && !ui.undos.length) clearInterval(toastTimer)
+      if ((!ui.toast || ui.toast.until === Infinity) && !ui.undos.length) clearInterval(toastTimer)
       draw()
     }, 1000)
     draw()
   }
-  function toast(text: string): void {
-    ui.toast = { text, until: Date.now() + 5000 }
-    tick()
+  function toast(text: string, keep = false): void {
+    ui.toast = { text, until: keep ? Infinity : Date.now() + 5000 }
+    if (keep) draw()
+    else tick()
+  }
+
+  // 貼付先から戻るまで対象一覧を残す。操作中の要素を描き直すのはイベントの後にする。
+  function dismissKeptToast(): void {
+    if (ui.toast?.until !== Infinity) return
+    ui.toast = undefined
+    queueMicrotask(draw)
   }
 
   function replace(v: CockpitView): void {
@@ -167,6 +175,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
   app.addEventListener('click', (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-sel],[data-filter],[data-pane],[data-pick],[data-act],[data-url],[data-file],[data-theme],[data-tab],[data-toggle],[data-task],[data-jump],[data-dsel],[data-term],[data-talkstream],[data-ask],[data-side],[data-orca],[data-watch],[data-thread],[data-askall],[data-stream],[data-tidy]')
     if (!el || !app.contains(el)) return
+    dismissKeptToast()
     if (win && onWindow(c, el, { ask: ask.onAsk, tidy: tid.onTidy })) return
     if (el.dataset.sel !== undefined) return select(c, el.dataset.sel)
     if (el.dataset.pane !== undefined) {
@@ -201,6 +210,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
     if (d.dataset?.fold === 'todo-fixing') draw()
   }, true)
   app.addEventListener('input', (e) => {
+    dismissKeptToast()
     const el = e.target as HTMLTextAreaElement
     const { askdraft, tidydraft, ansdraft } = el.dataset
     if (askdraft !== undefined) ask.onInput(el, askdraft)
@@ -219,6 +229,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
 
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return
+    if (/^(Escape|Enter|j|k|t|u|[1-9])$/.test(e.key)) dismissKeptToast()
     const typing = (e.target as Element).closest?.('textarea,input')
     // ボタンやリンクの上の Enter はその操作にする（選んだあと「担当と話す」に移って Enter で決まらないように）。
     const onControl = (e.target as Element).closest?.('button,a,summary')

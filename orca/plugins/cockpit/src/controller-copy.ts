@@ -9,8 +9,8 @@ import { adminLink, selectedCheck, selectedDraft, keyOf, SENT_LABEL, type VRow }
  * 本文をコピーしたあとの知らせ。宛先の書式で入れたときはその書式とメールの件名を添える。スレッドを開けたら、今あるボタンの名前で次の操作を案内する。
  * clip は宛先の書式で入れた結果（書式が決まらない宛先は無し）。
  */
-export function copyMessage(res?: OpenResult, clip?: ClipResult & { format: DraftFormat }): string {
-  const copied = clip ? `本文を${FORMAT_LABEL[clip.format]}の書式でコピー` : '本文をコピー'
+export function copyMessage(res?: OpenResult, clip?: ClipResult & { format: DraftFormat }, plain = false): string {
+  const copied = clip ? `本文を${FORMAT_LABEL[clip.format]}の書式でコピー` : plain ? '本文を素の文字列でコピー' : '本文をコピー'
   const head = !res ? `${copied}しました` : res.opened ? `${copied}し、スレッドを開きました。送ったら「${SENT_LABEL}」を押してください`
     : `${copied}しましたが、スレッドを開けませんでした${res.reason ? `: ${res.reason}` : ''}`
   const message = clip?.subject !== undefined ? `${head}。件名は「${clip.subject}」です（本文からは外しました）` : head
@@ -32,25 +32,26 @@ function plainBody(text: string, notice?: string): string | undefined {
   let body = text
   for (const name of names.split('、')) {
     body = body.trimStart()
-    if (!body.startsWith(name)) return undefined
-    body = body.slice(name.length).replace(/^[ \t　]+(?:さん|さま|くん|様)/, '')
+    if (!body.startsWith(name) || !/^(?:[\s・,、，:：。.!！?？]|$)/.test(body.slice(name.length))) return undefined
+    body = body.slice(name.length).replace(/^[ \t　]+(?:さん|さま|くん|様)(?=[\s・,、，:：。.!！?？]|$)/, '')
       .replace(/^[ \t　]*[・,、，:：]?[ \t　]*/, '').replace(/^\r?\n(?:[ \t　]*\r?\n)*/, '')
   }
   return body.trim() ? body : undefined
 }
 
-/** スレッドを開く操作と素コピーはクリック中に始める。Slack・Teams は宛名を外すまで書き込まない。 */
-export async function copyDraft(d: Draft | undefined, t: Pick<Transport, 'clip'> & { openUrl(url: string): Promise<OpenResult> }, write: (text: string) => Promise<void>, say: (text: string) => void, retry?: Retry): Promise<Retry | undefined> {
+/** 素コピーと mailto はクリック中に始める。Slack・Teams は書き込み成功後だけスレッドを開く。 */
+export async function copyDraft(d: Draft | undefined, t: Pick<Transport, 'clip'> & { openUrl(url: string): Promise<OpenResult> }, write: (text: string) => Promise<void>, say: Ctx['toast'], retry?: Retry): Promise<Retry | undefined> {
   const format = d && draftFormat(d)
   const chat = format === 'slack' || format === 'teams'
+  const openThread = () => d?.href ? t.openUrl(d.href).catch((e: Error): OpenResult => ({ opened: false, reason: e.message })) : undefined
   const plain = format === 'line' || (chat && !retry) ? undefined : write(retry?.text ?? d?.text ?? '').then(() => undefined, (e: Error) => e)
   if (retry && plain) {
     const e = await plain
-    const status = e ? `本文をコピーできませんでした: ${e.message}。もう一度押してください` : '本文を素の文字列でコピーしました'
-    say(status + retry.notice)
+    const status = e ? `本文をコピーできませんでした: ${e.message}。もう一度押してください` : copyMessage(chat ? await openThread() : undefined, undefined, true)
+    say(status + retry.notice, !!retry.notice)
     return e ? retry : undefined
   }
-  const opening = d?.href ? t.openUrl(d.href).catch((e: Error): OpenResult => ({ opened: false, reason: e.message })) : undefined
+  const opening = chat ? undefined : openThread()
   const plainError = await plain
   if (!d || !format) {
     say(plainError ? `本文をコピーできませんでした: ${plainError.message}。もう一度押してください` : copyMessage(await opening))
@@ -65,16 +66,16 @@ export async function copyDraft(d: Draft | undefined, t: Pick<Transport, 'clip'>
     }
     const failure = `本文を${FORMAT_LABEL[format]}の書式に変換できませんでした${clip.reason ? `: ${clip.reason}` : ''}`
     const notice = clip.mentionNotice ? '。' + clip.mentionNotice
-      : chat && /[@＠]/.test(d.text) ? '。メンションは貼付後に@で手動選択してください' : ''
+      : chat && /(?:^|[^A-Za-z0-9_.+%-])[@＠][^\s@＠]/.test(d.text) ? '。メンションは貼付後に@で手動選択してください' : ''
     const text = chat ? plainBody(d.text, clip.mentionNotice) : d.text
     if (text === undefined) {
-      say(failure + '。宛名を除いた本文を確認できないため素コピーできません' + notice)
+      say(failure + '。宛名を除いた本文を確認できないため素コピーできません。クリップボードの中身は不明です。貼り付けず、原因を直してからもう一度コピーしてください' + notice, !!notice)
       return undefined
     }
-    say(failure + '。クリップボードの中身を確認できないので、もう一度押して素の文字列でコピーしてください' + notice)
+    say(failure + '。クリップボードの中身を確認できないので、もう一度押して素の文字列でコピーしてください' + notice, !!notice)
     return { text, notice }
   }
-  say(copyMessage(await opening, { ...clip, format }))
+  say(copyMessage(chat ? await openThread() : await opening, { ...clip, format }), !!(clip.mentions?.leading.length || clip.mentions?.inline.length))
   return undefined
 }
 
