@@ -56,6 +56,7 @@ const direct = (f: keyof typeof DRAFTS, text: string) =>
     return execFileSync(BIN, ['--pasteboard', 'cockpit-test', file], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   })
 
+const empty = { leading: [], inline: [] }
 const PB = 'cockpit-test'
 const CHAT_HTML = `<meta charset="utf-8"><p>田中さん<br />
 林さん</p>
@@ -74,22 +75,22 @@ test('コピーの書式: 見本の宛先は経路とリンクから Slack・Tea
 
 test('コピーの書式: Slack は Markdown のテキストだけ、Teams は HTML とテキスト、メールは件名を外したテキスト', { skip }, async () => {
   const slack = await capture((env) => clipDraft(DRAFTS.slack.text, 'slack', { bin: BIN, pasteboard: PB, env }))
-  assert.deepEqual(slack.ret, { copied: true })
+  assert.deepEqual(slack.ret, { copied: true, mentions: empty })
   assert.deepEqual(slack.got, { name: PB, text: DRAFTS.slack.text, html: null })
 
   const teams = await capture((env) => clipDraft(DRAFTS.teams.text, 'teams', { bin: BIN, pasteboard: PB, env }))
-  assert.deepEqual(teams.ret, { copied: true })
+  assert.deepEqual(teams.ret, { copied: true, mentions: empty })
   assert.deepEqual(teams.got, { name: PB, text: DRAFTS.teams.text, html: CHAT_HTML })
 
   const mail = await capture((env) => clipDraft(DRAFTS.mail.text, 'mail', { bin: BIN, pasteboard: PB, env }))
-  assert.deepEqual(mail.ret, { copied: true, subject: '【ご確認】手順書の修正について' })
+  assert.deepEqual(mail.ret, { copied: true, mentions: empty, subject: '【ご確認】手順書の修正について' })
   assert.deepEqual(mail.got, { name: PB, text: MAIL_BODY, html: null })
 })
 
 test('LINEは宛先を明示し、本文を件名やHTMLに分けずにそのまま渡す', { skip }, async () => {
   const text = '【日程】\n・「金曜」でお願いします。\n\nhttps://example.com/?a=1&b=2\n'
   const line = await capture((env) => clipDraft(text, 'line', { bin: BIN, pasteboard: PB, env }))
-  assert.deepEqual(line.ret, { copied: true })
+  assert.deepEqual(line.ret, { copied: true, mentions: empty })
   assert.deepEqual(line.got, { name: PB, text, html: null })
 })
 
@@ -160,4 +161,30 @@ test('素の文字列のコピー: LANG の無い環境（Orca の worker）で�
   const got = execFileSync('/usr/bin/pbpaste', ['-pboard', 'find'], { env: { ...env, LC_ALL: 'en_US.UTF-8' }, encoding: 'utf8' })
   assert.equal(got, '日本語\n2行目')
   assert.equal((await clipText('x', { bin: path.join(dir, 'missing') })).copied, false)
+})
+
+test('Slack・Teams の先頭宛名だけを外し、文中の対象はテキストと HTML に残す', { skip }, async () => {
+  for (const format of ['slack', 'teams'] as const) {
+    for (const mentions of [{ leading: ['@田中'], inline: [] }, { leading: [], inline: ['@佐藤'] }, { leading: ['@田中'], inline: ['@佐藤'] }]) {
+      const body = mentions.inline.length ? '確認は @佐藤 にお願いします。' : 'お願いします。'
+      const text = mentions.leading.length ? '@田中\n\n' + body : body
+      const { ret, got } = await capture((env) => clipDraft(text, format, { bin: BIN, pasteboard: PB, env }))
+      assert.deepEqual(ret, { copied: true, mentions })
+      assert.equal(got.text, body)
+      if (format === 'teams') assert.ok(got.html?.includes(body) && !got.html.includes('@田中'))
+    }
+  }
+})
+
+test('失敗理由と後続のメンション案内を別々に返す', async () => {
+  const bin = path.join(dir, 'failure')
+  const mentionNotice = 'メンション対象あり（貼付後に@で選択）　先頭に追加 @田中'
+  writeFileSync(bin, `#!/bin/sh
+[ "$1 $2 $3" = "--json --to slack" ] || exit 2
+echo "書き込み失敗
+詳細
+${mentionNotice}" >&2
+exit 1
+`, { mode: 0o755 })
+  assert.deepEqual(await clipDraft('@田中\n本文', 'slack', { bin }), { copied: false, reason: '書き込み失敗', mentionNotice })
 })

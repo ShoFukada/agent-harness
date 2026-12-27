@@ -14,42 +14,68 @@ export function copyMessage(res?: OpenResult, clip?: ClipResult & { format: Draf
   const head = !res ? `${copied}しました` : res.opened ? `${copied}し、スレッドを開きました。送ったら「${SENT_LABEL}」を押してください`
     : `${copied}しましたが、スレッドを開けませんでした${res.reason ? `: ${res.reason}` : ''}`
   const message = clip?.subject !== undefined ? `${head}。件名は「${clip.subject}」です（本文からは外しました）` : head
-  return res?.note ? `${message}。${res.note}` : message
+  const status = res?.note ? `${message}。${res.note}` : message
+  const { leading, inline } = clip?.mentions ?? { leading: [], inline: [] }
+  if (!leading.length && !inline.length) return status
+  return [status + '。メンション対象あり（貼付後に@で選択）',
+    leading.length && '先頭に追加 ' + leading.join('、'),
+    inline.length && '文中で置換 ' + inline.join('、')].filter(Boolean).join('　')
 }
 
-/**
- * 送る文面をコピーし、元のスレッドを開く。素の文字列とスレッドは呼んだその場で始める（ブラウザは操作の外のクリップボードへの書き込みを、
- * パネルは操作の外で外部のブラウザを開くのを断る）。書式の決まる宛先は、そのあと clip-draft が書式つきで上書きする。
- * LINEはclip-draftの検査後にだけ書く。ほかの宛先では、失敗時に中身が残っているか分からないので true を返し、
- * 次に押されたら plainOnly で素の文字列だけを（押した操作の中で）入れ直す。
- */
-export async function copyDraft(d: Draft | undefined, t: Pick<Transport, 'clip'> & { openUrl(url: string): Promise<OpenResult> }, write: (text: string) => Promise<void>, say: (text: string) => void, plainOnly = false): Promise<boolean> {
+type Retry = { text: string; notice: string }
+
+// 失敗時は JSON がない。clip-draft が先頭と判定した名前だけを原文と照合し、
+// 境界が確かめられない場合は、宛名付きの本文を素コピーしない。
+function plainBody(text: string, notice?: string): string | undefined {
+  const names = notice?.match(/　先頭に追加 (.+?)(?:　文中で置換 |$)/)?.[1]
+  if (!names) return !notice?.includes('　文中で置換 ') && /^\s*<?[@＠]/.test(text) ? undefined : text
+  let body = text
+  for (const name of names.split('、')) {
+    body = body.trimStart()
+    if (!body.startsWith(name)) return undefined
+    body = body.slice(name.length).replace(/^[ \t　]+(?:さん|さま|くん|様)/, '')
+      .replace(/^[ \t　]*[・,、，:：]?[ \t　]*/, '').replace(/^\r?\n(?:[ \t　]*\r?\n)*/, '')
+  }
+  return body.trim() ? body : undefined
+}
+
+/** スレッドを開く操作と素コピーはクリック中に始める。Slack・Teams は宛名を外すまで書き込まない。 */
+export async function copyDraft(d: Draft | undefined, t: Pick<Transport, 'clip'> & { openUrl(url: string): Promise<OpenResult> }, write: (text: string) => Promise<void>, say: (text: string) => void, retry?: Retry): Promise<Retry | undefined> {
   const format = d && draftFormat(d)
-  // 見本では別の書式の本文もLINEに指定できる。LINEの検査を通る前にMarkdownを写さない。
-  const plain = format === 'line' ? undefined : write(d?.text ?? '').then(() => undefined, (e: Error) => e)
-  if (plainOnly && plain) {
+  const chat = format === 'slack' || format === 'teams'
+  const plain = format === 'line' || (chat && !retry) ? undefined : write(retry?.text ?? d?.text ?? '').then(() => undefined, (e: Error) => e)
+  if (retry && plain) {
     const e = await plain
-    say(e ? `本文をコピーできませんでした: ${e.message}。もう一度押してください` : '本文を素の文字列でコピーしました')
-    return !!e
+    const status = e ? `本文をコピーできませんでした: ${e.message}。もう一度押してください` : '本文を素の文字列でコピーしました'
+    say(status + retry.notice)
+    return e ? retry : undefined
   }
   const opening = d?.href ? t.openUrl(d.href).catch((e: Error): OpenResult => ({ opened: false, reason: e.message })) : undefined
   const plainError = await plain
   if (!d || !format) {
     say(plainError ? `本文をコピーできませんでした: ${plainError.message}。もう一度押してください` : copyMessage(await opening))
-    return false
+    return undefined
   }
   if (format !== 'line') say(`本文を${FORMAT_LABEL[format]}の書式に変換しています`)
   const clip = await t.clip(d.text, format).catch((e: Error): ClipResult => ({ copied: false, reason: e.message }))
   if (!clip.copied) {
     if (format === 'line') {
       say(`LINE用の本文をコピーできませんでした${clip.reason ? `: ${clip.reason}` : ''}`)
-      return false
+      return undefined
     }
-    say(`本文を${FORMAT_LABEL[format]}の書式に変換できませんでした${clip.reason ? `: ${clip.reason}` : ''}。クリップボードの中身を確認できないので、もう一度押して素の文字列でコピーしてください`)
-    return true
+    const failure = `本文を${FORMAT_LABEL[format]}の書式に変換できませんでした${clip.reason ? `: ${clip.reason}` : ''}`
+    const notice = clip.mentionNotice ? '。' + clip.mentionNotice
+      : chat && /[@＠]/.test(d.text) ? '。メンションは貼付後に@で手動選択してください' : ''
+    const text = chat ? plainBody(d.text, clip.mentionNotice) : d.text
+    if (text === undefined) {
+      say(failure + '。宛名を除いた本文を確認できないため素コピーできません' + notice)
+      return undefined
+    }
+    say(failure + '。クリップボードの中身を確認できないので、もう一度押して素の文字列でコピーしてください' + notice)
+    return { text, notice }
   }
   say(copyMessage(await opening, { ...clip, format }))
-  return false
+  return undefined
 }
 
 /**
@@ -73,7 +99,7 @@ export function copier(c: Ctx): (r: VRow, format?: DraftFormat, external?: boole
   /** clip-draft で書式つきに直している間は次のコピーを受けない（遅れて終わった前のカードの本文が、あとのカードの本文を上書きするため）。 */
   let copying = false
   /** clip-draft が失敗したカード。次に押されたら素の文字列だけを入れ直す。 */
-  const plainNext = new Set<string>()
+  const plainNext = new Map<string, { original: string; format?: DraftFormat; retry: Retry }>()
   return async (r, format, external = false) => {
     if (copying) return c.toast('前のコピーが終わるまで待ってから押してください')
     const blocked = copyBlock(selectedDraft(r, c.ui), selectedCheck(r, c.ui))
@@ -84,8 +110,11 @@ export function copier(c: Ctx): (r: VRow, format?: DraftFormat, external?: boole
       const openUrl = async (url: string) => adminLink(url, r.card)
         ? { opened: false, reason: '管理者用のリンクは開きません' }
         : c.t.openUrl(url, r.root, { cardId: r.card.id, external })
-      const retry = await copyDraft(copyTarget(selectedDraft(r, c.ui), format), { openUrl, clip: c.t.clip }, c.t.copy, c.toast, plainNext.has(k))
-      if (retry) plainNext.add(k)
+      const draft = copyTarget(selectedDraft(r, c.ui), format)
+      const prev = plainNext.get(k)
+      const current = draft && prev && prev.original === draft.text && prev.format === draftFormat(draft)
+      const retry = await copyDraft(draft, { openUrl, clip: c.t.clip }, c.t.copy, c.toast, current ? prev.retry : undefined)
+      if (retry && draft) plainNext.set(k, { original: draft.text, format: draftFormat(draft), retry })
       else plainNext.delete(k)
       // 知らせの帯が、次に押す「送信済みにする」に掛からないようにする。
       showActs(c, keyOf(r))

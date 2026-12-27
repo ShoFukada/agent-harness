@@ -62,7 +62,7 @@ function setup(views: CockpitView[] = [view()], opts: { panel?: boolean; window?
     focusAgent: async (...a) => (calls.push(['focusAgent', ...a]), { focused: true, how: '端末' }),
     talkStream: async (...a) => (calls.push(['talkStream', ...a]), { opened: true, how: '担当のチャット' }),
     copy: async (text) => void clip.push(text),
-    clip: async (...a) => (calls.push(['clip', ...a]), { copied: true }),
+    clip: async (...a) => (calls.push(['clip', ...a]), { copied: true, mentions: { leading: [], inline: [] } }),
     ask: async (input) => (calls.push(['ask', input]), { opened: true, ask: 'q9' }),
     askLookup: async (...a) => (calls.push(['askLookup', ...a]), { hits: [] }),
     askDecide: async (...a) => (calls.push(['askDecide', ...a]), { op: 1, sent: true }),
@@ -269,7 +269,7 @@ test('手作業のコマンドのコピーは、画面から直接書けない O
   assert.equal(s.ui.toast?.text, 'コマンドをコピーしました')
 })
 
-test('書式の確認が済んでいない文面はコピーせず、済んだら素の文字列のあと書式つきでコピーしてスレッドを開く', async () => {
+test('書式の確認が済んでいない文面はコピーせず、済んだら書式つきだけでコピーしてスレッドを開く', async () => {
   const v = view()
   const s = setup([v])
   s.click(`[data-act="copy"][data-key="${R}#d22"]`)
@@ -280,7 +280,7 @@ test('書式の確認が済んでいない文面はコピーせず、済んだ�
   s.ctl.draw()
   s.click(`[data-act="copy"][data-key="${R}#d22"]`)
   await s.flush()
-  assert.equal(s.clip.length, 1)
+  assert.equal(s.clip.length, 0)
   assert.deepEqual(s.calls.filter((c) => c[0] === 'clip' || c[0] === 'openUrl').map((c) => c[0]), ['openUrl', 'clip'])
   assert.match(s.ui.toast!.text, /^本文をSlackの書式でコピーし、スレッドを開きました。/)
 })
@@ -734,7 +734,8 @@ for (const opts of [{ window: true }, { panel: true }]) test((opts.panel ? 'パ�
   s.click('[data-act="version"][data-version="polished"]')
   s.click('[data-act="copy"]')
   await s.flush()
-  assert.deepEqual(s.clip, [original, polished])
+  assert.deepEqual(s.clip, [])
+  assert.deepEqual(s.calls.filter(([name]) => name === 'clip').map((c) => c[1]), [original, polished])
   if (opts.panel) {
     s.ctl.receive({ views: [view(1, '/ws/other')], focused: '/ws/other' })
     s.ctl.draw()
@@ -860,7 +861,7 @@ test('16 原文が合格でも磨いた文の書式違反はコピーしない',
   s.click('[data-version="original"]')
   s.click('[data-act="copy"]')
   await s.flush()
-  assert.equal(s.clip.length, 1)
+  assert.equal(s.calls.filter(([name]) => name === 'clip').length, 1)
 })
 
 test('17 選択肢のない停止も別の回答を決定できる', async () => {
@@ -896,4 +897,30 @@ for (const opts of [{ panel: true }, { window: true }]) test(`${opts.panel ? '�
   s.click('.issue')
   await s.flush()
   assert.deepEqual(s.calls.at(-1), ['openUrl', url, R, { external: false }])
+})
+
+for (const format of ['slack', 'teams'] as const) test(`${format} のコピー結果と再コピーに手動選択する対象を表示する`, async () => {
+  const v = view()
+  const draft = v.cockpit!.cards.find((c) => c.id === 'd22')!.draft!
+  draft.format = format
+  draft.text = '@田中\n\n確認は @佐藤 にお願いします。'
+  v.drafts = { d22: { format, violations: [] } }
+  const panel = format === 'teams'
+  const s = setup([v], panel ? { panel } : { window: true })
+  if (panel) s.click(`[data-sel="${R}#d22"]`)
+  const copy = async () => {
+    s.click(`[data-act="copy"][data-key="${R}#d22"]`)
+    await s.flush()
+    return s.$('.toast .tx')!.textContent!
+  }
+  const notice = 'メンション対象あり（貼付後に@で選択）　先頭に追加 @田中　文中で置換 @佐藤'
+  s.t.clip = async () => ({ copied: true, mentions: { leading: ['@田中'], inline: ['@佐藤'] } })
+  assert.ok((await copy()).endsWith(notice))
+  s.t.clip = async () => ({ copied: false, reason: '書き込み失敗', mentionNotice: notice })
+  const failure = await copy()
+  assert.match(failure, /書き込み失敗/)
+  assert.ok(failure.endsWith(notice))
+  assert.deepEqual(s.clip, [])
+  assert.equal(await copy(), '本文を素の文字列でコピーしました。' + notice)
+  assert.deepEqual(s.clip, ['確認は @佐藤 にお願いします。'])
 })

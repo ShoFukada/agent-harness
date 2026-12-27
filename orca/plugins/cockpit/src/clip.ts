@@ -62,13 +62,30 @@ export async function clipDraft(text: string, format: DraftFormat, opts: ClipOpt
   try {
     const file = path.join(dir, 'draft')
     await fsp.writeFile(file, text)
-    const args = ['--to', format, ...(opts.pasteboard ? ['--pasteboard', opts.pasteboard] : []), file]
+    const args = ['--json', '--to', format, ...(opts.pasteboard ? ['--pasteboard', opts.pasteboard] : []), file]
     // clip-draft の一時ファイルもここに置き、期限切れで止めたときも finally で一緒に消す。
     const out = await runBin(bin, args, { env: { ...(opts.env ?? process.env), TMPDIR: dir }, timeoutMs: opts.timeoutMs })
     if (out.timedOut) return { copied: false, reason: 'clip-draft が時間内に終わりませんでした' }
-    if (out.code !== 0) return { copied: false, reason: (out.stderr.trim().split('\n')[0] || out.error?.message || `clip-draft が ${out.code} で終わりました`).slice(0, 300) }
-    const subject = /^件名: (.*)$/m.exec(out.stdout)?.[1]
-    return subject === undefined ? { copied: true } : { copied: true, subject }
+    if (out.code !== 0) {
+      const [first, ...rest] = out.stderr.trim().split(/\r?\n/)
+      const reason = (first || out.error?.message || `clip-draft が ${out.code} で終わりました`).slice(0, 300)
+      const mentionNotice = rest.find((line) => line.startsWith('メンション対象あり（貼付後に@で選択）'))
+      return mentionNotice ? { copied: false, reason, mentionNotice } : { copied: false, reason }
+    }
+    // 旧版の空出力とメール件名も受ける。書き込み済みなので再実行しない。
+    const output = out.stdout.trim()
+    if (!output) return { copied: true }
+    if (output.startsWith('件名: ')) return { copied: true, subject: output.slice(4) }
+    const result = JSON.parse(output) as { subject: string | null; mentions: NonNullable<ClipResult['mentions']> }
+    const { subject, mentions } = result ?? {}
+    const names = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string')
+    if (!names(mentions?.leading) || !names(mentions?.inline) || (subject !== null && typeof subject !== 'string')) {
+      return { copied: false, reason: 'clip-draft の応答の形が違います' }
+    }
+    return { copied: true, ...(subject === null ? {} : { subject }), mentions }
+  } catch (e) {
+    if (e instanceof SyntaxError) return { copied: false, reason: 'clip-draft の応答を読み取れませんでした' }
+    throw e
   } finally {
     await fsp.rm(dir, { recursive: true, force: true })
   }

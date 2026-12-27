@@ -370,8 +370,8 @@ test('Codex v3 4・5: 属性の値の中の > でタグを切らず、コピー�
   assert.match(copyMessage({ opened: true }), new RegExp(`「${SENT_LABEL}」を押して`))
 })
 
-test('追加 20: コピーは素の文字列とスレッドを押したその場で始め、書式の決まる宛先だけ clip-draft で上書きする', async () => {
-  const run = async (d: Parameters<typeof copyDraft>[0], o: { clip?: ClipResult | Error; write?: Error; plainOnly?: boolean } = {}) => {
+test('追加 20: コピーはスレッドをその場で開き、チャットの本文は clip-draft だけで入れる', async () => {
+  const run = async (d: Parameters<typeof copyDraft>[0], o: { clip?: ClipResult | Error; write?: Error; retry?: Awaited<ReturnType<typeof copyDraft>> } = {}) => {
     const log: string[] = []
     const said: string[] = []
     const t = {
@@ -385,14 +385,14 @@ test('追加 20: コピーは素の文字列とスレッドを押したその場
     const done = copyDraft(d, t, async (text) => {
       log.push(`write ${text}`)
       if (o.write) throw o.write
-    }, (x) => said.push(x), o.plainOnly)
+    }, (x) => said.push(x), o.retry)
     // await の前に、素の文字列の書き込みとスレッドを開くのが始まっている。
     const sync = [...log]
     const ret = await done
     return { sync, log, said, ret }
   }
   const teams = await run({ to: 'a', via: 'Teams', text: '- **a**', href: 'https://teams.microsoft.com/l/1' })
-  assert.deepEqual(teams.sync, ['write - **a**', 'open https://teams.microsoft.com/l/1'])
+  assert.deepEqual(teams.sync, ['open https://teams.microsoft.com/l/1'])
   assert.deepEqual(teams.log, [...teams.sync, 'clip teams'])
   assert.match(teams.said.at(-1)!, /^本文をTeamsの書式でコピーし、スレッドを開きました/)
   const line = await run({ to: 'a', via: 'LINE', text: 't', href: 'https://line.me/x' })
@@ -400,16 +400,16 @@ test('追加 20: コピーは素の文字列とスレッドを押したその場
   assert.match(line.said.at(-1)!, /本文をLINEの書式でコピー/)
   const rejected = await run({ to: 'a', format: 'line', text: '**a**' }, { clip: { copied: false, reason: '違反' } })
   assert.deepEqual(rejected.log, ['clip line'])
-  assert.equal(rejected.ret, false, '検査で断った本文は押し直しても素の文字列で入れない')
+  assert.equal(rejected.ret, undefined, '検査で断った本文は押し直しても素の文字列で入れない')
   assert.match(rejected.said.at(-1)!, /コピーできませんでした: 違反/)
   // clip-draft はクリップボードを空にしてから書くので、失敗したら中身を確かめられない。押し直しは素の文字列だけを入れ、スレッドは開き直さない。
   const failed = await run({ to: 'a', via: 'Slack', text: 't', href: 'https://acme.slack.com/x' }, { clip: new Error('swift が無い') })
-  assert.equal(failed.ret, true)
+  assert.deepEqual(failed.ret, { text: 't', notice: '' })
   assert.equal(failed.said.at(-1), '本文をSlackの書式に変換できませんでした: swift が無い。クリップボードの中身を確認できないので、もう一度押して素の文字列でコピーしてください')
-  const again = await run({ to: 'a', via: 'Slack', text: 't', href: 'https://acme.slack.com/x' }, { plainOnly: true })
-  assert.deepEqual([again.ret, again.log, again.said], [false, ['write t'], ['本文を素の文字列でコピーしました']])
+  const again = await run({ to: 'a', via: 'Slack', text: 't', href: 'https://acme.slack.com/x' }, { retry: failed.ret })
+  assert.deepEqual([again.ret, again.log, again.said], [undefined, ['write t'], ['本文を素の文字列でコピーしました']])
   const refused = await run({ to: 'a', via: 'GitHub', text: 't' }, { write: new Error('Document is not focused') })
-  assert.deepEqual([refused.ret, refused.said], [false, ['本文をコピーできませんでした: Document is not focused。もう一度押してください']])
+  assert.deepEqual([refused.ret, refused.said], [undefined, ['本文をコピーできませんでした: Document is not focused。もう一度押してください']])
   // 素の文字列を断られても、書式つきで入れば成功として知らせる。
   const blocked = await run({ to: 'a', via: 'メール', text: '件名: x\n\n本文' }, { clip: { copied: true, subject: 'x' }, write: new Error('Document is not focused') })
   assert.equal(blocked.said.at(-1), '本文をメールの書式でコピーしました。件名は「x」です（本文からは外しました）')
@@ -653,7 +653,7 @@ test('追加 25: 見てのカードに見本（draft）があれば、窓とパ�
     const log: string[] = []
     const d = copyTarget({ ...v.cockpit!.cards.find((x) => x.id === 'r9')!.draft!, href: 'https://example.slack.com/x' }, f)
     await copyDraft(d, { openUrl: async (u) => (log.push(`open ${u}`), { opened: true }), clip: async (_t, g) => (log.push(`clip ${g}`), { copied: true }) }, async () => void log.push('write'), () => {})
-    assert.deepEqual(log, f === 'line' ? ['clip line'] : ['write', `clip ${f}`])
+    assert.deepEqual(log, f === 'mail' ? ['write', 'clip mail'] : [`clip ${f}`])
   }
 })
 
@@ -845,4 +845,31 @@ test('直しを頼んだ欄の行は、畳んでいても押せば選んだま�
   assert.ok(todoOrder(b, { open: { 'todo-fixing': true }, sel: undefined }).includes('/ws/aoba#r5'))
   assert.ok(todoOrder(b, { open: {}, sel: '/ws/aoba#r5' }).includes('/ws/aoba#r5'))
   assert.match(page(m, { sel: '/ws/aoba#r5' }), /data-fold="todo-fixing" open>/)
+})
+
+test('メンションは対象がある位置だけを案内する', () => {
+  for (const format of ['slack', 'teams'] as const) {
+    const status = (leading: string[], inline: string[]) => copyMessage(undefined, { copied: true, format, mentions: { leading, inline } })
+    const base = copyMessage(undefined, { copied: true, format })
+    const notice = base + '。メンション対象あり（貼付後に@で選択）　'
+    assert.equal(status([], []), base)
+    assert.equal(status(['@田中', '@林'], []), notice + '先頭に追加 @田中、@林')
+    assert.equal(status([], ['@佐藤']), notice + '文中で置換 @佐藤')
+  }
+})
+
+test('案内なしで変換に失敗したときも先頭の宛名を写さず、文中の手動選択を再コピー時にも伝える', async () => {
+  const written: string[] = []
+  const said: string[] = []
+  const t = { clip: async () => { throw new Error('起動失敗') }, openUrl: async () => ({ opened: true }) }
+  const run = (text: string, retry?: Awaited<ReturnType<typeof copyDraft>>) =>
+    copyDraft({ to: 'a', format: 'teams', text }, t, async (x) => void written.push(x), (x) => said.push(x), retry)
+  assert.equal(await run('@田中\n本文'), undefined)
+  assert.match(said.at(-1)!, /素コピーできません/)
+  const text = '確認は @佐藤 にお願いします。'
+  const retry = await run(text)
+  assert.deepEqual(written, [])
+  await run(text, retry)
+  assert.deepEqual(written, [text])
+  assert.match(said.at(-1)!, /@で手動選択/)
 })
