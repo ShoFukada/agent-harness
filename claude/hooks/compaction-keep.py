@@ -357,6 +357,11 @@ def order_lines(root, relay=False):
     return out
 
 
+def not_speech(prompt):
+    # agy は会話の圧縮の操作も人の入力として渡す（Claude Code は渡さない）。質問への返答の「/compact」は残すので、is_relay には入れない
+    return is_relay(prompt) or prompt.strip() == "/compact"
+
+
 def on_prompt(root, inp):
     session = inp.get("session_id") or ""
     prompt = inp.get("prompt") or ""
@@ -369,7 +374,7 @@ def on_prompt(root, inp):
         keep["turns"][session] = {"at": iso(), "clock": time.time()}
         for old in ("turn_at", "turn_clock", "stop_nudged"):  # セッションごとに持つ前の欄
             keep.pop(old, None)
-        if is_relay(prompt):
+        if not_speech(prompt):
             # Orca の知らせだけを記録する（窓の合図・相談の知らせ・背景の作業の知らせは、待ちを解く出来事ではない）
             mail = orca_mail(prompt)
             if mail:
@@ -447,7 +452,7 @@ def on_prompt(root, inp):
 
 def on_bare_prompt(root, inp):
     prompt = inp.get("prompt") or ""
-    if is_relay(prompt):
+    if not_speech(prompt):
         return
     with locked(root):
         append_utterance(root, {"at": iso(), "session": inp.get("session_id") or "", "prompt": prompt})

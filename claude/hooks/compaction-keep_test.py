@@ -253,6 +253,26 @@ class Utterances(Base):
             self.hook("UserPromptSubmit", prompt=text)
         self.assertEqual([u["prompt"] for u in self.jsonl("utterances.jsonl")], kept)
 
+    # 2026-12-27 12:37 と 13:15 に、/compact の手順を書いた担当の知らせが Gemini の窓口で発言 u-504・u-510 として記録された
+    def test_mail_with_a_command_name_echoed_at_the_end_is_a_notice(self):
+        rule = "\n" + "─" * 60 + "\n\n[Agent mail. Reply to the sender.]"
+        head = "──── From: structworker_1 (status) ────\nSubject: 経過\n"
+        mail = [head + "担当が /compact を送ります。" + rule, head + "/goal と `/compact` を試した" + "\n\n[Agent mail. Reply to the sender.]"]
+        for text, echoed in zip(mail, ("/compact", "/goal")):
+            self.hook("UserPromptSubmit", prompt=text + echoed)
+        self.assertEqual([u["prompt"] for u in self.jsonl("notices.jsonl")], mail)
+        kept = [mail[0] + "\n/compact して", mail[0] + "/compact\nこれは何？", head + "場所は /tmp/compact です" + rule + "/compact",
+                head + "コマンドは書いていない" + rule + "/compact", head + "次は /codex-review を推奨" + rule + "/codex-review"]
+        for text in kept:
+            self.hook("UserPromptSubmit", prompt=text)
+        self.assertEqual([u["prompt"] for u in self.jsonl("utterances.jsonl")], kept)
+
+    def test_the_compact_command_is_not_speech(self):
+        kept = "/compact って今打っていい？"
+        for text in ("/compact", kept):
+            self.hook("UserPromptSubmit", prompt=text)
+        self.assertEqual([u["prompt"] for u in self.jsonl("utterances.jsonl")], [kept])
+
     def test_only_current_mail_after_orca_context_is_a_notice(self):
         mail = "──── From: term_1 (status) ────\nSubject: 経過\nOK\n" + "─" * 60 + "\n\n[Agent mail. Reply to the sender.]"
         prefixes = ["The saved chat history below provides context for the new user message that follows it.\n" +
@@ -307,6 +327,7 @@ class MainWithoutCockpit(Base):
 
     def test_notices_are_not_her_utterances(self):
         self.hook("UserPromptSubmit", env=self.orca, prompt="<task-notification>\n<summary>x</summary>\n</task-notification>")
+        self.hook("UserPromptSubmit", env=self.orca, prompt="/compact")
         self.assertEqual(self.jsonl("utterances.jsonl"), [])
 
     def test_other_places_are_not_the_main(self):
