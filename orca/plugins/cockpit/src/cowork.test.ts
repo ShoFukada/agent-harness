@@ -9,6 +9,7 @@ import { write } from '../window/write.ts'
 import { forBoard } from './delivery.ts'
 import { cleanupText, type Cockpit, type UserLog } from './model.ts'
 import { derive, unsortedOf, type OrcaFacts } from './state.ts'
+import { report } from './report.ts'
 import { applyChange } from './write.ts'
 import { DAY } from './dates.ts'
 
@@ -25,6 +26,23 @@ const finished = (c: Cockpit) => ({ ...c.tasks[0]!, state: 'ok' as const, next: 
 const closing = (c: Cockpit) => ({ ...c.owners![0]!, state: 'done' as const })
 const facts = (age = DAY): OrcaFacts => ({ workers: [], owners: [{ session: 'sess-aws', state: 'done', kind: 'chat', updatedAt: now - age, last: '構成案を提出しました。' }] })
 const show = (c: Cockpit, f = facts(), log: UserLog = { ops: [] }) => derive(c, log, [], '/a', f, now)
+
+test('タスクのない相談役は担当が開いている間だけ作業中。返事待ちを優先する', () => {
+  const c = example()
+  c.tasks = []
+  const job = (f: OrcaFacts) => {
+    const j = report(c, { ops: [] }, [], f, 'ok', now).jobs[0]!
+    return [j.state, j.label, j.orca.status, j.orca.unread]
+  }
+  const f: OrcaFacts = { workers: [], live: { s2: { decided: '相談役を設置', now: '相談を待機中', ball: 'lead', at: new Date(now).toISOString() } } }
+  assert.equal(show(c, f).cowork[0]!.excerpt, '相談を待機中')
+  assert.deepEqual(job(f), ['working', '作業中', 'in-progress', false])
+  assert.deepEqual(job({ workers: [] }), ['working', '作業中', 'in-progress', false])
+  assert.deepEqual(job(facts(1)), ['mine', '返事待ち（あなた）', 'in-review', true])
+  c.owners = [closing(c)]
+  assert.equal(show(c, f).cowork.length, 0)
+  assert.deepEqual(job(f), ['done', '済', 'completed', false])
+})
 
 test('担当の返事が段落の途中で切れても、行の題は仕事の名前のまま', () => {
   const c = example()

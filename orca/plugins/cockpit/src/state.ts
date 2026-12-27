@@ -511,7 +511,7 @@ export function derive(c: Cockpit, log: UserLog, archive: Card[], root: string, 
     fixing: rows.filter((r) => r.status === 'fixing').sort(byUrgency),
     waiting: rows.filter((r) => r.status === 'waiting').sort((a, b) => timeOf(a.card.awaiting?.since) - timeOf(b.card.awaiting?.since)),
     reports: rows.filter((r) => r.status === 'mine' && !pending.has(r.card.id) && r.card.kind === 'report').sort((a, b) => timeOf(b.card.at) - timeOf(a.card.at)),
-    jobs: jobViews(c, tasks, [...queue, ...cowork.rows], rows, facts),
+    jobs: jobViews(c, tasks, queue, cowork.rows, rows, facts),
     gaps: [...incomplete, ...reqGaps, ...unsorted].filter(late)
   }
 }
@@ -837,15 +837,16 @@ export function statusFallback(tasks: TaskView[]): string {
   return `状況の文が古いので、窓口が書き直すまで事実だけを出しています。${parts.length ? `${parts.join('・')}、` : ''}完了 ${tasks.length - live.length}/${tasks.length}`
 }
 
-/** 仕事ごとの今。済んだ仕事は後ろに回す。メインの書いた要約は使わず、タスクとカードから決める。 */
-function jobViews(c: Cockpit, tasks: Map<string, TaskView>, queue: Row[], rows: Row[], facts: OrcaFacts | undefined): JobView[] {
+/** 仕事ごとの今。済んだ仕事は後ろに回す。メインの書いた要約は使わず、タスクとカード、開いた相談役から決める。 */
+function jobViews(c: Cockpit, tasks: Map<string, TaskView>, queue: Row[], cowork: Row[], rows: Row[], facts: OrcaFacts | undefined): JobView[] {
   const order: Record<JobState, number> = { mine: 0, stopped: 1, working: 2, customer: 3, outside: 4, idle: 5, done: 6 }
   return c.streams
     .map((s): JobView => {
       const ts = [...tasks.values()].filter((t) => t.task.stream === s.id)
       const mine = queue.filter((r) => r.card.stream === s.id && COUNTED.includes(r.card.kind)).length
       // 一緒に作る仕事で担当が返事を待っていれば、件数に数えるカードが無くても私の番にする（R128）。
-      const reply = queue.some((r) => r.card.id === `${COWORK_ID}${s.id}` && !!r.agent?.ask)
+      const lead = cowork.find((r) => r.card.stream === s.id)
+      const reply = !!lead?.agent?.ask
       const waiting = rows.find((r) => r.status === 'waiting' && r.card.stream === s.id)
       const live = ts.filter((t) => t.state !== 'ok')
       const worst: TaskState | undefined = worstState(live.map((t) => t.state))
@@ -857,15 +858,18 @@ function jobViews(c: Cockpit, tasks: Map<string, TaskView>, queue: Row[], rows: 
         : waiting || person ? 'customer'
         : ext ? 'outside'
         : worst === 'idle' || worst === 'wait' ? 'idle'
+        // タスクを持たない常設の相談役は、担当を閉じるまで続く。タスクが全部済んだ仕事とは区別する。
+        : !ts.length && lead ? 'working'
         : 'done'
       const label = state === 'customer' && waiting?.card.awaiting?.who ? `${waiting.card.awaiting.who}の返事待ち`
         : (state === 'customer' || state === 'outside') && ext ? ext.label
         : state === 'mine' ? [reply && REPLY_LABEL, mine && `私待ち ${mine} 件`].filter(Boolean).join('・') : JOB_LABEL[state]
+      const owner = lead?.owner ?? ownerOf(c, { stream: s.id }, facts)
       const nextTask = live.find((t) => t.state === worst) ?? live[0]
       return {
         id: s.id, title: s.title, state, label, mine, ...(reply && { reply }),
         next: state === 'done' ? undefined : nextTask?.task.next?.trim() || nextTask?.task.title,
-        owner: c.owners?.some((o) => o.stream === s.id && o.state !== 'done') ? ownerOf(c, { stream: s.id }, facts) : undefined,
+        owner: owner.owner ? owner : undefined,
         since: waiting?.card.awaiting?.since ?? ext?.hold?.since
       }
     })
