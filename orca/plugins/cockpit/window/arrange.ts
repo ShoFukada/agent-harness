@@ -151,7 +151,9 @@ function ratios(tree: Layout, width: number) {
   const child = nested ? tree.first : tree.second
   check(child.type === 'split', layout)
   const share = (tree.ratio ?? .5) * (nested ? child.ratio ?? .5 : 1)
-  const seat = Math.min(.8, Math.max(.05, 390 * share / width))
+  const total = width / share
+  // 合計が 1500px より狭いときに 500px のままにすると、チャットが操縦席より狭くなる。
+  const seat = Math.min(.8, Math.max(.05, Math.max(390, Math.min(500, total / 3)) / total))
   const lead = (n: Layout): string => n.type === 'leaf' ? n.groupId : lead(n.first)
   const entry = (n: typeof tree, path: string, ratio: number) => ({
     path, ratio, split: { direction: n.direction, first: lead(n.first), second: lead(n.second) }

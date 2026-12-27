@@ -17,7 +17,7 @@ function setup(left = false, right = false) {
   const types: Record<string, string> = { term: 'terminal', chat: 'agent-session', seat: 'browser', md: 'markdown', web: 'browser', diff: 'file', file: 'file', copy: 'file' }
   const state = {
     key: '', missingId: false, stuck: false, blank: false, profileReads: 0, failWidth: false, afterDocs: '', afterSeat: '', modes: {} as Record<string, string>, sources: {} as Record<string, string>,
-    front: true, root: '/a', hostId: 'local', activeGroup: 'mid', failMove: '', afterMove: '', recent: ['term', 'chat'], url: '', ratio: .5, direction: 'horizontal', active: 'chat', fail: false, wrong: false, switch: false, profile: 'low', activeDocs: 'md' }
+    front: true, root: '/a', hostId: 'local', activeGroup: 'mid', failMove: '', afterMove: '', recent: ['term', 'chat'], url: '', ratio: .5, ratios: [] as number[], direction: 'horizontal', active: 'chat', fail: false, wrong: false, switch: false, profile: 'low', activeDocs: 'md' }
   if (left) groups.set('left', ['seat'])
   if (right) groups.set('docs', ['md'])
   const leaf = (groupId: string) => ({ type: 'leaf', groupId })
@@ -60,7 +60,8 @@ function setup(left = false, right = false) {
           if (state.afterDocs) focus(state.afterDocs)
         } else {
           if (state.failWidth) throw Error('width')
-          state.ratio = cmd.ratios[0]!.ratio
+          state.ratios = cmd.ratios.map(r => r.ratio)
+          state.ratio = state.ratios[0]!
         }
       } else {
         const id = String(p.tabId)
@@ -101,12 +102,21 @@ for (const left of [false, true]) for (const right of [false, true]) test(`枠�
   a.width('/a', 975)
   await a.tick()
   assert.deepEqual(writes, [...(left ? [] : right ? ['seat', 'seat', 'activate chat'] : ['seat']), ...(right ? [] : ['openEditorTab']), ...(left ? [] : ['setGroupRatios'])])
-  if (!left) assert.equal(state.ratio, .2)
+  if (!left) assert.equal(state.ratio, 500 / 1950)
   state.ratio = .3
   a.width('/a', 500)
   await a.tick()
   assert.equal(state.ratio, .3)
 })
+
+for (const [total, seat, chat] of [[2200, 500, 850], [1500, 500, 500], [1320, 440, 440], [1170, 390, 390], [1000, 390, 305]] as const)
+  test(`初期幅 合計 ${total}px なら操縦席 ${seat}px・チャット ${chat}px`, async () => {
+    const { a, state } = setup(false, true)
+    await a.tick()
+    a.width('/a', total / 2)
+    await a.tick()
+    assert.deepEqual([state.ratio * total, state.ratios[1]! * (1 - state.ratio) * total].map(Math.round), [seat, chat])
+  })
 
 test('初回、手で戻したタブ、裏で開いたタブ、再起動、閉じたタブ', async () => {
   const { groups, state, writes, focus, a, make } = setup(true, true)
@@ -445,7 +455,7 @@ for (const resized of [false, true]) test('再9 左分割直後に切り替え�
   c.width('/a', 975)
   await c.tick()
   assert.equal(writes.filter(w => w === 'setGroupRatios').length, resized ? 0 : 1)
-  assert.equal(state.ratio, resized ? .32 : .2)
+  assert.equal(state.ratio, resized ? .32 : 500 / 1950)
 })
 
 test('再9 資料の作成直後に背面に移っても、復帰時に幅を一度付ける', async () => {
