@@ -303,6 +303,20 @@ for (const [host, format] of [
   assert.deepEqual(s.calls.at(-1), ['openUrl', href, R, { cardId: 'd22', external: true }])
 })
 
+for (const [via, format, href, options] of [
+  ['Slack', 'slack', 'https://github.com/example/project/issues/1', {}],
+  ['メール', 'mail', 'https://teams.cloud.microsoft/l/message/1', { defaultBrowser: true }]
+] as const) test(`${via} 書式でもコピー後のブラウザは ${href} のホストで決める`, async () => {
+  const v = view()
+  const card = v.cockpit!.cards.find((x) => x.id === 'd22')!
+  card.draft = { ...card.draft!, via, href }
+  v.drafts = { d22: { format, violations: [] } }
+  const s = setup([v])
+  s.click(`[data-act="copy"][data-key="${R}#d22"]`)
+  await s.flush()
+  assert.deepEqual(s.calls.find(([key]) => key === 'openUrl'), ['openUrl', href, R, { cardId: 'd22', external: false, ...options }])
+})
+
 test('タブ: 全体はタスクを選び、仕事の行は開け閉めし、対応済みは先頭を選ぶ。j・k は今のタブの中で動く', () => {
   const s = setup()
   s.click('[data-tab="whole"]')

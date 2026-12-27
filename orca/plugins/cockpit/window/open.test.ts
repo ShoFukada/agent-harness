@@ -119,6 +119,24 @@ test('確認専用がない、案件の固定が読めない、固定先不明�
   assert.ok(calls.every((a) => a[1] === 'profile'))
 })
 
+test('既定ブラウザ指定でも正規化後の管理者用 URL と案件の管理者プロファイルを拒否する', async () => {
+  const { c, calls, profiles } = setup()
+  const url = 'https://example.slack.com/archives/C1'
+  const input = { ...web, url, defaultBrowser: true }
+  assert.match((await openTarget(c, { ...input, url: ' ' + url + '?user=admin%40example.org' })).reason!, /管理者用/)
+  profiles[1]!.label = 'Company Admin'
+  assert.match((await openTarget(c, input)).reason!, /管理者用/)
+  assert.deepEqual(calls, [['tab', 'profile', 'list']])
+})
+
+test('既定ブラウザ指定でも GitHub と Google Docs は Orca のタブに開く', async () => {
+  const { c, calls } = setup()
+  const urls = [web.url, 'https://docs.google.com/document/d/x/edit']
+  for (const url of urls)
+    assert.equal((await openTarget(c, { ...web, url, defaultBrowser: true })).how, 'Orca')
+  assert.deepEqual(calls.filter((a) => a[1] === 'create').map((a) => a[3]), urls)
+})
+
 test('URL・リンク名・カードの題・手作業の場所・固定先の名前から管理者用と分かればどちらにも開かない。本文で触れるだけなら開く', async () => {
   const { c, calls, card, profiles } = setup()
   for (const external of [false, true]) {

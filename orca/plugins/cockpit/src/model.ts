@@ -182,6 +182,11 @@ export function draftRoute(d: Pick<Draft, 'via' | 'href'>): DraftFormat | undefi
   return FORMAT_HOSTS.find(([h]) => u.hostname === h || u.hostname.endsWith(`.${h}`))?.[1]
 }
 
+export function isChatThreadUrl(href: string): boolean {
+  const route = draftRoute({ href })
+  return route === 'slack' || route === 'teams'
+}
+
 export type LiveSummary = { decided: string; now: string; ball: 'you' | 'lead'; at: string }
 export type Live = Record<string, LiveSummary | null>
 

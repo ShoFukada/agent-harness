@@ -1,5 +1,5 @@
 // 送る文面のコピー（送る前の「コピーしてスレッドを開く」と、見ての見本の書式ごとのコピー）。
-import { draftFormat, FORMAT_LABEL, type Draft, type DraftCheck, type DraftFormat } from './model.ts'
+import { draftFormat, FORMAT_LABEL, isChatThreadUrl, type Draft, type DraftCheck, type DraftFormat } from './model.ts'
 import type { ClipResult, OpenResult } from './protocol.ts'
 import type { Ctx, Transport } from './controller-ctx.ts'
 import { showActs } from './controller-nav.ts'
@@ -110,10 +110,9 @@ export function copier(c: Ctx): (r: VRow, format?: DraftFormat, external?: boole
     try {
       const draft = copyTarget(selectedDraft(r, c.ui), format)
       const destination = draft && draftFormat(draft)
-      const defaultBrowser = !external && (destination === 'slack' || destination === 'teams')
       const openUrl = async (url: string) => adminLink(url, r.card)
         ? { opened: false, reason: '管理者用のリンクは開きません' }
-        : c.t.openUrl(url, r.root, { cardId: r.card.id, external, ...(defaultBrowser && { defaultBrowser }) })
+        : c.t.openUrl(url, r.root, { cardId: r.card.id, external, ...(!external && isChatThreadUrl(url) && { defaultBrowser: true }) })
       const prev = plainNext.get(k)
       const current = draft && prev && prev.original === draft.text && prev.format === destination
       const retry = await copyDraft(draft, { openUrl, clip: c.t.clip }, c.t.copy, c.toast, current ? prev.retry : undefined)

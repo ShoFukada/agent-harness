@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { markdown } from '../src/markdown.ts'
+import { isChatThreadUrl } from '../src/model.ts'
 import type { OpenInput, OpenResult } from '../src/protocol.ts'
 import { splitLine, writeAtomic } from '../src/store.ts'
 import { adminLink, esc } from '../src/view.ts'
@@ -128,10 +129,7 @@ async function open(c: Context, input: OpenInput): Promise<OpenResult> {
     const u = URL.parse(href)
     if (!u || !['http:', 'https:'].includes(u.protocol) || u.username || u.password) return failed('http と https の URL だけ開きます')
     target = u.href
-    if (input.defaultBrowser === true) {
-      await (c.orca.openDefault ?? c.orca.chrome)(target)
-      return { opened: true, how: '既定のブラウザ' }
-    }
+    if (adminLink(target, card)) return failed(admin)
   } else {
     const { file, line } = splitLine(href.startsWith('file://') ? fileURLToPath(href) : href)
     const page = await localPage(file, c.home)
@@ -164,6 +162,14 @@ async function open(c: Context, input: OpenInput): Promise<OpenResult> {
     await c.orca.chrome(target)
     return { opened: true, how: 'Chrome', ...(!local && { note: login }) }
   }
+  if (!local && input.defaultBrowser === true && isChatThreadUrl(target)) {
+    try {
+      await (c.orca.openDefault ?? c.orca.chrome)(target)
+      return { opened: true, how: '既定のブラウザ' }
+    } catch {
+      return failed('既定のブラウザで開けませんでした')
+    }
+  }
   return tab(c, local ? pathToFileURL(target).href : target, profile.id, local)
 }
 
@@ -171,7 +177,7 @@ const opening = new Map<string, Promise<OpenResult>>()
 export function openTarget(c: Context, input: OpenInput): Promise<OpenResult> {
   const key = c.active ?? c.ws.root
   const run = (opening.get(key) ?? Promise.resolve()).then(() => open(c, input))
-    .catch(() => failed(input.defaultBrowser ? '既定のブラウザで開けませんでした' : input.external ? 'Chromeで開けませんでした' : 'ファイルを開けませんでした'))
+    .catch(() => failed(input.external ? 'Chromeで開けませんでした' : 'ファイルを開けませんでした'))
   opening.set(key, run)
   void run.then(() => { if (opening.get(key) === run) opening.delete(key) })
   return run

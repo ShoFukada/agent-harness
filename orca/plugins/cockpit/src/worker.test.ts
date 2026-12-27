@@ -324,6 +324,17 @@ test('11 案件の集計と詳細を分け、読めない案件が混ざって�
   assert.deepEqual(sent, ['run_3'])
 })
 
+test('パネルの cockpit.open は Slack のスレッドを既定ブラウザに渡す', async () => {
+  const { roots, orca, calls } = writeSample(workspace())
+  const root = roots.aoba!
+  const url = 'https://example.slack.com/archives/C1'
+  orca.openDefault = async (target) => void calls.push(['openDefault', target])
+  const w = await withOrca(host(root), orca)
+  const result = await w.request('cockpit.open', { root, url, cardId: 'd22', defaultBrowser: true })
+  assert.deepEqual(result, { opened: true, how: '既定のブラウザ' })
+  assert.deepEqual(calls.filter(([k]) => k === 'openDefault' || k === 'browser' || k === 'chrome'), [['openDefault', url]])
+})
+
 test('本線はパネルから要求があるまで CLI を起動せず、続けて要求されても同じ読み直しを使う', async () => {
   const { roots, orca } = writeSample(workspace())
   const root = roots.aoba!
