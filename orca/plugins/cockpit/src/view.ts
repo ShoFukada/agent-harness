@@ -813,16 +813,18 @@ export function issueBadges(sources?: string[]): string {
 
 const JOB_TITLE = { ...JOB_LABEL, mine: '私の番', stopped: '停止中', done: '完了' }
 
-function jobDetail(j: JobView): string {
-  if (j.state === 'mine') return [j.reply && REPLY_LABEL, j.mine && `${j.mine} 件`].filter(Boolean).join('・')
+function jobDetail(j: JobView, count = ''): string {
+  if (j.state === 'mine') return [j.reply && REPLY_LABEL, j.mine && `${count}${j.mine} 件`].filter(Boolean).join('・')
   if ((j.state === 'customer' || j.state === 'outside') && j.label !== JOB_TITLE[j.state]) return j.label
   return ''
 }
 
-export function jobStatus(j: JobView): string {
+/** mine は、その画面のタブの名前（パネルは「私の番」、窓は「要対応」）。 */
+export function jobStatus(j: JobView, mine = JOB_TITLE.mine): string {
   const detail = jobDetail(j)
-  if (!detail) return JOB_TITLE[j.state]
-  return [JOB_TITLE[j.state], detail].join(j.state === 'mine' && !j.reply ? ' ' : '・')
+  const title = j.state === 'mine' ? mine : JOB_TITLE[j.state]
+  if (!detail) return title
+  return [title, detail].join(j.state === 'mine' && !j.reply ? ' ' : '・')
 }
 
 function jobHtml(j: JobView, b: Board, grouped: boolean): string {
@@ -840,7 +842,7 @@ function jobHtml(j: JobView, b: Board, grouped: boolean): string {
     const worker = b.v.workers.find((w) => w.task === task.id)?.title
     return badges ? `<span class="nx issue-task">${badges}${esc(task.title)}<span class="mut">${esc([label, worker].filter(Boolean).join('・'))}</span></span>` : ''
   }).join('')
-  const detail = grouped ? jobDetail(j) : jobStatus(j)
+  const detail = grouped ? jobDetail(j, '要対応 ') : jobStatus(j)
   const since = j.since ? `（${fmtDate(j.since.slice(0, 10))} から）` : ''
   return `<li class="job"><span class="t">${parent}${esc(j.title)}</span>${detail || since ? `<span class="st">${esc(detail + since)}</span>` : ''}
     ${j.next || who ? `<span class="nx sp">${sp([j.next && `<b class="pl">次</b>${mono(note(j.next))}`, who && `<span class="nw"><b class="pl">担当</b>${esc(who)}</span>`])}</span>` : ''}${children}</li>`
@@ -856,8 +858,8 @@ function jobsHtml(b: Board, now: number, label: string): string {
     return `<h3 class="job-title">${JOB_TITLE[state]}</h3><ul class="jobs">${rows.join('')}</ul>`
   }).join('')
   const done = b.d.jobs.filter((j) => j.state === 'done').length
-  return `<section class="pane" aria-label="案件の今"><h2>${esc(c.workspace.name)} <small>${esc(label)}</small></h2>
-    ${here.length ? `<b>この作業場所の仕事</b><ul class="jobs here">${here.map((j) => jobHtml(j, b, false)).join('')}</ul>` : ''}
+  return `<section class="pane" aria-label="案件の今">${label ? `<h2>${esc(c.workspace.name)} <small>${esc(label)}</small></h2>` : ''}
+    ${here.length ? `<h3 class="job-title">この作業場所の仕事</h3><ul class="jobs">${here.map((j) => jobHtml(j, b, false)).join('')}</ul>` : ''}
     ${ms.length ? `<ul class="ms">${ms.map((x) => `<li><b>${x.left === 0 ? '今日' : `あと ${x.left} 日`}</b><span>${esc(x.label)}</span></li>`).join('')}</ul>` : ''}
     ${groups || (b.v.here?.length ? '' : '<p class="mut">動いている仕事はありません</p>')}
     ${done ? `<p class="mut" style="margin:6px 0 0;font-size:var(--fs-xs)">済んだ仕事 ${done}</p>` : ''}</section>`
@@ -896,9 +898,9 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
   const errs = notes.filter((e) => !isSoft(e))
   const focusBoard = m.boards.find((b) => b.root === (ui.filter ?? m.focused)) ?? (m.panel ? m.boards[0] : undefined)
   const side = [
-    focusBoard ? jobsHtml(focusBoard, now, ui.filter ? '案件の今' : m.panel ? '案件の今' : 'Orca で表示中') : '',
+    focusBoard ? jobsHtml(focusBoard, now, m.panel ? '' : ui.filter ? '案件の今' : 'Orca で表示中') : '',
     miniList('fixing', '修正待ち', all('fixing'), ui, now, svg, showWs, (r) => `<span class="r${r.pending ? ' pend' : ''}">${r.pending ? '受領待ち' : '修正待ち'}</span>`, true),
-    miniList('waiting', '顧客待ち', all('waiting'), ui, now, svg, showWs, (r) => {
+    miniList('waiting', '返事待ちの連絡', all('waiting'), ui, now, svg, showWs, (r) => {
       const a = r.card.awaiting
       const late = a?.remind_at && Date.parse(a.remind_at) < now
       return `<span class="r sp${late ? ' hot' : ''}">${a ? sp([esc(a.who), `${esc(fmtDate(a.since.slice(0, 10)))} から`, late && '催促の日を過ぎた']) : ''}</span>${a?.resumes ? `<small><b class="pl">返事で再開</b>${esc(a.resumes)}</small>` : ''}`

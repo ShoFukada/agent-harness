@@ -71,7 +71,6 @@ body { margin:0; }
 .ck .paneswitch b { color:inherit; }
 .ck.pnl details.more summary { color:var(--focus); font-weight:400; }
 .ck .board[data-pane="queue"] .side, .ck .board[data-pane="side"] .queue { display:none; }
-.ck .jobs.here { background:var(--sunk); padding:0 8px; margin:4px 0 8px; }
 .ck.pnl .body .acts { position:static; }
 
 /* 案件の列。狭い窓ではチップの横並び。 */
@@ -275,7 +274,7 @@ body { margin:0; }
 .ck .pane > h2 { margin:0 0 6px; font-size:var(--fs-m); font-weight:700; display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; }
 .ck .pane > h2 small { font-weight:400; color:var(--ink3); font-size:var(--fs-xs); white-space:nowrap; }
 .ck .pane .src { font-size:var(--fs-xs); color:var(--focus); font-weight:600; }
-.ck .ms { display:grid; gap:2px; margin:0 0 8px; padding:0; list-style:none; font-size:var(--fs-s); }
+.ck .ms { display:grid; gap:4px; margin:12px 0 0; padding:0 8px; list-style:none; font-size:var(--fs-s); }
 .ck .ms li { display:grid; grid-template-columns:4.5em minmax(0,1fr); gap:8px; }
 .ck .ms b { color:var(--ink); }
 .ck .jobs { display:grid; margin:0; padding:0; list-style:none; }
@@ -290,10 +289,14 @@ body { margin:0; }
 .ck.win .sh > .issues, .ck.win .task > .issues { grid-column:1 / -1; }
 .ck.win .task > .issues { margin-left:12px; }
 .ck .job .t { font-weight:600; color:var(--ink); }
-.ck .job .st, .ck .job .nx { color:var(--ink2); font-size:var(--fs-xs); }
+.ck .job .st, .ck .job .nx { font-size:var(--fs-xs); }
+.ck .job .st, .ck .job .pl { color:var(--ink2); }
+.ck .job .nx { color:var(--ink); }
+.ck .job .pl { font-weight:400; }
 .ck .job .st { font-weight:600; }
 .ck .nw { white-space:nowrap; }
 .ck .side .job-title { margin:12px 0 0; padding:4px 8px; background:var(--sunk); color:var(--ink); font-weight:700; }
+.ck .side .job-title + .jobs { padding:0 8px; }
 .ck .job:first-child { border-top:0; }
 .ck .mini { display:grid; margin:0; padding:0; list-style:none; }
 .ck .mini li { border-top:1px solid var(--rule2); }

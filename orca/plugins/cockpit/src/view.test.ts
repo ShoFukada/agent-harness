@@ -52,7 +52,7 @@ test('案件で絞ると、その案件の票だけになり、右に案件の�
   assert.ok(!h.includes('class="ws"'))
   assert.ok(!h.includes('data-strip="/ws/konan'))
   assert.match(t, /あと 2 日 定例/)
-  assert.match(t, /私の番 配車画面の改修 1 件/)
+  assert.match(t, /私の番 配車画面の改修 要対応 1 件/)
   assert.match(t, /外部 API の繋ぎ込み 田中さんの返事待ち/)
 })
 
@@ -72,7 +72,7 @@ test('案件の今は状態ごとに見出しを一度だけ出し、行には�
   const h = pane()
   assert.doesNotMatch(h, /class="js"|私待ち|止まっている/)
   assert.deepEqual([...h.matchAll(/<h3[^>]*>(.*?)<\/h3>/g)].map(x => x[1]), ['私の番', '停止中', '作業中', '顧客待ち', '出来事待ち', '未着手'])
-  assert.match(text(h), /私の番 案 返事待ち（あなた）・2 件（.*18.*から） 停止中 確認 作業中 図 表 顧客待ち 見積 田中さんの返事待ち 出来事待ち 受付 相談が届くことを待つ 未着手 手順 $/)
+  assert.match(text(h), /私の番 案 返事待ち（あなた）・要対応 2 件（.*18.*から） 停止中 確認 作業中 図 表 顧客待ち 見積 田中さんの返事待ち 出来事待ち 受付 相談が届くことを待つ 未着手 手順 $/)
   b.v.here = ['f']
   assert.match(text(pane()), /この作業場所の仕事 受付 出来事待ち・相談が届くことを待つ/)
   assert.doesNotMatch(pane(), /<h3[^>]*>出来事待ち/)
@@ -237,7 +237,7 @@ test('右の列: 直し待ち・顧客待ち（催促の日を過ぎたら朱）
   const h = html(model({}, vs))
   const t = text(h)
   assert.match(t, /修正待ち 1/)
-  assert.match(t, /顧客待ち 1/)
+  assert.match(t, /返事待ちの連絡 1/)
   assert.match(h, /class="r sp hot"><span class="pt">田中さん<\/span><span class="pt">.* から<\/span><span class="pt">催促の日を過ぎた<\/span>/)
   assert.ok(!/class="r[^"]*">[^<]*・/.test(h), '補足を「・」で繋がない')
   assert.match(t, /片付いた 2/)
@@ -263,7 +263,8 @@ test('パネルは前面の案件 1 つ: 案件の列と地の色の切り替え
   const h = html(model({ panel: true }, [views()[1]!]))
   assert.ok(!h.includes('data-filter'))
   assert.ok(!h.includes('data-theme="dark"'))
-  assert.match(text(h), /港南病院 予約（運用保守） 案件の今/)
+  assert.match(text(h), /港南病院 予約（運用保守）/)
+  assert.match(h, /aria-label="案件の今"/)
 })
 
 test('子では案件の見出しとこの場所の仕事が私の番より前。仕事の重複や、未対応で空になるタブを出さない', () => {

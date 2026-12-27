@@ -422,7 +422,7 @@ function streamFacts(b: Board, j: JobView, todo: Map<string, VRow[]>): { status:
   // 要対応に停止で出ている worker は作業中に数えない（Neon 初見 2 巡目）。
   const halted = ts.filter((t) => t.why === 'working' && stateOf(t, todo.get(t.task.id) ?? []) === 'stop').length
   const working = ts.filter((t) => t.why === 'working').length - halted
-  const label = jobStatus(j)
+  const label = jobStatus(j, '要対応')
   const idle = b.d.idle.filter((x) => ts.some((t) => t.task.id === x.task))
   const [late, due] = [idle.filter((x) => !x.check).length, idle.filter((x) => x.check).length]
   // タスクが全部済んだ仕事は、右を「全工程 完了」にし、要対応などの状態は状況の行に出す（右の欄に工程と状態の文が混ざっていた。初見）。
