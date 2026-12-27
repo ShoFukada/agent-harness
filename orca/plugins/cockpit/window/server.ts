@@ -165,24 +165,29 @@ export function createServer(opts: Options) {
     const root = boards.followRoot(at)
     return root && wss.get(root)?.files.cockpit ? root : undefined
   }
+  const factsOf = (ws: Ws) => related(ws.files.cockpit, ws.files.log, boards.facts(ws))
+  async function panelView(root: string, at: string) {
+    const { ps, terms, ownerPaths } = boards.snap
+    const ws = wss.get(root)
+    const facts = ws && factsOf(ws)
+    const v = await cockpitView(root, 'panel')
+    const here = at !== root && v.cockpit && facts ? workspaceStreams(v.cockpit, root, at, ps, terms, facts, ownerPaths.get(root)) : undefined
+    const worktreeName = here && (ps.find(row => row.path === at)?.displayName || path.basename(at))
+    return { ...v, ...facts, here, worktreeName }
+  }
   async function windowView(at: string | null) {
     const errors = warning ? [warning] : []
     if (at === null) return boards.windowView(focus.path, [...alerts, ...errors])
-    const { ps, terms, ownerPaths, error, pluginNote } = boards.snap
+    const { error, pluginNote } = boards.snap
     if (error) errors.push(error)
     if (pluginNote) errors.push(pluginNote)
     if (!knownPath(at)) return { boards: [], unseen: [], live: 0, errors: error ? errors : ['この作業場所の操縦席が見つかりません', ...errors] }
     const root = boards.followRoot(at) ?? at
     const now = Date.now()
-    const factsOf = (ws: Ws) => related(ws.files.cockpit, ws.files.log, boards.facts(ws))
     const summaries = summaryBoards().map(ws => summaryOf(ws, factsOf(ws), now))
-    const ws = wss.get(root)
-    const facts = ws && factsOf(ws)
-    const v = await cockpitView(root, 'panel')
+    const v = await panelView(root, at)
     if (!v.cockpit) errors.push(...v.errors)
-    const here = at !== root && v.cockpit && facts ? workspaceStreams(v.cockpit, root, at, ps, terms, facts, ownerPaths.get(root)) : undefined
-    const worktreeName = here && (ps.find(row => row.path === at)?.displayName || path.basename(at))
-    return { focused: root, summaries, boards: [{ ...v, ...facts, here, worktreeName }], unseen: [], live: 0, errors }
+    return { focused: root, summaries, boards: [v], unseen: [], live: 0, errors }
   }
   const asks = askTabs<Ws>({ orca, dir: opts.dir, workspaces: () => wss.values(), inQueue, reload, broadcast, stopped: () => stopped })
 
@@ -243,7 +248,11 @@ export function createServer(opts: Options) {
   }
 
   function startPolling(): void {
-    poll ??= setInterval(() => { if (watching()) background() }, POLL_MS)
+    poll ??= setInterval(() => {
+      // 表示が変わらない間も切断を検知する。コメントは EventSource の message にはならない。
+      for (const res of clients.keys()) if (!res.destroyed) res.write(': ping\n\n')
+      if (watching()) background()
+    }, POLL_MS)
   }
   function stopPolling(): void {
     clearInterval(poll)
@@ -320,7 +329,8 @@ export function createServer(opts: Options) {
   }
 
   const api = createApi({
-    opts, active: readFocus, snap: () => boards.snap, openedChat, knownWs, cockpitView, broadcast, background, reload, inQueue, liveTerminal, sig, asks,
+    opts, active: readFocus, snap: () => boards.snap, openedChat, knownWs, broadcast, background, reload, inQueue, liveTerminal, sig, asks,
+    opView: (root, at) => at === null ? cockpitView(root, true) : panelView(root, at),
     stale: () => !!boards.refreshing || Date.now() - boards.snap.at > REFRESH_GAP_MS,
     refresh: refreshOrca,
   })
@@ -352,9 +362,13 @@ export function createServer(opts: Options) {
       }
       if (url.pathname === '/events') {
         if (!tokenOk(url.searchParams.get('token'), at)) return json(403, { error: 'トークンが違います' })
-        if (at !== null && !knownPath(at)) {
-          if (boards.refreshing) await boards.refreshing
-          if (!knownPath(at)) await refreshOrca()
+        if (at !== null) {
+          if (!knownPath(at)) {
+            if (boards.refreshing) await boards.refreshing
+            if (!knownPath(at)) await refreshOrca()
+          }
+          const initial = boards.initialLoad(at)
+          if (initial) await initial
           if (stopped || res.destroyed) return void res.end()
         }
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
@@ -412,7 +426,13 @@ export function createServer(opts: Options) {
           b.at = at
         }
       } else delete b.at
-      return json(200, await api[name]!(b))
+      const result = await api[name]!(b, at)
+      json(200, result)
+      if (name === 'op') {
+        // 操作の返事で画面が案件を置き換える。返事を待つ間に配信済みでも最新の状態をもう一度送る。
+        for (const [client, target] of clients) if (target === at) lastSent.delete(client)
+        broadcast()
+      }
     } catch (e) {
       const err = e as Error & { code?: string; status?: number }
       const status = err instanceof HttpError ? err.status : err.code === 'conflict' ? 409 : err.code === 'invalid_params' ? 400 : err instanceof SyntaxError ? 400 : 500

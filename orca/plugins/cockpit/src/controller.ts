@@ -160,7 +160,12 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
   }
 
   function replace(v: CockpitView): void {
-    c.feed = { ...c.feed, views: c.feed.views.map((x) => (x.root === v.root ? v : x)) }
+    // 操作の返事より先に、その操作以降の配信が届いたら画面を巻き戻さない。
+    const op = v.log.ops.at(-1)?.op_id
+    c.feed = { ...c.feed, views: c.feed.views.map(x => {
+      if (x.root !== v.root || (op !== undefined && (x.log.ops.at(-1)?.op_id ?? 0) >= op)) return x
+      return v
+    }) }
     draw()
   }
 

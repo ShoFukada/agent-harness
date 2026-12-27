@@ -30,7 +30,7 @@ export type ApiCtx = {
   openedChat: (handle: string) => void
   liveTerminal: (t: string | null | undefined) => t is string
   knownWs: (root: unknown) => Ws
-  cockpitView: (root: string | undefined, slim?: boolean) => Promise<CockpitView>
+  opView: (root: string, at: string | null) => Promise<CockpitView>
   broadcast: () => void
   reload: (ws: Ws) => Promise<void>
   inQueue: <T>(root: string, fn: () => Promise<T>) => Promise<T>
@@ -38,10 +38,10 @@ export type ApiCtx = {
   asks: ReturnType<typeof askTabs<Ws>>
 }
 
-export type Api = Record<string, (b: Record<string, unknown>) => Promise<unknown>>
+export type Api = Record<string, (b: Record<string, unknown>, at?: string | null) => Promise<unknown>>
 
 export function createApi(ctx: ApiCtx): Api {
-  const { opts, sig, asks, knownWs, broadcast, cockpitView, background, inQueue, reload, liveTerminal } = ctx
+  const { opts, sig, asks, knownWs, broadcast, opView, background, inQueue, reload, liveTerminal } = ctx
   const { orca } = opts
   const answer = answers({
     ...ctx, orca, from: (root) => mailboxOf(orca as MailOrca, opts.dir, root),
@@ -125,13 +125,13 @@ export function createApi(ctx: ApiCtx): Api {
 
   return {
     answer,
-    async op(b) {
+    async op(b, at = null) {
       const ws = knownWs(b.root)
       const log = await recordOp(ws, b)
       broadcast()
       await sig.auto(ws)
       // 応答のログはこの追記の直後のものにする（末尾がこの操作。待つあいだに別の画面が追記しても、画面が取り消す番号を取り違えない）。
-      return { view: { ...(await cockpitView(ws.root, true)), log } }
+      return { view: { ...(await opView(ws.root, at)), log } }
     },
     /** 担当と話す。担当の端末かチャットのワークスペースを Orca で前に出し、開けたらカードに話し中の印を付ける（私の番に残す）。 */
     async talk(b): Promise<TalkResult> {

@@ -585,6 +585,19 @@ test('畳みの開け閉めを覚え、直しを頼んだ欄の開け閉めは�
   assert.equal(s.ui.open['todo-fixing'], true)
 })
 
+test('操作の返事が後から届いても、別の画面の操作まで届いた固定ページを巻き戻さない', async () => {
+  const s = setup([view()], { panel: true })
+  s.click('[data-act="repeat"]')
+  const latest = view()
+  latest.here = []
+  latest.worktreeName = '子の作業場所'
+  latest.log.ops.push({ op_id: 102, type: 'repeat', item_id: '', item_rev: 0, at: new Date().toISOString() })
+  s.ctl.receive({ views: [latest], focused: R })
+  s.ctl.draw()
+  await s.flush()
+  assert.equal(s.$('.place')?.textContent, '子の作業場所')
+})
+
 test('記録の再読と、メインへの合図は op と notify を送って知らせる', async () => {
   const v = view()
   const s = setup([v])

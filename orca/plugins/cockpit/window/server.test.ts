@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { promises as fsp, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -115,6 +115,7 @@ async function start(rows: PsRow[], focusPath?: string, plugins?: PluginRow[], o
 
 function listen(port: number, token: string) {
   const got: WindowView[] = []
+  const ping = Promise.withResolvers<void>()
   let buf = ''
   const req = http.get({ host: '127.0.0.1', port, path: `/events?token=${token}` }, (res) => {
     res.setEncoding('utf8')
@@ -124,6 +125,7 @@ function listen(port: number, token: string) {
       while ((i = buf.indexOf('\n\n')) >= 0) {
         const line = buf.slice(0, i)
         buf = buf.slice(i + 2)
+        if (line === ': ping') ping.resolve()
         if (line.startsWith('data: ')) got.push(JSON.parse(line.slice(6)))
       }
     })
@@ -138,7 +140,7 @@ function listen(port: number, token: string) {
     }
     throw new Error(`届きませんでした: ${JSON.stringify(got.at(-1)?.boards.map((b) => b.root))}`)
   }
-  return { got, until, disconnect: () => req.destroy() }
+  return { got, until, ping: ping.promise, disconnect: () => req.destroy() }
 }
 const board = (v: WindowView, root: string) => v.boards.find((b) => b.root === root)
 
@@ -1883,6 +1885,59 @@ test('固定ページは子の案件だけを配り、前面が変わっても�
   assert.ok(stream.got.every(v => !board(v, b)))
 })
 
+test('子の固定ページで操作の返事が配信より遅れても、作業場所を保ち、返事の後に最新の状態を再配信する', async () => {
+  const { a, child, rows } = workspaces()
+  const gate = Promise.withResolvers<void>()
+  let delay = false
+  const lint = async () => {
+    if (delay) {
+      delay = false
+      await gate.promise
+    }
+    return {}
+  }
+  const { origin, port, post } = await start(rows, child, undefined, undefined, undefined, undefined, { lint })
+  const { token, query } = await pinned(origin, child)
+  const stream = listen(port, token + '&' + query.slice(1))
+  const first = await stream.until(v => !!board(v, a)?.here)
+  delay = true
+  const reply = post('op' + query, { root: a, item_id: 'r5', item_rev: 1, type: 'accept' }, { 'x-cockpit-token': token })
+  const sent = await stream.until(v => board(v, a)?.log.ops.length === 1).finally(() => gate.resolve())
+  const result = await reply
+  assert.equal(result.status, 200)
+  assert.equal(result.body.view.worktreeName, path.basename(child))
+  assert.deepEqual(result.body.view.here, board(first, a)!.here)
+  const again = await stream.until(v => stream.got.indexOf(v) > stream.got.indexOf(sent))
+  assert.deepEqual(again, sent)
+})
+
+test('初回 sync 中に子の固定ページを開いても、親の帳簿を読む前に missing を送らない', { timeout: 20_000 }, async t => {
+  const { a, child, rows } = workspaces()
+  const { origin, port } = await start(rows, child)
+  const { token, query, read } = await pinned(origin, child)
+  const started = Promise.withResolvers<void>()
+  const gate = Promise.withResolvers<void>()
+  const file = realpathSync(path.join(a, '.orca/cockpit.json'))
+  const readFile = fsp.readFile
+  t.mock.method(fsp, 'readFile', async (...args: Parameters<typeof readFile>) => {
+    if (args[0] === file) {
+      started.resolve()
+      await gate.promise
+    }
+    return readFile(...args)
+  })
+  t.after(() => gate.resolve())
+  const first = read()
+  await started.promise
+  const second = listen(port, token + '&' + query.slice(1))
+  await new Promise(resolve => setTimeout(resolve, 100))
+  gate.resolve()
+  await first
+  assert.equal((await second.until(() => true)).boards[0]?.root, a)
+  assert.equal(second.got[0]?.boards[0]?.state, 'ok')
+  assert.equal(second.got[0]?.boards[0]?.worktreeName, path.basename(child))
+})
+
 test('未知の作業場所の固定ページは理由だけを返し、案件を操作できない', async () => {
   const { a, rows } = workspaces()
   const { port, origin, post } = await start(rows, a)
@@ -2120,6 +2175,15 @@ async function arrangedServer(t: TestContext) {
   }
   return { ...srv, rows, a, b, c, state, methods, stream, tick }
 }
+
+test('表示が変わらないポーリングでも SSE コメントだけは送る', { timeout: 5000 }, async t => {
+  const { c, stream, tick } = await arrangedServer(t)
+  const panel = await stream(c)
+  await tick(60_000)
+  await panel.ping
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(panel.got.length, 1)
+})
 
 test('再1 別アプリの背後の2窓へ配信し、配置は書き換えない', async t => {
   const { a, b, stream, tick, methods } = await arrangedServer(t)

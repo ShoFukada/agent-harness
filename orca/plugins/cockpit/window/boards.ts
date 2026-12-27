@@ -68,6 +68,14 @@ export function createBoards(opts: {
     return resolveWorkspace(p, rows, roots, mapping)?.root ?? p
   }
 
+  // sync 直後は emptyFiles のため followRoot では親の案件をまだ引けない。
+  function initialLoad(at: string) {
+    const roots = new Set([...wss.values()].filter(ws => !ws.told || !ws.files.missing).map(ws => ws.root))
+    const root = resolveWorkspace(at, snap.ps, roots, mapping)?.root
+    const ws = root && wss.get(root)
+    return ws && !ws.told ? ws.loading : undefined
+  }
+
   function autoFacts(c: Cockpit | undefined): AutomationFact[] | undefined {
     const ids = [...new Set((c?.streams ?? []).flatMap((s) => (s.form === 'watch' && s.watch ? [s.watch.automation] : [])))]
     const { autos } = snap
@@ -259,7 +267,7 @@ export function createBoards(opts: {
   const liveTerminal = (t: string | null | undefined): t is string => !!t && (t.startsWith(CHAT_HANDLE) ? snap.chats.has(t) : [...snap.terms.values()].includes(t))
 
   return {
-    wss, knownWs, reload, sync, syncRoots, facts, cockpitView, windowView, refreshOrca, liveTerminal, followRoot,
+    wss, knownWs, reload, sync, syncRoots, facts, cockpitView, windowView, refreshOrca, liveTerminal, followRoot, initialLoad,
     get snap() { return snap },
     get refreshing() { return refreshing },
     replacePs(ps: PsRow[]) { snap = { ...snap, ps } },
