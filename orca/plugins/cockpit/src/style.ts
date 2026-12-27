@@ -45,8 +45,7 @@ body { margin:0; }
 .ck .section-title { display:flex; justify-content:space-between; gap:8px; align-items:baseline; flex-wrap:wrap; font-size:var(--fs-l); margin:16px 0 8px; }
 .ck .section-title span { color:var(--f-cowork); font-size:var(--fs-s); }
 .ck.win .cowork-list { padding:0 16px 12px; }
-.ck .live-row { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; border-left:3px solid var(--focus); padding:8px 12px; margin-bottom:8px; background:var(--sunk); overflow-wrap:anywhere; }
-.ck .live-row.reply { border-color:var(--f-cowork); }
+.ck .live-row { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; padding:8px 12px; margin-bottom:8px; background:var(--sunk); overflow-wrap:anywhere; }
 .ck .live-head strong { color:var(--focus); }
 .ck .reply .live-head strong { color:var(--f-cowork); }
 .ck .live-line { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:baseline; gap:4px; }
@@ -72,7 +71,7 @@ body { margin:0; }
 .ck .paneswitch b { color:inherit; }
 .ck.pnl details.more summary { color:var(--focus); font-weight:400; }
 .ck .board[data-pane="queue"] .side, .ck .board[data-pane="side"] .queue { display:none; }
-.ck .jobs.here { border-left:3px solid var(--focus); padding-left:8px; }
+.ck .jobs.here { background:var(--sunk); padding:0 8px; margin:4px 0 8px; }
 .ck.pnl .body .acts { position:static; }
 
 /* 案件の列。狭い窓ではチップの横並び。 */
@@ -280,7 +279,7 @@ body { margin:0; }
 .ck .ms li { display:grid; grid-template-columns:4.5em minmax(0,1fr); gap:8px; }
 .ck .ms b { color:var(--ink); }
 .ck .jobs { display:grid; margin:0; padding:0; list-style:none; }
-.ck .job { display:grid; grid-template-columns:12px minmax(0,1fr); gap:0 8px; padding:7px 0; border-top:1px solid var(--rule2); font-size:var(--fs-s); }
+.ck .job { display:grid; grid-template-columns:minmax(0,1fr); overflow-wrap:anywhere; padding:8px 0; border-top:1px solid var(--rule2); font-size:var(--fs-s); }
 .ck .issues { display:inline-flex; flex-wrap:wrap; gap:4px; max-width:100%; vertical-align:middle; }
 .ck button.issue { max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:var(--fs-xs); font-weight:600; line-height:1.6; padding:0 4px; border:1px solid var(--rule); border-radius:4px; color:var(--focus); background:var(--sunk); }
 .ck button.issue:hover { text-decoration:underline; }
@@ -291,14 +290,11 @@ body { margin:0; }
 .ck.win .sh > .issues, .ck.win .task > .issues { grid-column:1 / -1; }
 .ck.win .task > .issues { margin-left:12px; }
 .ck .job .t { font-weight:600; color:var(--ink); }
-.ck .job .st { grid-column:2; font-size:var(--fs-xs); font-weight:600; }
-.ck .job .nx { grid-column:2; color:var(--ink2); font-size:var(--fs-xs); }
+.ck .job .st, .ck .job .nx { color:var(--ink2); font-size:var(--fs-xs); }
+.ck .job .st { font-weight:600; }
 .ck .nw { white-space:nowrap; }
-.ck .job.mine .st { color:var(--k-decide); } .ck .job.stopped .st { color:var(--k-stuck); } .ck .job.working .st { color:var(--ok); }
-.ck .job.customer .st { color:var(--k-send); } .ck .job.idle .st, .ck .job.done .st { color:var(--ink3); }
-.ck .js { grid-row:1 / span 3; width:10px; height:10px; margin-top:5px; border-radius:50%; border:2px solid currentColor; }
-.ck .job.mine .js { color:var(--k-decide); background:currentColor; } .ck .job.stopped .js { color:var(--k-stuck); border-radius:2px; background:currentColor; }
-.ck .job.working .js { color:var(--ok); } .ck .job.customer .js { color:var(--k-send); border-style:dashed; } .ck .job.idle .js, .ck .job.done .js { color:var(--ink3); }
+.ck .side .job-title { margin:12px 0 0; padding:4px 8px; background:var(--sunk); color:var(--ink); font-weight:700; }
+.ck .job:first-child { border-top:0; }
 .ck .mini { display:grid; margin:0; padding:0; list-style:none; }
 .ck .mini li { border-top:1px solid var(--rule2); }
 .ck .mini li:first-child { border-top:0; }
@@ -324,7 +320,7 @@ body { margin:0; }
 .ck .calm.warn b { color:var(--k-permit); }
 .ck .notes { grid-column:1 / -1; display:grid; gap:4px; margin-bottom:12px; }
 .ck .notes div { background:var(--surface); border:1px solid var(--rule); border-radius:6px; padding:8px 8px; font-size:var(--fs-s); color:var(--ink2); }
-.ck .notes.warn { background:var(--surface); border:1px solid var(--rule); border-left:3px solid var(--k-permit); border-radius:6px; padding:8px 12px; gap:4px; font-size:var(--fs-s); }
+.ck .notes.warn { background:var(--surface); border:1px solid var(--rule); border-radius:6px; padding:8px 12px; gap:4px; font-size:var(--fs-s); }
 .ck .notes.warn > b { color:var(--k-permit); }
 .ck .notes.warn div { background:none; border:0; padding:0; }
 /* 切り替えのタブと同じ段に並ぶので、枠を付けずタブと見分ける（押せることは下線で示す。初見 2 巡目の追加）。 */
@@ -555,7 +551,7 @@ body { margin:0; }
 .ck.win .ask > details.cont { border-top:1px solid var(--rule2); padding-top:10px; }
 .ck.win .ask .tag { margin-left:8px; }
 .ck.win .askst { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; padding:8px 12px; background:var(--sunk); }
-.ck.win .askst.bad { border-left:3px solid var(--hot); } .ck.win .askst.bad b { color:var(--hot); }
+.ck.win .askst.bad b { color:var(--hot); }
 .ck.win .askst .mut { font-size:var(--fs-xs); }
 .ck.win .spin { width:12px; height:12px; border:2px solid var(--rule); border-top-color:var(--focus); border-radius:50%; animation:cockpit-spin 0.9s linear infinite; }
 @keyframes cockpit-spin { to { transform:rotate(360deg); } }

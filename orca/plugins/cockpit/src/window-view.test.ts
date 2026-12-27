@@ -86,7 +86,7 @@ test('全体の仕事の行（追加 42）: 題は切らずに 1 行目に出し
   const box = h.slice(h.indexOf(`data-toggle="s:${s.id}"`))
   const head = box.slice(0, box.indexOf('</div>'))
   assert.match(head, new RegExp(`<span class="nm">${s.title}</span></button>`))
-  assert.match(text(head), /状況 スマホで、カードの詳細に要る情報が出ているかを使いながら確かめる（r67 の3）を待つ/)
+  assert.match(text(head), /状況 出来事待ち・スマホで、カードの詳細に要る情報が出ているかを使いながら確かめる（r67 の3）を待つ/)
   // 協議の相手（ownerOf の 1 人目）が仕事と同じ名前でも、担当が 2 人以上なら全部出す（Codex）。
   assert.match(text(head), new RegExp(`担当: ${s.title}・Botの組み直し・任せる｜決まりの一本化`))
   assert.doesNotMatch(head, /済んだ担当/)
@@ -361,7 +361,7 @@ test('Codex v3 3: タスクが全部済でもカードが残る仕事は「タ�
   // 全体のタブの仕事の行は、右を工程の 5 語にそろえ、済んだことは状況の行で言う（追加 38）。
   assert.match(text(box.slice(0, box.indexOf('data-talkstream'))), /定例と議事録 全工程 完了 状況 完了/)
   const mine = page(aoba(), { tab: 'whole' })
-  assert.match(text(mine.slice(mine.indexOf('定例と議事録'), mine.indexOf('</div>', mine.indexOf('定例と議事録')))), /状況 要対応 1 件 ・タスクはすべて完了/)
+  assert.match(text(mine.slice(mine.indexOf('定例と議事録'), mine.indexOf('</div>', mine.indexOf('定例と議事録')))), /状況 私の番 1 件 ・タスクはすべて完了/)
 })
 
 test('Codex v3 4・5: 属性の値の中の > でタグを切らず、コピーのあとの知らせは今の「送った」ボタンの名前を案内する', () => {
@@ -673,7 +673,7 @@ test('パネルと窓で返事待ちと作業中を同じ行に出し、私の�
   const tabN = (h: string) => Number(/data-tab="todo"[^>]*>要対応<span class="n[^"]*">(\d+)</.exec(h)![1])
   assert.match(asked, /data-act="focus"[^>]*>担当のチャットを開く</)
   const whole = text(page(m('done'), { tab: 'whole', open: { 's:s2': true } }))
-  assert.match(whole, /AWS 構成案 [^状]*状況 返事待ち（あなた）/)
+  assert.match(whole, /AWS 構成案 [^状]*状況 私の番・返事待ち（あなた）/)
   assert.match(whole, /返事待ち（あなた） 構成案の図と本文/)
   const calm = page(m('working'), { sel: '/ws/aoba##cowork:s2' })
   assert.match(text(calm), /一緒に進めている仕事 1 .*作業中/)

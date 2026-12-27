@@ -52,8 +52,30 @@ test('案件で絞ると、その案件の票だけになり、右に案件の�
   assert.ok(!h.includes('class="ws"'))
   assert.ok(!h.includes('data-strip="/ws/konan'))
   assert.match(t, /あと 2 日 定例/)
-  assert.match(t, /配車画面の改修 私待ち 1 件/)
+  assert.match(t, /私の番 配車画面の改修 1 件/)
   assert.match(t, /外部 API の繋ぎ込み 田中さんの返事待ち/)
+})
+
+test('案件の今は状態ごとに見出しを一度だけ出し、行には件数・返事・待つ対象を残す', () => {
+  const m = model({ panel: true }, [views()[0]!])
+  const b = m.boards[0]!
+  b.d.jobs = [
+    { id: 'a', title: '案', state: 'mine', label: '返事待ち（あなた）・私待ち 2 件', mine: 2, reply: true, since: '2026-11-18' },
+    { id: 'b', title: '確認', state: 'stopped', label: '止まっている', mine: 0 },
+    { id: 'c', title: '図', state: 'working', label: '作業中', mine: 0, owner: { title: '図', how: 'chat', state: 'working' } },
+    { id: 'd', title: '表', state: 'working', label: '作業中', mine: 0 },
+    { id: 'e', title: '見積', state: 'customer', label: '田中さんの返事待ち', mine: 0 },
+    { id: 'f', title: '受付', state: 'outside', label: '相談が届くことを待つ', mine: 0 },
+    { id: 'g', title: '手順', state: 'idle', label: '未着手', mine: 0 }
+  ]
+  const pane = () => html(m).split('aria-label="案件の今"')[1]!.split('</section>')[0]!
+  const h = pane()
+  assert.doesNotMatch(h, /class="js"|私待ち|止まっている/)
+  assert.deepEqual([...h.matchAll(/<h3[^>]*>(.*?)<\/h3>/g)].map(x => x[1]), ['私の番', '停止中', '作業中', '顧客待ち', '出来事待ち', '未着手'])
+  assert.match(text(h), /私の番 案 返事待ち（あなた）・2 件（.*18.*から） 停止中 確認 作業中 図 表 顧客待ち 見積 田中さんの返事待ち 出来事待ち 受付 相談が届くことを待つ 未着手 手順 $/)
+  b.v.here = ['f']
+  assert.match(text(pane()), /この作業場所の仕事 受付 出来事待ち・相談が届くことを待つ/)
+  assert.doesNotMatch(pane(), /<h3[^>]*>出来事待ち/)
 })
 
 test('決める: 何のため → これは何か → なぜ今 → 選択肢 → 返事が無いとき → 決めるための情報の残り → 話す相手。おすすめを選んだ状態で開き「おすすめで決める」、選び直すと「この案で決める」', () => {
@@ -248,7 +270,7 @@ test('子では案件の見出しとこの場所の仕事が私の番より前�
   const v = { ...views()[0]!, here: ['s2'] }
   const panel = model({ panel: true }, [v])
   const h = html(panel)
-  assert.match(text(h), /青葉物流 配車アプリ 記録の再読を依頼 AWS 構成案・担当/)
+  assert.match(text(h), /青葉物流 配車アプリ 記録の再読を依頼 AWS 構成案・私の番/)
   assert.ok(h.indexOf('AWS 構成案') < h.indexOf('class="queue"'))
   assert.ok(h.indexOf('AWS 構成案') < h.indexOf('配車画面の改修'))
   assert.equal(h.match(/class="t">AWS 構成案<\/span>/g)?.length, 1)

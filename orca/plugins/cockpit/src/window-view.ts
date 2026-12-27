@@ -2,7 +2,7 @@ import { actionVerb, COWORK_ID, STAGES, stageOf, FORMS, FORM_LABEL, KIND_LABEL, 
 import { fmtDate, nearDate, tokyoDay, upcomingMilestones } from './dates.ts'
 import { REPLY_LABEL, STOP_LABEL, byUrgency, countedRow, statusFallback, routeProblem, type IdleTask, type JobState, type JobView, type Row, type TaskView } from './state.ts'
 import {
-  fromHref, issueBadges, actsHtml, draftText, coworkHtml, cardContent, excerptHtml, standbyHtml, points, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
+  fromHref, jobStatus, issueBadges, actsHtml, draftText, coworkHtml, cardContent, excerptHtml, standbyHtml, points, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
   type Board, type Model, type Theme, type Ui, type VRow
 } from './view.ts'
 import { markdown } from './markdown.ts'
@@ -413,7 +413,6 @@ function taskRow(t: TaskView, todo: Map<string, VRow[]>, cur: string | undefined
     <span class="wk">${chips}</span></div>`
 }
 
-const PILL: Record<JobState, string> = { mine: '要対応', stopped: '停止中', working: '作業中', customer: '顧客待ち', outside: '出来事待ち', idle: '未着手', done: '完了' }
 /** 仕事の状態の見た目。人でない外の待ちは、色は顧客待ちと同じ（待ちの色）にし、語だけ分ける（見た目の値は style.ts が持つ）。 */
 export const jobClass = (s: JobState) => (s === 'outside' ? 'customer' : s)
 
@@ -423,7 +422,7 @@ function streamFacts(b: Board, j: JobView, todo: Map<string, VRow[]>): { status:
   // 要対応に停止で出ている worker は作業中に数えない（Neon 初見 2 巡目）。
   const halted = ts.filter((t) => t.why === 'working' && stateOf(t, todo.get(t.task.id) ?? []) === 'stop').length
   const working = ts.filter((t) => t.why === 'working').length - halted
-  const label = j.state === 'mine' ? [j.reply && REPLY_LABEL, j.mine && `要対応 ${j.mine} 件`].filter(Boolean).join('・') : j.state === 'customer' || j.state === 'outside' ? j.label : PILL[j.state]
+  const label = jobStatus(j)
   const idle = b.d.idle.filter((x) => ts.some((t) => t.task.id === x.task))
   const [late, due] = [idle.filter((x) => !x.check).length, idle.filter((x) => x.check).length]
   // タスクが全部済んだ仕事は、右を「全工程 完了」にし、要対応などの状態は状況の行に出す（右の欄に工程と状態の文が混ざっていた。初見）。
