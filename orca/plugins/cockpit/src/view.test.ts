@@ -569,3 +569,14 @@ test('通常の票だけのパネルでは今の線と空の共同作業欄を�
   assert.match(h, /class="lane none"/)
   assert.doesNotMatch(h, /now-line|cowork-list/)
 })
+
+test('止まっている票だけなら末尾に今の線を出さず、期限なしの票が続けば間に出す', () => {
+  const m = model({ panel: true })
+  const queues = m.boards.map(b => b.d.queue)
+  for (const b of m.boards) b.d.queue = b.d.queue.filter(r => r.card.kind === 'stuck')
+  const urgent = html(m)
+  assert.match(urgent, /class="lane stuck"/)
+  assert.doesNotMatch(urgent, /now-line/)
+  m.boards.forEach((b, i) => b.d.queue.push(...queues[i]!.filter(r => r.card.kind !== 'stuck' && !r.card.due)))
+  assert.match(html(m), /class="lane stuck"[\s\S]*class="now-line"[\s\S]*class="lane none"/)
+})

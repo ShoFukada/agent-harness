@@ -766,11 +766,12 @@ function queueHtml(rows: VRow[], now: number, ui: Ui, svg: (raw: string) => stri
     const b = bucketOf(r.card.due, now, r.card.kind)
     lanes.set(b, [...(lanes.get(b) ?? []), r])
   }
-  const order: Bucket[] = ['stuck', 'over', 'today', 'tomorrow', 'week', 'later', 'none']
+  const upcoming: Bucket[] = ['today', 'tomorrow', 'week', 'later', 'none']
+  const order: Bucket[] = ['stuck', 'over', ...upcoming]
   const out: string[] = []
   for (const b of order) {
     const list = lanes.get(b)
-    if (b === 'today' && out.length) {
+    if (b === 'today' && out.length && upcoming.some(key => lanes.has(key))) {
       out.push(`<div class="now-line" aria-hidden="true"><span>今 ${hhmm(now)}</span><i></i></div>`)
     }
     if (!list) continue
