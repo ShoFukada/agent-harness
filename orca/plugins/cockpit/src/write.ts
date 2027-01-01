@@ -879,35 +879,40 @@ function linkTarget(field: string, value: string): boolean {
   if (controlChar.test(value) || value.trim() !== value) return false
   if (field === 'from.href' && value.startsWith(CHAT_HANDLE))
     return /^[\w-]+$/.test(value.slice(CHAT_HANDLE.length))
-  if (field === 'draft.href' && /^mailto:/i.test(value))
-    return /^mailto:[^\s@:/?#]+@(?:[\w-]+\.)+[a-z0-9-]+(?:\?\S*)?$/i.test(value)
+  if (field === 'draft.href' && /^mailto:/i.test(value)) {
+    const recipients = value.slice('mailto:'.length).split('?', 1)[0]!
+    return !/\s/.test(value) && recipients.split(',').every((address) => /^[^@:/#]+@(?:[\w-]+\.)+[a-z0-9-]+$/i.test(address))
+  }
   if (/^https?:\/\//i.test(value)) {
     const url = URL.parse(value)
     return !!url && !/\s/.test(value) && !url.username && !url.password
   }
+  if (/https?:\/\//i.test(value)) return false
   // file URL は開くときと同じく復号してから、末尾のファイル名を見る。
   let file: string
   if (value.startsWith('file://')) {
     try { file = fileURLToPath(value) } catch { return false }
   } else {
-    if (/^[a-z][\w+.-]*:/i.test(value)) return false
-    file = value.split(/[?#]/, 1)[0]!
+    if (/^[a-z][\w+.-]*:(?!\d+$)/i.test(value)) return false
+    file = value
   }
   file = file.replace(/:\d+$/, '')
   if (file.length > 1024 || file.includes('。') || controlChar.test(file)) return false
-  const slash = file.lastIndexOf('/')
-  const base = file.slice(slash + 1)
-  return /^.+\.[a-z0-9_-]+$/i.test(base) || (slash >= 0 && /^[\w.-]+$/.test(base))
+  const base = file.slice(file.lastIndexOf('/') + 1)
+  if (/^.+\.(?:[a-z][a-z0-9_-]*|7z)$/i.test(base)) return true
+  // 拡張子が無いときは「配色/hover」のような説明を避けるため、ディレクトリ名も見る。
+  return !!base && file.includes('/') && /^(?:~\/)?[\w.@+/-]+$/.test(file)
 }
 
 function linkErrors(card: Card, prev: Card | undefined): string[] {
   const errors: string[] = []
   function check(field: string, value?: string, old?: string) {
-    if (!value?.trim() || value === old || linkTarget(field, value)) return
+    if (value === undefined || value === old || (value === '' && !field.startsWith('links['))) return
+    if (typeof value === 'string' && linkTarget(field, value)) return
     const hint = field === 'diff'
       ? '差分ページの URL（PR・compare）か差分ファイルのパスを書く（変更の説明は purpose・look_for・evidence に書く）'
       : '開く先の URL（http・https・file）かファイルのパスを書く'
-    const preview = value.replace(/^https?:\/\/[^/]*@/i, '…@').replace(/\s+/g, ' ')
+    const preview = String(value).replace(/^https?:\/\/[^/]*@/i, '…@').replace(/\s+/g, ' ')
     errors.push(`カード ${card.id}: ${field} は${hint}。入力「${clip(preview)}」`)
   }
   check('diff', card.diff, prev?.diff)

@@ -50,13 +50,17 @@ test('差分ページとローカルファイルを通し、説明文と壊れ�
   const write = (patch: Partial<Card>) => applyChange(c, { cards: [{ ...revised(c), ...patch }] }).errors
   for (const diff of ['https://github.com/org/repo/compare/a...b', 'https://github.com/org/repo/pull/42',
     'http://localhost:8080', 'file:///tmp/report.html', '/tmp/report.html', '~/docs/a.md', 'docs/a.md',
-    'docs/設計（案）.md', 'docs/議事録（1月）、補足.md', 'docs/my file.md', 'file:///tmp/a b.html', './p310', 'bin/tool', '', '  ',
-    'README.md', 'docs/a.md#anchor', 'results/report.html?query', 'src/app.ts:42'])
+    'docs/設計（案）.md', 'docs/議事録（1月）、補足.md', 'docs/my file.md', 'file:///tmp/a b.html', './p310', 'bin/tool', '~/bin/tool', '',
+    'README.md', 'README.md:12', 'docs/設計#1.md', 'src/app.ts:42', 'report2.pdf', 'a.v2', 'file.7z', 'foo.c'])
     assert.deepEqual(write({ diff }), [], diff)
   for (const diff of ['追加/削除を整理', 'before/after を確認', 'hover/focus の配色を修正', ' docs/a.md', 'docs/a.md ',
+    '差分は https://github.com/org/repo/pull/42', '差分は https://example.org/a.md', '配色/hover', '表示を修正 src/ui',
+    'org/repo#42 の表示を修正', '余白を4.5px', 'ズームを1.25', 'docs/a.md#anchor', 'results/report.html?query', '  ',
     'file:///tmp/変更（済）', 'file:///tmp/a%0Ab.md', '変更を確認', 'before / after を確認', '表示。md', 'docs/変更（済）', 'docs/a.md\n次', 'docs/' + '長'.repeat(1100),
     'https://', 'https://host/a b', 'file:///tmp/a b', 'https://user:pass@host', 'ftp://host/file'])
     assert.match(write({ diff }).join(), /diff は/, diff)
+  assert.deepEqual(write({ href: '', from: { who: '担当', href: '' } }), [])
+  assert.match(write({ links: [{ label: '資料', href: '' }] }).join(), /links\[0\]\.href は/)
   const href = '変更を確認してください'
   const errors = write({ href, links: [{ label: '資料', href }], from: { who: '担当', href }, draft: { to: '担当', text: '確認', href } })
   for (const field of ['href', 'links[0].href', 'from.href', 'draft.href'])
@@ -70,7 +74,9 @@ test('チャットの宛名は from.href、メールの宛先は draft.href に�
   const write = (href: string) => applyChange(c, { cards: [{ ...revised(c), from: { who: '担当', href: chat },
     draft: { to: '担当', text: '確認', format: 'mail', href } }] }, { lint: { d21: { format: 'mail', violations: [] } } }).errors
   assert.deepEqual(write(mail), [])
-  for (const href of [chat, 'mailto:', 'mailto:user', 'mailto:u ser@example.com', 'mailto:u\nser@example.com'])
+  assert.deepEqual(write(''), [])
+  assert.deepEqual(write('mailto:a@example.com,b@example.com'), [])
+  for (const href of [chat, 'mailto:', 'mailto:a@example.com,invalid', 'mailto:,b@example.com', 'mailto:user', 'mailto:u ser@example.com', 'mailto:u\nser@example.com'])
     assert.match(write(href).join(), /draft\.href は/)
   for (const href of [chat, mail])
     assert.match(applyChange(c, { cards: [{ ...revised(c), href }] }).errors.join(), /d21: href は/)
