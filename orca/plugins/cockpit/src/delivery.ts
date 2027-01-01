@@ -3,7 +3,7 @@ import { issues } from './issues.ts'
 import { DAY } from './dates.ts'
 import { isCleanupOp, openTidyOps, type Card, type Cockpit, type UserLog } from './model.ts'
 import type { BoardSummary, CardDetail, CockpitView, Summary } from './protocol.ts'
-import { CLOSED_DAYS, derive, dueDays, requestMissing, type OrcaFacts } from './state.ts'
+import { CLOSED_DAYS, derive, requestMissing, type OrcaFacts } from './state.ts'
 import type { Ws } from '../window/boards.ts'
 
 export function summaryOf(ws: Ws, facts: OrcaFacts, now: number): BoardSummary {
@@ -12,7 +12,6 @@ export function summaryOf(ws: Ws, facts: OrcaFacts, now: number): BoardSummary {
   return {
     root: ws.root, name: cockpit?.workspace.name ?? ws.root.split('/').at(-1) ?? ws.root,
     ...(!missing && !cockpit && { unreadable: true }),
-    dueDays: d && dueDays(d.queue),
     state: missing ? 'missing' : 'ok', total: d?.total ?? 0, replies: d?.replies ?? 0, counts: d?.counts ?? {}, errors
   }
 }

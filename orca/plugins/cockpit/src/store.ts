@@ -550,9 +550,6 @@ export const lockCockpit = (root: string) => lock(path.join(root, '.orca', 'cock
 // 持っている間に orca を 2 回（terminal list・create、各 15 秒まで）呼ぶので、待ちと古いと見なすまでをそれより長くとる（生きている持ち主のロックを奪わない）。
 export const lockMailbox = (dir: string) => lock(path.join(dir, 'mailbox.json.lock'), 60_000, 45_000)
 
-// 送信先の照会と送信が済むまで、別の画面やCLIから同じメモを消させない。
-export const lockMemo = (dir: string) => lock(path.join(dir, 'memo.md.lock'), 120_000, 45_000)
-
 /**
  * パネルの worker と窓の常駐のプロセスは別のプロセスなので、同じログへの追記をロックファイルで 1 つずつにする
  * （同時に読んで同じ op_id を付け、後の rename が先の操作を消すのを防ぐ）。落ちたプロセスが残したロックは 10 秒で外す。

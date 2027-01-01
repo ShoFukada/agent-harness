@@ -1,6 +1,5 @@
 // クリック・キーボードを操作につなぐ。パネルと窓のページが共有し、送り先（Transport）だけが違う。
 // ここは画面の組み立てとイベントの結線だけを持ち、操作の中身は controller-*.ts に分ける。
-import { memoControls } from './controller-memo.ts'
 import { acts } from './controller-acts.ts'
 import { asks } from './controller-asks.ts'
 import type { Ctx, Feed, Transport } from './controller-ctx.ts'
@@ -96,7 +95,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       .filter((v) => v.root && !v.cockpit && v.state === 'ok')
       .map((v) => ({ name: v.root!.split('/').pop() ?? v.root!, path: v.root!, why: v.errors[0] ?? '操縦席が読めません' }))
     // 窓は 1 案件だけを描き、操縦席の無いワークスペースは並べない（R39）。読めない操縦席だけ理由つきで出す。
-    const m: Model = { memos: feed.memos, reading: feed.reading, boards, summaries: feed.summaries, allTotal: feed.allTotal, focused: feed.focused ?? feed.views[0]?.root, unseen: win ? unreadable : [...(feed.unseen ?? []), ...unreadable], live: feed.live, errors: feed.errors ?? [], panel: opts.panel, orcaZoom: feed.orcaZoom }
+    const m: Model = { reading: feed.reading, boards, summaries: feed.summaries, allTotal: feed.allTotal, focused: feed.focused ?? feed.views[0]?.root, unseen: win ? unreadable : [...(feed.unseen ?? []), ...unreadable], live: feed.live, errors: feed.errors ?? [], panel: opts.panel, orcaZoom: feed.orcaZoom }
     if (win) {
       const b = boardOf(m, ui.filter)
       c.shownRoot = b?.root
@@ -142,8 +141,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       const now = Date.now()
       if (ui.toast && ui.toast.until <= now) ui.toast = undefined
       ui.undos = ui.undos.filter((u) => u.until > now)
-      ui.memoUndos = ui.memoUndos?.filter(u => u.until > now)
-      if ((!ui.toast || ui.toast.until === Infinity) && !ui.undos.length && !ui.memoUndos?.length) clearInterval(toastTimer)
+      if ((!ui.toast || ui.toast.until === Infinity) && !ui.undos.length) clearInterval(toastTimer)
       draw()
     }, 1000)
     draw()
@@ -171,7 +169,6 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
     draw()
   }
 
-  const onMemo = memoControls(c)
   function closeMenu() {
     const menu = app.querySelector<HTMLDetailsElement>('.more-menu[open]')
     if (!menu) return
@@ -193,17 +190,13 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
   }
 
   app.addEventListener('click', (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-memo],[data-sel],[data-filter],button[data-pane],[data-pick],[data-act],[data-url],[data-file],button[data-theme],[data-tab],[data-toggle],[data-task],[data-jump],[data-dsel],[data-term],[data-talkstream],[data-ask],[data-side],[data-orca],[data-watch],[data-thread],[data-askall],[data-stream],[data-tidy]')
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-sel],[data-filter],button[data-pane],[data-pick],[data-act],[data-url],[data-file],button[data-theme],[data-tab],[data-toggle],[data-task],[data-jump],[data-dsel],[data-term],[data-talkstream],[data-ask],[data-side],[data-orca],[data-watch],[data-thread],[data-askall],[data-stream],[data-tidy]')
     if (!el || !app.contains(el)) return
     dismissKeptToast()
-    if (el.dataset.memo) {
-      if (el.dataset.memo === 'done') e.preventDefault()
-      return onMemo(el)
-    }
     if (win && onWindow(c, el, { ask: ask.onAsk, tidy: tid.onTidy })) return
     if (el.dataset.sel !== undefined) return select(c, el.dataset.sel)
     if (el.dataset.pane !== undefined) {
-      ui.pane = el.dataset.pane as Ui['pane']
+      ui.pane = el.dataset.pane === 'side' ? 'side' : 'queue'
       return draw()
     }
     if (el.dataset.filter !== undefined) {
@@ -278,7 +271,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       ;(document.activeElement as HTMLElement | null)?.blur()
       return draw()
     }
-    if (typing || (win ? ui.tab : ui.pane) === 'memo') return
+    if (typing) return
     // 片付いた・顧客待ちの票は読み返すだけ。キーで選んだり決めたりしない。
     const ck = cardKey(c)
     const cur = ck ? c.rows.get(ck) : undefined

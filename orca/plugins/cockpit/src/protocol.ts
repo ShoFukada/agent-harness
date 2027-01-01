@@ -211,7 +211,6 @@ export type Theme = 'light' | 'dark' | 'auto'
 export type WindowView = {
   orcaZoom?: number
   theme?: Theme
-  memos?: import('./memo.ts').Memo[]
   summaries?: BoardSummary[]
   /** Orca の前面のワークスペース（worker の worktree なら操縦席のある親）。 */
   focused?: string
@@ -232,7 +231,6 @@ export type BoardSummary = {
   state: CockpitView['state']
   total: number
   replies: number
-  dueDays?: string[]
   counts: Partial<Record<Card['kind'], number>>
   errors: string[]
 }

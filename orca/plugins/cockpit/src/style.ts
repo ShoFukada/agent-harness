@@ -829,36 +829,6 @@ body { margin:0; }
 /* 1366 以下では操作の帯のキーの説明を外し、「次へ」まで 1 行に収める。 */
 @media (max-width:1366px) { .ck.win .dbtn .acts .hint { display:none; } }
 
-.ck.win .wbody.memo-body { overflow:auto; display:block; padding:0 16px 72px; }
-.ck .memos { max-width:760px; margin:0 auto; width:100%; min-width:0; }
-.ck .memos button { border:0; background:none; color:var(--ink2); border-radius:5px; padding:4px 4px; font-size:var(--fs-xs); }
-.ck .memos .period { display:flex; gap:4px; padding:12px 0 4px; }
-.ck .period button[aria-pressed="true"] { color:var(--ink); background:var(--rule2); font-weight:600; }
-.ck .period span { margin-left:4px; font-weight:400; color:var(--ink3); }
-.ck .memo-total { font-size:var(--fs-xs); color:var(--ink2); }
-.ck .memos section { margin:16px 0; }
-.ck .memos h2 { font-size:var(--fs-m); margin:0 0 4px; display:flex; flex-wrap:wrap; gap:4px; align-items:center; overflow-wrap:anywhere; }
-.ck .memos h2 button, .ck .memo-send button { color:var(--focus); font-weight:500; }
-.ck .memos ul { margin:0; padding:0; }
-.ck .memo-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:4px; align-items:start; padding:4px 0; border-radius:5px; }
-.ck .memo-row:hover, .ck .memo-row:focus-within { background:var(--sunk); }
-.ck .memo-row input { margin:4px 4px; cursor:pointer; accent-color:var(--focus); }
-.ck .memos textarea, .ck .memos [data-add] { display:block; width:100%; font:inherit; color:inherit; border:0; border-radius:4px; background:none; padding:4px 4px; }
-.ck .memos textarea { field-sizing:content; resize:none; overflow-wrap:anywhere; min-height:26px; }
-.ck .memos [data-add]::placeholder { color:var(--ink3); }
-.ck .memos .overdue { color:var(--hot); background:var(--hot-bg); }
-.ck .memo-send { grid-column:2 / -1; justify-self:end; display:flex; gap:4px; }
-@container (min-width:420px) {
-  .ck .memo-row:has(.memo-send) { grid-template-columns:auto minmax(0,1fr) auto auto; }
-  .ck .memo-row:has(.memo-send) .memo-date { grid-column:4; grid-row:1; }
-  .ck .memo-send { grid-column:3; grid-row:1; }
-  .ck .memo-send button { padding-inline:4px; }
-}
-@media (hover:hover) {
-  .ck .memo-row:not(:hover):not(:focus-within) .memo-send { visibility:hidden; }
-}
-.ck .memos summary { cursor:pointer; font-size:var(--fs-xs); color:var(--ink2); }
-.ck .memos button:hover { background:var(--rule2); }
 @media (max-width:639px) and (any-pointer:coarse) {
   .ck :is(input:not([type="checkbox"]):not([type="radio"]), textarea, select) { font-size:calc(16px / var(--orca-zoom, 1)); }
 }

@@ -5,7 +5,6 @@ import type { Model, Ui, VRow } from './view.ts'
 
 export type Transport = {
   theme?(theme: Ui['theme']): Promise<void>
-  memo?(op: import('./memo.ts').MemoOp): Promise<{ undo?: string; edited?: string }>
   op(input: OpInput): Promise<{ view: CockpitView }>
   /** カードの担当を開く。cockpit.json にあるカードなら、話し中にする操作も記録する。 */
   talk(root: string, itemId: string, itemRev: number): Promise<TalkResult>
@@ -27,7 +26,7 @@ export type Transport = {
   askTab?(root: string, ask: string): Promise<OpenResult>
   answer?(input: AnswerInput): Promise<AnswerResult>
 }
-export type Feed = { orcaZoom?: number; theme?: Ui['theme']; memos?: Model['memos']; reading?: Model['reading']; summaries?: import('./protocol.ts').BoardSummary[]; views: CockpitView[]; allTotal?: number; focused?: string; unseen?: Model['unseen']; live?: number; errors?: string[] }
+export type Feed = { orcaZoom?: number; theme?: Ui['theme']; reading?: Model['reading']; summaries?: import('./protocol.ts').BoardSummary[]; views: CockpitView[]; allTotal?: number; focused?: string; unseen?: Model['unseen']; live?: number; errors?: string[] }
 
 /**
  * mount が 1 つ作り、操作のまとまりに渡す。feed・rows・order・shownRoot は描くたびに mount が差し替えるので、使うときに読む（控えて持たない）。

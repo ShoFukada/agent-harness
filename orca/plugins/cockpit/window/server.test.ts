@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, test, type TestContext } from 'node:test'
-import { ASK_SCREEN, PERMIT_SCREEN, sampleBrowser, writeSample } from '../fixtures/demo.ts'
+import { sampleBrowser, writeSample } from '../fixtures/demo.ts'
 import { FAKE_LINT, OLD_M1 } from '../fixtures/drafts.ts'
 import { sample, sampleChain } from '../fixtures/sample.ts'
 import { draftLinter } from '../src/lint.ts'
@@ -1853,7 +1853,7 @@ test('窓の配信と操作の返事は同じ案件の中身を返し、追記�
   const feed = listen(port, s.token)
   const first = await feed.until((v) => ready(v) && !!board(v, b)?.current)
   const { boards, ...summary } = first
-  assert.deepEqual(summary, { theme: 'auto', memos: [], focused: a, unseen: [{ name: '操縦席の無い案件', path: bare }], live: 3, errors: [] })
+  assert.deepEqual(summary, { theme: 'auto', focused: a, unseen: [{ name: '操縦席の無い案件', path: bare }], live: 3, errors: [] })
   assert.deepEqual(boards.map((v) => v.root), [a, b, c])
   const prev = board(first, a)!
   const op = { root: a, item_id: 'r5', item_rev: 1, type: 'accept' }
@@ -2283,7 +2283,7 @@ test('三4・三5 裏の接続だけの間は見回りが作業場所の一覧�
   assert.equal(state.reads, reads + 1)
 })
 
-test('固定ページの外観とメモを全画面で共有し、外部の書き換えと再起動を反映する', async () => {
+test('固定ページの外観を全画面で共有し、再起動後も維持する', async () => {
   const { a, b, rows } = workspaces()
   const { origin, port, dir, post, s, orca } = await start(rows, a)
   const window = listen(port, s.token)
@@ -2298,135 +2298,10 @@ test('固定ページの外観とメモを全画面で共有し、外部の書�
   assert.equal((await post('theme' + page.query, { theme: 'dark' }, headers)).status, 200)
   await Promise.all([window, pane].map(x => x.until(v => v.theme === 'dark')))
   assert.deepEqual(JSON.parse(readFileSync(path.join(dir, 'ui.json'), 'utf8')), { theme: 'dark' })
-  const file = path.join(dir, 'memo.md')
-  await fsp.writeFile(file + '.tmp', '## 未分類\n- 手書き\n')
-  await fsp.rename(file + '.tmp', file)
-  await Promise.all([window, pane].map(x => x.until(v => v.memos?.[0]?.text === '手書き')))
   const other = createServer({ port: 0, orca, dir })
   servers.push(other)
   const w = listen(await other.listen(), other.token)
-  await w.until(v => v.theme === 'dark' && v.memos?.length === 1)
-})
-
-test('固定ページの送信は保存済みの行に限り、窓口の端末に届いたときだけ消す', async () => {
-  const { a, b, rows } = workspaces()
-  const { origin, post, calls, dir, orca } = await start(rows, b)
-  const { token, query, read } = await pinned(origin, b)
-  await read()
-  const send = (body: unknown) => post('memo' + query, body, { 'x-cockpit-token': token })
-  const text = '保存した本文'
-  const add = { type: 'add', project: '案件A', text }
-  assert.equal((await post('memo?at=' + encodeURIComponent(a), add, { 'x-cockpit-token': token })).status, 403)
-  assert.equal((await send(add)).status, 200)
-  const id = (await read()).memos![0]!.id
-  const op = { type: 'send', to: 'main', id }
-  assert.equal((await send({ ...op, text: '別の文' })).status, 400)
-  assert.equal((await send({ ...op, id: 'なし' })).status, 409)
-  assert.match((await send({ ...op, to: 'cowork' })).body.error, /相談役/)
-  assert.equal(calls.filter(c => c[0] === 'send').length, 0)
-  const original = orca.send
-  orca.send = async () => { throw Error('端末が閉じています') }
-  assert.match((await send(op)).body.error, /端末が閉じています/)
-  assert.match(readFileSync(path.join(dir, 'memo.md'), 'utf8'), /保存した本文/)
-  orca.send = original
-  assert.equal((await send(op)).status, 200)
-  assert.deepEqual(calls.at(-1), ['send', 'term_main', text])
-  assert.deepEqual((await read()).memos, [])
-})
-
-test('窓口と相談役のチャットを分けて送る。済んだ担当を除き題に相談を含む担当を優先する', async () => {
-  const a = workspace('chat', { '.orca/cockpit.json': cockpit('案件A', {
-    main: { session: 'chat-main', run_id: 'run_main' },
-    streams: ['s1', 's2', 's3'].map(id => ({ id, title: id, form: 'cowork' })),
-    owners: [
-      { id: 'a', title: '相談済み', stream: 's1', state: 'done', session: 'old' },
-      { id: 'b', title: '資料', stream: 's2', session: 'draft' },
-      { id: 'c', title: '常設相談役', stream: 's3', session: 'advisor' }
-    ]
-  }) })
-  const { origin, post, orca } = await start([{ worktreeId: 'a', parentWorktreeId: null, path: a, agents: [] }], a)
-  const calls: string[][] = []
-  orca.tell = async (session, text) => { calls.push([session, text]); return true }
-  const { read } = await pinned(origin, a)
-  for (const to of ['main', 'cowork']) {
-    await post('memo', { type: 'add', project: '案件A', text: to })
-    const id = (await read()).memos![0]!.id
-    assert.equal((await post('memo', { type: 'send', id, to })).status, 200)
-  }
-  assert.deepEqual(calls, [['chat-main', 'main'], ['advisor', 'cowork']])
-})
-
-test('窓口のsessionの記載がない本線では、同じ場所の相談タブと窓口を区別する', async () => {
-  const root = workspace('chat', { '.orca/cockpit.json': cockpit('案件A', { main: { run_id: 'run_main' } }) })
-  const { origin, post, orca } = await start([{ worktreeId: 'a', parentWorktreeId: null, path: root, agents: [] }], root, undefined, [
-    { kind: 'chat', worktree: root, session: 'card', title: 'カードの相談', state: 'working' },
-    { kind: 'chat', worktree: root, session: 'desk', title: '開発 窓口', state: 'done' }
-  ])
-  const calls: string[] = []
-  orca.tell = async session => { calls.push(session); return false }
-  const { read } = await pinned(origin, root)
-  await post('memo', { type: 'add', project: '案件A', text: '相談' })
-  const id = (await read()).memos![0]!.id
-  assert.equal((await post('memo', { type: 'send', id, to: 'main' })).status, 200)
-  assert.deepEqual(calls, ['desk'])
-})
-
-async function memoDestination(main: object, titles: string[] = [], state: PsAgent['state'] = 'working') {
-  const { a, rows } = workspaces()
-  rows[0]!.agents = [agent('t:main', { state })]
-  writeFileSync(path.join(a, '.orca/cockpit.json'), cockpit('案件A', {
-    main,
-    streams: [{ id: 's1', title: '相談', form: 'cowork' }],
-    owners: [{ id: 'o', stream: 's1', terminal: 'term_w1', title: '相談役' }]
-  }))
-  const { origin, post, orca, calls, dir } = await start(rows, a, undefined,
-    titles.map((title, i) => ({ title, kind: 'chat', session: 's' + i, worktree: a, state: 'working' })))
-  orca.tell = async (session, text) => { calls.push(['tell', session, text]); return false }
-  const { read } = await pinned(origin, a)
-  await post('memo', { type: 'add', project: '案件A', text: '残す本文' })
-  const id = (await read()).memos![0]!.id
-  async function refused(reason: RegExp, to = 'main') {
-    const r = await post('memo', { type: 'send', to, id })
-    assert.equal(r.status, 409)
-    assert.match(r.body.error, reason)
-    assert.match(readFileSync(path.join(dir, 'memo.md'), 'utf8'), /残す本文/)
-    assert.deepEqual(calls.filter(([op]) => op === 'tell' || op === 'send'), [])
-  }
-  return { orca, refused }
-}
-
-test('メモは確認待ちの窓口と相談役へ送らず、一覧が作業中でも端末に問いが出ていれば止める', async () => {
-  const main = { terminal: 'term_main' }
-  const reason = /送信先の端末が確認待ちで止まっています。先に確認へ答えてください/
-  const stopped = await memoDestination(main, [], 'waiting')
-  await stopped.refused(reason)
-  await stopped.refused(reason, 'cowork')
-  const { orca, refused } = await memoDestination(main)
-  for (const lines of [ASK_SCREEN, PERMIT_SCREEN]) {
-    orca.screen = async terminal => { assert.equal(terminal, 'term_main'); return lines }
-    await refused(reason)
-  }
-})
-
-test('メモは閉じた窓口の代わりに別端末やチャットを選ばず、窓口の題がない場合や複数ある場合も残す', async () => {
-  const reason = /送信先/
-  await (await memoDestination({ terminal: 'term_gone' }, ['窓口'])).refused(reason)
-  await (await memoDestination({}, ['質問'])).refused(reason)
-  await (await memoDestination({}, ['窓口', '別の窓口'])).refused(reason)
-})
-
-test('メモが届いたか不明なときは再送前の確認を促し、画面を読めないだけなら送らない', async () => {
-  const desk = await memoDestination({ terminal: 'term_main' })
-  const chat = await memoDestination({ session: 's' })
-  const reason = /届いたか確かめられません。再送する前に相手のチャットや端末を確認してください/
-  desk.orca.screen = async () => { throw Object.assign(Error('画面取得失敗'), { code: 'ETIMEDOUT' }) }
-  await desk.refused(/画面取得失敗/)
-  desk.orca.screen = async () => []
-  for (const code of ['ETIMEDOUT', 'runtime_timeout', 'operation_unknown']) {
-    desk.orca.send = chat.orca.tell = async () => { throw Object.assign(Error('不明'), { code }) }
-    await desk.refused(reason)
-    await chat.refused(reason)
-  }
+  await w.until(v => v.theme === 'dark')
 })
 
 const zoomSchema = 'CREATE TABLE profile_state_documents(domain TEXT PRIMARY KEY, payload TEXT)'

@@ -152,10 +152,6 @@ export type Derived = {
 export type StaleStatus = { basis: string[]; was?: string[] }
 
 export const countedRow = (r: Pick<Row, 'card'>) => COUNTED.includes(r.card.kind)
-export const dueDays = (queue: Row[]) => queue.flatMap(r => {
-  const time = r.card.due && countedRow(r) ? Date.parse(r.card.due) : NaN
-  return Number.isFinite(time) ? [tokyoDay(time)] : []
-})
 
 const RANK: Record<CardKind, number> = { stuck: 0, permit: 1, decide: 2, send: 3, review: 4, consult: 5, inbox: 6, talk: 7, report: 8 }
 const dueKey = (r: Row) => (r.card.kind === 'stuck' ? -Infinity : r.card.due ? dueAt(r.card.due) || Infinity : Infinity)

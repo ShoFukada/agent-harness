@@ -411,8 +411,8 @@ test('t270 パネルの5状態で見出しと切り替えを保ち、ほかの�
   const summaries = [0, 1, 2].map((total) => ({ root: '/w' + total, name: '仕事' + total, state: 'ok' as const, total, replies: 1, counts: {}, errors: [] }))
   for (const current of [v, { ...v, here: ['s2'] }, undefined, { ...v, cockpit: { ...v.cockpit!, cards: [] } }, { ...v, cockpit: undefined, errors: ['読めません'] }]) {
     const h = html(model({ panel: true, summaries, focused: v.root }, current ? [current] : []))
-    assert.match(text(h), /外観 .*私の番( [1-9]\d*)? 案件の今・待ち( [1-9]\d*)? メモ .*ほかの案件の私の番 3 .*仕事2 .*仕事1 .*私の番なし 1/)
-    assert.equal(h.match(/role="tab"/g)?.length, 3)
+    assert.match(text(h), /外観 .*私の番( [1-9]\d*)? 案件の今・待ち( [1-9]\d*)? .*ほかの案件の私の番 3 .*仕事2 .*仕事1 .*私の番なし 1/)
+    assert.equal(h.match(/role="tab"/g)?.length, 2)
     assert.doesNotMatch(h, /一緒に進めている仕事 0|>0<\/span>/)
     if (!current?.cockpit) assert.doesNotMatch(h, /class="section-title">私の番/)
   }
@@ -520,31 +520,6 @@ test('他案件の件数と返信はあるときだけ表示し、顧客と案�
   assert.equal(newUi().theme, 'auto')
   assert.match(CSS, /\.ck\.pnl \{[^}]*--fs-l:var\(--fs-m\)/)
   assert.match(CSS, /\.ck\.pnl \.section-title \{ font-size:var\(--fs-xs\)/)
-})
-
-test('東京の午前0時に繰り上げ、今日・3日以内・すべてで前面の追加欄と案件別の件数を保つ', () => {
-  const now = Date.parse('2026-12-31T15:00Z')
-  const summaries = ['甲', '乙', '丙'].map((name, i) => ({
-    name, root: '/' + i, total: i, dueDays: i ? ['2027-01-01'] : [], replies: 0, state: 'ok' as const, counts: {}, errors: []
-  }))
-  const memos = ['2026-12-31', '2027-01-01', '2027-01-04', '2027-01-05', undefined].map((due, i) => ({
-    id: String(i), text: '<本文' + i + '>', project: i ? '甲' : '未分類', due
-  }))
-  const m = model({ panel: true, summaries, focused: '/1', memos }, [])
-  const draw = (memoFilter: Ui['memoFilter'], t = now) => render(m, { ...newUi(), pane: 'memo', memoFilter }, t, svg)
-  const h = draw('today')
-  assert.match(h, /data-pane="memo" aria-selected="true">メモ <span class="count">2/)
-  assert.match(h, /今日 <span>2.*3日以内 <span>3.*すべて <span>5/)
-  assert.match(h, /今日期限2件（全体3件）/)
-  assert.match(h, /data-project="乙"[\s\S]*私の番 1[\s\S]*data-add="乙"[\s\S]*data-project="甲"[\s\S]*data-fold="memoMore"[\s\S]*data-add="丙"/)
-  assert.match(h, /data-fold="memoMore"><summary>ほかの案件/)
-  assert.match(h, /memo-date overdue/)
-  assert.equal(h.match(/窓口へ/g)?.length, 1)
-  assert.doesNotMatch(h, /<本文|本文2/)
-  assert.equal(draw('today', now - 1).match(/data-row=/g)?.length, 1)
-  assert.equal(draw('3d').match(/data-row=/g)?.length, 3)
-  assert.equal(draw('all').match(/data-row=/g)?.length, 5)
-  assert.doesNotMatch(draw('all'), /memoMore/)
 })
 
 test('Orca の倍率は等倍以外のパネルに限り、操縦席がないときは他案件から始める', () => {

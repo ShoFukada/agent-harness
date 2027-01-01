@@ -21,7 +21,6 @@ async function post<T>(url: string, body: unknown): Promise<T> {
 
 const ctl = mount({
   theme: theme => post('/api/theme', { theme }),
-  memo: op => post('/api/memo', op),
   op: (input) => post('/api/op', input),
   talk: (root, item_id, item_rev) => post('/api/talk', { root, item_id, item_rev }),
   notify: (root) => post('/api/notify', { root }),
@@ -61,7 +60,7 @@ function show(): void {
     notice.textContent = missing ? errors.join('。') : ''
     if (missing) return
   }
-  ctl.receive({ orcaZoom: last.orcaZoom, theme: last.theme, memos: last.memos, views: last.boards, summaries: last.summaries, focused: last.focused, unseen: last.unseen, live: last.live, errors })
+  ctl.receive({ orcaZoom: last.orcaZoom, theme: last.theme, views: last.boards, summaries: last.summaries, focused: last.focused, unseen: last.unseen, live: last.live, errors })
   ctl.draw()
 }
 

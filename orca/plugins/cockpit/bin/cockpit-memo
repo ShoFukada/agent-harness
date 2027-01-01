@@ -1,3 +1,0 @@
-#!/bin/sh
-here=$(cd "$(dirname "$0")" && pwd -P)
-exec node --disable-warning=ExperimentalWarning "$here/../window/memo-cli.ts" "$@"

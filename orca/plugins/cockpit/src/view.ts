@@ -1,7 +1,5 @@
 // 表示の状態から HTML を作る（DOM に触らない）。窓とパネルが同じ関数を使う。
 import { WORKSPACE_NAME_SEP, workspaceNameOk } from './names.ts'
-import { memoHtml, todayCount } from './memo-view.ts'
-import type { Memo, MemoFilter } from './memo.ts'
 import { issues } from './issues.ts'
 import { answerHtml, answerActs, answerWay } from './window-answer.ts'
 import { actionVerb, CHAT_HANDLE, isNewCard, CONTEXT_FIELDS, COUNTED, COWORK_ID, dismissable, DRAFT_FORMATS, draftFormat, FORMAT_LABEL, KIND_LABEL, OTHER, permitEffect, permitTarget, TEXT_MAX, UNDO_GRACE_MS, type Card, type CardKind, type Repo } from './model.ts'
@@ -13,7 +11,6 @@ import { JOB_LABEL, REPLY_LABEL, byUrgency, countedRow, derive, routeProblem, ty
 export type Board = { root: string; v: CockpitView; d: Derived }
 export type Model = {
   reading?: '読み込み中' | '読み込み失敗'
-  memos?: Memo[]
   boards: Board[]
   summaries?: import('./protocol.ts').BoardSummary[]
   focused?: string
@@ -48,12 +45,8 @@ export type Ui = {
   toast?: { text: string; until: number }
   /** 取り消せる操作（10 秒）。続けて決めても前の操作を猶予の間は戻せるよう、操作ごとに持つ。label は「送信済みにしました」など、to は届け先（担当・窓口）。 */
   undos: { root: string; opId: number; itemId: string; rev: number; label: string; title: string; to: string; until: number }[]
-  memoFilter?: MemoFilter
-  memoDraft?: Map<string, string>
-  memoEdits?: Map<string, Memo & { saving?: boolean }>
-  memoUndos?: { id: string; until: number }[]
-  pane?: 'queue' | 'side' | 'memo'
-  tab?: 'todo' | 'whole' | 'asks' | 'done' | 'memo'
+  pane?: 'queue' | 'side'
+  tab?: 'todo' | 'whole' | 'asks' | 'done'
   /** 窓の対応済みで開いている票（root#id）。要対応の sel と分けて持つ。 */
   doneSel?: string
   /** 窓の全体で右に詳細を出しているタスクの id。 */
@@ -898,7 +891,7 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
   const top = `<header class="top">
     <div class="project"><b>${esc(name)}</b>${moreMenu(ui, shown)}</div>
     <div class="place" title="${esc(place)}">${esc(place)}</div>
-    ${paneSwitch(ui, reading ? undefined : total, sideCount, todayCount(m, now))}
+    ${paneSwitch(ui, reading ? undefined : total, sideCount)}
   </header>`
   const notes = [...m.errors, ...shown.flatMap((b) => b.v.errors.map((e) => `${b.v.cockpit?.workspace.name ?? ''}: ${e}`))]
   const errs = notes.filter((e) => !isSoft(e))
@@ -907,7 +900,6 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
     <main class="board${m.panel ? ' panel' : ''}" data-pane="${ui.pane ?? 'queue'}">
       ${errs.length ? `<div class="errs" role="alert">${errs.map((e) => `<div>${esc(e)}</div>`).join('')}</div>` : ''}`
   const end = `</main>${toastsHtml(ui, now)}</div>`
-  if (ui.pane === 'memo') return start + memoHtml(m, ui, now) + end
   const focusBoard = m.boards.find((b) => b.root === (ui.filter ?? m.focused)) ?? (m.panel ? m.boards[0] : undefined)
   const side = [
     focusBoard ? jobsHtml(focusBoard, now, m.panel ? '' : ui.filter ? '案件の今' : 'Orca で表示中') : '',
@@ -942,10 +934,8 @@ export function toastsHtml(ui: Ui, now: number, root?: string): string {
   const more = undos.length - 1
   const cut = undo?.label.indexOf('「') ?? -1
   const [verb, opt] = undo && cut > 0 ? [undo.label.slice(0, cut), undo.label.slice(cut)] : [undo?.label ?? '', '']
-  const memo = ui.memoUndos?.filter(u => u.until > now).at(-1)
   const html = ui.toast && ui.toast.until > now
     ? `<div class="toast" role="status"><span class="tx" title="${esc(ui.toast.text)}">${esc(ui.toast.text)}</span></div>`
-    : memo ? `<div class="toast undo" role="status">メモを完了にしました<button data-memo="undo" data-id="${esc(memo.id)}">元に戻す</button></div>`
     : undo
       ? `<div class="toast undo" role="status"><span class="tm" title="${esc(`${undo.label}「${undo.title}」。${undo.to}に届けます${more ? `。前の${more}件は各カードの「この操作を元に戻す」で戻せます` : ''}`)}"><span class="tv">${esc(verb)}</span>${opt ? `<span>${esc(opt)}</span>` : ''}${undo.label === FIX_SENT ? '<span>。直ると私の番に戻るので、待たずに次の件へ進めます</span>' : `<span class="tt">「${esc(undo.title)}</span><span>」。${esc(undo.to)}に届けます</span>`}</span>${more ? `<span class="more">前の${more}件は各カードの「この操作を元に戻す」で戻せます</span>` : ''}<button type="button" data-act="undo" data-op="${undo.opId}" data-root="${esc(undo.root)}">元に戻す</button></div>`
       : ''
@@ -953,11 +943,11 @@ export function toastsHtml(ui: Ui, now: number, root?: string): string {
 }
 
 
-function paneSwitch(ui: Ui, total: number | undefined, sideCount: number, today: number): string {
+function paneSwitch(ui: Ui, total: number | undefined, sideCount: number): string {
   const tab = (pane: Ui['pane'], label: string, count?: number) =>
     `<button type="button" role="tab" data-pane="${pane}" aria-selected="${(ui.pane ?? 'queue') === pane}">${label}${count ? ` <span class="count">${count}</span>` : ''}</button>`
   return `<div class="paneswitch" role="tablist" aria-label="出すもの">
-    ${tab('queue', '私の番', total)}${tab('side', '案件の今・待ち', total === undefined ? undefined : sideCount)}${tab('memo', 'メモ', today)}</div>`
+    ${tab('queue', '私の番', total)}${tab('side', '案件の今・待ち', total === undefined ? undefined : sideCount)}</div>`
 }
 
 export function themeSwitch(ui: Ui) {
