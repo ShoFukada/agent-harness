@@ -21,7 +21,7 @@ const todoRows = (b: Board) => [...b.d.queue.filter((r) => r.card.kind !== 'inbo
 const counted = (r: Row): 0 | 1 => (r.status === 'mine' && countedRow(r) ? 1 : 0)
 /** タスクの行と詳細に出る中身。taskSig（放置の検出の印）に、題・目的・状況の文を足す。 */
 const taskMark = (t: TaskView) =>
-  `${t.task.state === 'ok' ? 1 : 0}${JSON.stringify([taskSig(t.task), t.task.title, t.task.goal ?? '', t.task.status ?? ''])}`
+  `${t.task.state === 'ok' ? 1 : 0}${JSON.stringify([taskSig(t.task), t.task.title, t.task.goal ?? '', 'status' in t.task ? t.task.status ?? '' : ''])}`
 
 export function snapOf(b: Board, at: number): Snap {
   return {

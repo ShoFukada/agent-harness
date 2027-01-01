@@ -981,3 +981,96 @@ for (const format of ['slack', 'teams'] as const) test(`${format} のコピー�
   assert.equal(s.$('.toast .tx'), null)
   assert.deepEqual(s.clip, ['確認は @佐藤 にお願いします。'])
 })
+
+test('固定パネルの外観は配信で変わり、メニューは選択、外クリック、Escで閉じる', async () => {
+  const s = setup([view()], { panel: true })
+  const choices: string[] = []
+  s.t.theme = async value => { choices.push(value) }
+  const menu = () => s.$('.more-menu') as HTMLDetailsElement
+  menu().open = true
+  s.click('button[data-theme="dark"]')
+  assert.deepEqual(choices, ['dark'])
+  assert.equal(menu().open, false)
+  s.ctl.receive({ views: [view()], theme: 'dark' })
+  s.ctl.draw()
+  assert.ok(s.$('.ck[data-theme="dark"]'))
+  menu().open = true
+  s.click('.place')
+  assert.equal(menu().open, false)
+  menu().open = true
+  s.key('Escape')
+  assert.equal(menu().open, false)
+})
+
+for (const panel of [true, false]) test((panel ? 'パネル' : '窓') + 'のメモは案件別に追加・編集・期限変更・送信・完了・取り消しができる', async () => {
+  const v = view()
+  const s = setup([v], { panel, window: !panel })
+  const project = v.cockpit!.workspace.name
+  const memos = [{ id: 'line', project, text: '本文', due: '2026-11-21' }]
+  const calls: unknown[] = []
+  s.t.memo = async op => { calls.push(op); return op.type === 'done' ? { undo: 'key' } : {} }
+  s.ctl.receive({ views: [v], memos, focused: R })
+  s.ctl.draw()
+  s.click(panel ? 'button[data-pane="memo"]' : '[data-tab="memo"]')
+  const press = (field: HTMLElement, key: string, isComposing = false) =>
+    field.dispatchEvent(new s.w.KeyboardEvent('keydown', { key, bubbles: true, isComposing }) as never)
+  for (const [period, due] of [['today', '2026-11-21'], ['3d', '2026-11-24'], ['all', undefined]]) {
+    s.click(`[data-period="${period}"]`)
+    const add = s.$('[data-add]') as HTMLInputElement
+    add.focus()
+    add.value = '追加'
+    press(add, 'Enter', true)
+    press(add, 'j')
+    s.ctl.draw()
+    assert.equal(add.value, '追加')
+    press(add, 'Enter')
+    await s.flush()
+    assert.equal(add.value, '')
+    assert.deepEqual(calls.splice(0), [{ type: 'add', project, text: '追加', due }])
+  }
+  const edit = s.$('[data-edit]') as HTMLTextAreaElement
+  edit.focus()
+  edit.value = '変更'
+  press(edit, 'Enter')
+  await s.flush()
+  assert.deepEqual(calls.pop(), { type: 'edit', id: 'line', text: '変更' })
+  s.click('[data-memo="due"]')
+  await s.flush()
+  assert.deepEqual(calls.pop(), { type: 'due', id: 'line', due: '2026-11-24' })
+  s.click('[data-memo="cowork"]')
+  await s.flush()
+  assert.deepEqual(calls.pop(), { type: 'send', id: 'line', to: 'cowork' })
+  s.click('[data-memo="done"]')
+  await s.flush()
+  assert.deepEqual(calls.pop(), { type: 'done', id: 'line' })
+  s.click('[data-memo="undo"]')
+  await s.flush()
+  assert.deepEqual(calls.pop(), { type: 'undo', id: 'key' })
+  s.click('[data-memo="done"]')
+  await s.flush()
+  mock.timers.tick(10_000)
+  assert.equal(s.$('[data-memo="undo"]'), null)
+  s.click('[data-memo="project"]')
+  assert.equal(s.$('.memos'), null)
+})
+
+test('本文の保存中に窓口へ送ると、保存後のIDだけを渡す', async () => {
+  const v = view()
+  const s = setup([v])
+  const memos = [{ id: 'old', project: v.cockpit!.workspace.name, text: '元', due: '2026-11-21' }]
+  const gate = Promise.withResolvers<{ edited: string }>()
+  const calls: unknown[] = []
+  s.t.memo = async op => { calls.push(op); return op.type === 'edit' ? gate.promise : {} }
+  s.ctl.receive({ views: [v], memos, focused: R })
+  s.ctl.draw()
+  s.click('[data-tab="memo"]')
+  const edit = s.$('[data-edit]') as HTMLTextAreaElement
+  edit.focus()
+  edit.value = '新しい文'
+  edit.blur()
+  s.click('[data-memo="main"]')
+  assert.equal(calls.length, 1)
+  gate.resolve({ edited: 'new' })
+  await s.flush()
+  assert.deepEqual(calls, [{ type: 'edit', id: 'old', text: '新しい文' }, { type: 'send', id: 'new', to: 'main' }])
+})

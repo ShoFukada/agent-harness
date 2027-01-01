@@ -1,5 +1,6 @@
 // クリック・キーボードを操作につなぐ。パネルと窓のページが共有し、送り先（Transport）だけが違う。
 // ここは画面の組み立てとイベントの結線だけを持ち、操作の中身は controller-*.ts に分ける。
+import { memoControls } from './controller-memo.ts'
 import { acts } from './controller-acts.ts'
 import { asks } from './controller-asks.ts'
 import type { Ctx, Feed, Transport } from './controller-ctx.ts'
@@ -28,9 +29,9 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
   const ui: Ui = newUi()
   const dark = matchMedia('(prefers-color-scheme: dark)')
   try {
-    ui.theme = (localStorage.getItem(THEME_KEY) as Theme | null) ?? 'light'
+    if (!t.theme) ui.theme = (localStorage.getItem(THEME_KEY) as Theme | null) ?? 'auto'
   } catch {
-    // 保存できない画面（パネルのサンドボックス）では明るい地のまま。
+    // 保存できない画面（パネルのサンドボックス）ではOrcaの外観を使う。
   }
   try {
     const side = localStorage.getItem(SIDE_KEY)
@@ -95,7 +96,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       .filter((v) => v.root && !v.cockpit && v.state === 'ok')
       .map((v) => ({ name: v.root!.split('/').pop() ?? v.root!, path: v.root!, why: v.errors[0] ?? '操縦席が読めません' }))
     // 窓は 1 案件だけを描き、操縦席の無いワークスペースは並べない（R39）。読めない操縦席だけ理由つきで出す。
-    const m: Model = { reading: feed.reading, boards, summaries: feed.summaries, allTotal: feed.allTotal, focused: feed.focused ?? feed.views[0]?.root, unseen: win ? unreadable : [...(feed.unseen ?? []), ...unreadable], live: feed.live, errors: feed.errors ?? [], panel: opts.panel }
+    const m: Model = { memos: feed.memos, reading: feed.reading, boards, summaries: feed.summaries, allTotal: feed.allTotal, focused: feed.focused ?? feed.views[0]?.root, unseen: win ? unreadable : [...(feed.unseen ?? []), ...unreadable], live: feed.live, errors: feed.errors ?? [], panel: opts.panel }
     if (win) {
       const b = boardOf(m, ui.filter)
       c.shownRoot = b?.root
@@ -141,7 +142,8 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       const now = Date.now()
       if (ui.toast && ui.toast.until <= now) ui.toast = undefined
       ui.undos = ui.undos.filter((u) => u.until > now)
-      if ((!ui.toast || ui.toast.until === Infinity) && !ui.undos.length) clearInterval(toastTimer)
+      ui.memoUndos = ui.memoUndos?.filter(u => u.until > now)
+      if ((!ui.toast || ui.toast.until === Infinity) && !ui.undos.length && !ui.memoUndos?.length) clearInterval(toastTimer)
       draw()
     }, 1000)
     draw()
@@ -169,6 +171,17 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
     draw()
   }
 
+  const onMemo = memoControls(c)
+  function closeMenu() {
+    const menu = app.querySelector<HTMLDetailsElement>('.more-menu[open]')
+    if (!menu) return false
+    menu.open = false
+    ui.open.menu = false
+    return true
+  }
+  document.addEventListener('click', e => {
+    if (!(e.target as Element).closest?.('.more-menu summary')) closeMenu()
+  }, true)
   const act = acts(c)
   const ask = asks(c)
   const tid = tidy(c)
@@ -178,13 +191,17 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
   }
 
   app.addEventListener('click', (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-sel],[data-filter],[data-pane],[data-pick],[data-act],[data-url],[data-file],[data-theme],[data-tab],[data-toggle],[data-task],[data-jump],[data-dsel],[data-term],[data-talkstream],[data-ask],[data-side],[data-orca],[data-watch],[data-thread],[data-askall],[data-stream],[data-tidy]')
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-memo],[data-sel],[data-filter],button[data-pane],[data-pick],[data-act],[data-url],[data-file],button[data-theme],[data-tab],[data-toggle],[data-task],[data-jump],[data-dsel],[data-term],[data-talkstream],[data-ask],[data-side],[data-orca],[data-watch],[data-thread],[data-askall],[data-stream],[data-tidy]')
     if (!el || !app.contains(el)) return
     dismissKeptToast()
+    if (el.dataset.memo) {
+      if (el.dataset.memo === 'done') e.preventDefault()
+      return onMemo(el)
+    }
     if (win && onWindow(c, el, { ask: ask.onAsk, tidy: tid.onTidy })) return
     if (el.dataset.sel !== undefined) return select(c, el.dataset.sel)
     if (el.dataset.pane !== undefined) {
-      ui.pane = el.dataset.pane === 'side' ? 'side' : 'queue'
+      ui.pane = el.dataset.pane as Ui['pane']
       return draw()
     }
     if (el.dataset.filter !== undefined) {
@@ -193,6 +210,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
     }
     if (el.dataset.pick !== undefined) return pick(c, el.dataset.key!, el.dataset.pick)
     if (el.dataset.theme !== undefined) {
+      if (t.theme) return void t.theme(el.dataset.theme as Theme).catch(c.fail)
       ui.theme = el.dataset.theme as Theme
       try {
         localStorage.setItem(THEME_KEY, ui.theme)
@@ -233,7 +251,8 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
   })
 
   document.addEventListener('keydown', (e) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return
+    if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return
+    if (e.key === 'Escape' && closeMenu()) return
     if (/^(Escape|Enter|j|k|t|u|[1-9])$/.test(e.key)) dismissKeptToast()
     const typing = (e.target as Element).closest?.('textarea,input')
     // ボタンやリンクの上の Enter はその操作にする（選んだあと「担当と話す」に移って Enter で決まらないように）。
@@ -251,7 +270,7 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
       ;(document.activeElement as HTMLElement | null)?.blur()
       return draw()
     }
-    if (typing) return
+    if (typing || (win ? ui.tab : ui.pane) === 'memo') return
     // 片付いた・顧客待ちの票は読み返すだけ。キーで選んだり決めたりしない。
     const ck = cardKey(c)
     const cur = ck ? c.rows.get(ck) : undefined
@@ -285,6 +304,10 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
     receive(next: Feed): void {
       // 繋がらないときの描き直しは、前の配信の同じ一覧で来る。新しい配信のときだけ印を付ける。
       if (next.views !== c.feed.views) seen.feed()
+      if (next.theme) {
+        ui.theme = next.theme
+        applyTheme()
+      }
       c.feed = next
     },
     draw,

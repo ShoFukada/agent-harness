@@ -207,7 +207,10 @@ export type ClipResult = {
 export type FocusResult = { focused: boolean; how?: string }
 
 /** 常駐のプロセスが窓のページに SSE で送る全体。 */
+export type Theme = 'light' | 'dark' | 'auto'
 export type WindowView = {
+  theme?: Theme
+  memos?: import('./memo.ts').Memo[]
   summaries?: BoardSummary[]
   /** Orca の前面のワークスペース（worker の worktree なら操縦席のある親）。 */
   focused?: string
@@ -228,6 +231,7 @@ export type BoardSummary = {
   state: CockpitView['state']
   total: number
   replies: number
+  dueDays?: string[]
   counts: Partial<Record<Card['kind'], number>>
   errors: string[]
 }

@@ -30,10 +30,15 @@ metadata:
 - メインは、そのワークスペースで深田とやり取りする窓口。まとまった作業は担当と worker に任せ、結果を取り込み、操縦席を最新に保つ
 - 窓口は帳簿全体を管理する。一緒に作る仕事の担当（相談役）は `cockpit-write` で、自分の仕事の要約とカード、そのカードの操作を反映した印だけを書く。任せる仕事・見張る仕事の担当と worker は結果や判断の依頼を窓口に送り、帳簿を書かない
 - 深田の時間と注意力は限られる。エージェントが決められることは決め、決めたことは報告で共有する。深田がするのは、判断・許可・送信前・確認の 4 種類のカードへの返答と、停止への返事と、相談だけ。会話は担当のチャットで行う（カードの中に会話の欄は無い）
-- 深田が主に使うのは左のディスプレイの窓（`cockpit-window`）。タブは「要対応」（深田が応じるカードを仕事ごとにまとめ、右に詳細を常に開く。下に件数に入らない「報告（参照のみ）」がある）・「全体」（仕事 → 工程 → タスク → worker の入れ子と、まだ済んでいない依頼）・「対応済み」の 3 つ。Orca では前面の案件の下に、ほかの案件の件数を出す
+- 深田が主に使うのは左のディスプレイの窓（`cockpit-window`）。タブは「要対応」（深田が応じるカードを仕事ごとにまとめ、右に詳細を常に開く。下に件数に入らない「報告（参照のみ）」がある）・「全体」（仕事 → 工程 → タスク → worker の入れ子と、まだ済んでいない依頼）・「やりとり」・「対応済み」・「メモ」の5つ。Orcaでは前面の案件の下に、ほかの案件の件数を出す
+
+# 深田さんのメモ
+- 窓口・相談役が`cockpit-memo`で書くのは、会話や議事録で決まった「深田さん本人がやること」と、深田さんが「残して」と頼んだメモに限る。エージェントが実行する作業は従来どおり`cockpit.json`に書く
+- `~/.config/agent-harness/orca/plugins/cockpit/bin/cockpit-memo list --project "$PWD" --filter all --json`で確認し、同じ道具で`add --project "$PWD" --due today '本文'`、`due --project "$PWD" --due 3d '行ID'`、`done --project "$PWD" '行ID'`を使う。期限は東京の日付で`today`・`3d`・`YYYY-MM-DD`・`none`から選ぶ
+- 本線と子のパスは同じ案件名にまとまる。案件をまたぐメモは`--project 未分類`を使う。深田さんが画面で直接編集する全案件共通の`memo.md`に反映される
 
 # ファイルと形の要点
-- すべてワークスペースの root の `.orca/` に置く（グローバルの gitignore で除外済みのため、顧客のリポジトリにも置いてよい）。`cockpit.json` は窓口が書き、相談役も上の範囲で書く。`cockpit/live/<仕事のid>.json` は相談役が書く。`cockpit.archive.json`・`cockpit/figures/`・`cockpit/rulings.jsonl` は窓口だけが書く。`cockpit.user.json` は画面だけ、`cockpit/utterances.jsonl`・`compactions.jsonl`・`keep.json`・`handoff.json`・`main-session.json`・`run-takeover.json` は hook と決まったコマンドだけが書く。`consult/<カード id>.md`（相談のメモ）はカードの相談のタブだけが書き、`consult/ask-<質問 id>.md`（質問と答えの控え）と `ask-<質問 id>.returns.jsonl`（質問の返しの記録）は consult --ask と hook だけが書く。一覧は references/schema.md の「ファイル」
+- 案件の帳簿はワークスペースの root の `.orca/` に置く（グローバルの gitignore で除外済みのため、顧客のリポジトリにも置いてよい）。`cockpit.json` は窓口が書き、相談役も上の範囲で書く。`cockpit/live/<仕事のid>.json` は相談役が書く。`cockpit.archive.json`・`cockpit/figures/`・`cockpit/rulings.jsonl` は窓口だけが書く。`cockpit.user.json` は画面だけ、`cockpit/utterances.jsonl`・`compactions.jsonl`・`keep.json`・`handoff.json`・`main-session.json`・`run-takeover.json` は hook と決まったコマンドだけが書く。`consult/<カード id>.md`（相談のメモ）はカードの相談のタブだけが書き、`consult/ask-<質問 id>.md`（質問と答えの控え）と `ask-<質問 id>.returns.jsonl`（質問の返しの記録）は consult --ask と hook だけが書く。一覧は references/schema.md の「ファイル」
 - `cockpit.json` は書く道具 `cockpit-write` だけで書く（使い方は references/schema.md の「書く道具」）。書く道具が型・参照・`rev`・仕分けを検査し、通らなければ書かずに理由を返す。Write・Edit で書くと hook が断る
 - 時刻（カードの `at`・`due`、依頼の `at`、作業メモの時刻）は、`date '+%Y-%m-%dT%H:%M:%S%z'` で今の時刻を取ってから書く。推測で書かない（推測した時刻は実際から何時間もずれることがある）
 - 必須の欄・工程・カードの種類とその値は references/schema.md の「cockpit.json の形」「カード」「必須の欄」に書いてあり、書く道具が保存前に検査する。`workspace.name` の形は worktree-flow skill の references/sidebar.md の案件の行に従う。ここには値を写さない

@@ -12,7 +12,9 @@ import type { clipDraft } from '../src/clip.ts'
 import type { draftLinter } from '../src/lint.ts'
 import { related, summaryOf } from '../src/delivery.ts'
 import { terminalPaths, workspaceStreams } from './orca-state.ts'
-import { recordFirstSeen, recordTaskSeen } from '../src/store.ts'
+import type { Theme } from '../src/protocol.ts'
+import { listMemos } from './memo.ts'
+import { recordFirstSeen, recordTaskSeen, writeAtomic } from '../src/store.ts'
 import { orcaCli, type Orca } from './orca-cli.ts'
 import { arranger, seatHost } from './arrange.ts'
 import { createApi } from './api.ts'
@@ -24,7 +26,7 @@ export { jobOf, stopReason, type PluginRow, type PsAgent, type PsRow } from './o
 export { slimAsks, type Ws } from './boards.ts'
 
 const PLUGIN = fileURLToPath(new URL('..', import.meta.url))
-const SERVED = new Set(['window/page.ts', 'src/controller.ts', 'src/controller-acts.ts', 'src/controller-asks.ts', 'src/controller-copy.ts', 'src/controller-ctx.ts', 'src/controller-nav.ts', 'src/controller-tidy.ts', 'src/dates.ts', 'src/issues.ts', 'src/model.ts', 'src/morph.ts', 'src/sanitize.ts', 'src/state.ts', 'src/style.ts', 'src/unreflected.ts', 'src/view.ts', 'src/window-view.ts', 'src/window-asks.ts', 'src/window-answer.ts', 'src/window-tidy.ts', 'src/window-parts.ts', 'src/markdown.ts', 'src/since.ts'])
+const SERVED = new Set(['window/page.ts', 'src/memo.ts', 'src/memo-view.ts', 'src/controller-memo.ts', 'src/names.ts', 'src/controller.ts', 'src/controller-acts.ts', 'src/controller-asks.ts', 'src/controller-copy.ts', 'src/controller-ctx.ts', 'src/controller-nav.ts', 'src/controller-tidy.ts', 'src/dates.ts', 'src/issues.ts', 'src/model.ts', 'src/morph.ts', 'src/sanitize.ts', 'src/state.ts', 'src/style.ts', 'src/unreflected.ts', 'src/view.ts', 'src/window-view.ts', 'src/window-asks.ts', 'src/window-answer.ts', 'src/window-tidy.ts', 'src/window-parts.ts', 'src/markdown.ts', 'src/since.ts'])
 /** ページが表示されている間に Orca の状態を確かめる間隔。プロセスが落ちた worker は Orca から知らせが来ないため。 */
 const POLL_MS = 60_000
 const REFRESH_GAP_MS = 5_000
@@ -175,7 +177,31 @@ export function createServer(opts: Options) {
     const worktreeName = here && (ps.find(row => row.path === at)?.displayName || path.basename(at))
     return { ...v, ...facts, here, worktreeName }
   }
+  const uiFile = path.join(opts.dir, 'ui.json')
+  let theme: Theme = 'auto'
+  let memos: Awaited<ReturnType<typeof listMemos>> = []
+  let memoError = ''
+  let revision = 0
+  async function readMemos() {
+    const current = ++revision
+    try {
+      const rows = await listMemos(opts.dir)
+      if (current !== revision) return
+      memos = rows
+      memoError = ''
+    } catch (e) {
+      if (current !== revision) return
+      memoError = 'メモを読めません。' + (e as Error).message
+    }
+    broadcast(true)
+  }
+
   async function windowView(at: string | null) {
+    const view = await boardView(at)
+    if (memoError) view.errors.push(memoError)
+    return { ...view, theme, memos }
+  }
+  async function boardView(at: string | null) {
     const errors = warning ? [warning] : []
     if (at === null) return boards.windowView(focus.path, [...alerts, ...errors])
     const { error, pluginNote } = boards.snap
@@ -191,14 +217,18 @@ export function createServer(opts: Options) {
   }
   const asks = askTabs<Ws>({ orca, dir: opts.dir, workspaces: () => wss.values(), inQueue, reload, broadcast, stopped: () => stopped })
 
-  function broadcast(): void {
+  let shareAll = false
+  function broadcast(all = false): void {
     if (!clients.size) return
+    shareAll ||= all
     clearTimeout(sendTimer)
     sendTimer = setTimeout(async () => {
+      const sendAll = shareAll
+      shareAll = false
       for (const at of new Set(clients.values())) {
-        if (!visible(at)) continue
+        if (!sendAll && !visible(at)) continue
         const data = `data: ${JSON.stringify(await windowView(at))}\n\n`
-        for (const [res, target] of clients) if (target === at && visible(at)) sendView(res, data)
+        for (const [res, target] of clients) if (target === at && (sendAll || visible(at))) sendView(res, data)
       }
     }, 30)
   }
@@ -277,6 +307,7 @@ export function createServer(opts: Options) {
     const imports = nonce && Object.fromEntries([...SERVED].map(rel => ['/' + rel, '/' + rel + query]))
     const map = nonce ? `<script type="importmap" nonce="${nonce}">${JSON.stringify({ imports })}</script>` : ''
     return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;background:#f8f8f8;color:#1f1f1f}@media(prefers-color-scheme:dark){html,body{background:#181818;color:#e6e6e6}}</style>
 <meta name="cockpit-token" content="${pageToken(at)}"><title>操縦席</title><link rel="icon" href="/favicon.ico${query}"></head><body><div id="loading" role="status" style="padding:12px;font:14px system-ui;opacity:.7">操縦席を読み込んでいます…</div>${map}<script type="module" src="/window/page.ts${query}"></script></body></html>`
   }
 
@@ -329,11 +360,20 @@ export function createServer(opts: Options) {
   }
 
   const api = createApi({
-    opts, active: readFocus, snap: () => boards.snap, openedChat, knownWs, broadcast, background, reload, inQueue, liveTerminal, sig, asks,
+    opts, workspaces: summaryBoards, active: readFocus, snap: () => boards.snap, openedChat, knownWs, broadcast, background, reload, inQueue, liveTerminal, sig, asks,
     opView: (root, at) => at === null ? cockpitView(root, true) : panelView(root, at),
     stale: () => !!boards.refreshing || Date.now() - boards.snap.at > REFRESH_GAP_MS,
     refresh: refreshOrca,
   })
+
+  api.theme = async b => {
+    const next = b.theme
+    if (next !== 'auto' && next !== 'dark' && next !== 'light') throw new HttpError(400, '外観の指定が違います')
+    await writeAtomic(uiFile, JSON.stringify({ theme: next }) + '\n')
+    theme = next
+    broadcast(true)
+    return {}
+  }
 
   async function handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
@@ -396,6 +436,11 @@ export function createServer(opts: Options) {
     if (!String(req.headers['content-type']).startsWith('application/json')) return json(415, { error: 'JSON で送ってください' })
     try {
       const b = await body(req)
+      if (name === 'theme' || name === 'memo') {
+        const result = await api[name]!(b)
+        if (name === 'memo') await readMemos()
+        return json(200, result)
+      }
       if (at !== null) {
         if (name === 'width') {
           if (typeof b.width === 'number') arrange.width(at, b.width)
@@ -454,6 +499,7 @@ export function createServer(opts: Options) {
       await fsp.mkdir(opts.dir, { recursive: true })
       // focus.json は rename で置き換わるので、ファイルではなく置き場所を見張る。
       focusWatcher = watch(opts.dir, (_ev, name) => {
+        if (name === 'memo.md' || !name) return void readMemos()
         if (name === 'alerts.json') return void readAlerts()
         if (name !== 'focus.json') return
         clearTimeout(focusTimer)
@@ -463,6 +509,13 @@ export function createServer(opts: Options) {
       focusWatcher.on('error', (e) => console.error(`focus.json を見張れません: ${e.message}`))
       await readFocus()
       await readAlerts()
+      try {
+        const value = JSON.parse(await fsp.readFile(uiFile, 'utf8')).theme
+        if (value === 'dark' || value === 'light') theme = value
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error('ui.json:', (e as Error).message)
+      }
+      await readMemos()
       await new Promise<void>((resolve) => server.listen(opts.port, opts.host ?? '127.0.0.1', resolve))
       port = (server.address() as { port: number }).port
       arrangement = setInterval(arrange.tick, 1000)

@@ -1,8 +1,11 @@
 // 表示の状態から HTML を作る（DOM に触らない）。窓とパネルが同じ関数を使う。
+import { WORKSPACE_NAME_SEP, workspaceNameOk } from './names.ts'
+import { memoHtml, todayCount } from './memo-view.ts'
+import type { Memo, MemoFilter } from './memo.ts'
 import { issues } from './issues.ts'
 import { answerHtml, answerActs, answerWay } from './window-answer.ts'
 import { actionVerb, CHAT_HANDLE, isNewCard, CONTEXT_FIELDS, COUNTED, COWORK_ID, dismissable, DRAFT_FORMATS, draftFormat, FORMAT_LABEL, KIND_LABEL, OTHER, permitEffect, permitTarget, TEXT_MAX, UNDO_GRACE_MS, type Card, type CardKind, type Repo } from './model.ts'
-import type { CockpitView, FocusResult, OwnerLive, RulingHit, TalkResult } from './protocol.ts'
+import type { CockpitView, FocusResult, OwnerLive, RulingHit, TalkResult, Theme } from './protocol.ts'
 import type { Since } from './since.ts'
 import { BUCKET_LABEL, bucketOf, dueAt, fmtDate, hhmm, isHot, isOver, localDay, nearDate, upcomingMilestones, type Bucket } from './dates.ts'
 import { JOB_LABEL, REPLY_LABEL, byUrgency, countedRow, derive, routeProblem, type Derived, type Gap, type JobView, type OrcaFacts, type OwnerRef, type Row } from './state.ts'
@@ -10,6 +13,7 @@ import { JOB_LABEL, REPLY_LABEL, byUrgency, countedRow, derive, routeProblem, ty
 export type Board = { root: string; v: CockpitView; d: Derived }
 export type Model = {
   reading?: '読み込み中' | '読み込み失敗'
+  memos?: Memo[]
   boards: Board[]
   summaries?: import('./protocol.ts').BoardSummary[]
   focused?: string
@@ -21,7 +25,7 @@ export type Model = {
   panel?: boolean
   allTotal?: number
 }
-export type Theme = 'light' | 'dark' | 'auto'
+export type { Theme }
 type PolishState = { rev: number } & ({ state: 'running' } | { state: 'error'; reason: string } | { state: 'ready'; text: string; check?: import('./model.ts').DraftCheck; warning?: string; selected: 'original' | 'polished' })
 export type Ui = {
   polish: Record<string, PolishState>
@@ -43,9 +47,11 @@ export type Ui = {
   toast?: { text: string; until: number }
   /** 取り消せる操作（10 秒）。続けて決めても前の操作を猶予の間は戻せるよう、操作ごとに持つ。label は「送信済みにしました」など、to は届け先（担当・窓口）。 */
   undos: { root: string; opId: number; itemId: string; rev: number; label: string; title: string; to: string; until: number }[]
-  /** 狭い幅で出す側（私の番か、案件の今と待ち）。広い幅では両方出す。 */
-  pane?: 'queue' | 'side'
-  tab?: 'todo' | 'whole' | 'asks' | 'done'
+  memoFilter?: MemoFilter
+  memoDraft?: Map<string, string>
+  memoUndos?: { id: string; until: number }[]
+  pane?: 'queue' | 'side' | 'memo'
+  tab?: 'todo' | 'whole' | 'asks' | 'done' | 'memo'
   /** 窓の対応済みで開いている票（root#id）。要対応の sel と分けて持つ。 */
   doneSel?: string
   /** 窓の全体で右に詳細を出しているタスクの id。 */
@@ -81,7 +87,7 @@ export type Ui = {
 export type AskWait = { root: string; at: number; q: string; ask?: string; answers: number; error?: string }
 /** 票の中身を描くのに要る、その案件の図。 */
 export type VRow = Row & { v?: CockpitView }
-export const newUi = (): Ui => ({ polish: {}, picked: {}, other: {}, otherOpen: {}, open: {}, undos: [], theme: 'light', dark: false, askDraft: {}, askHits: {}, askWait: {} })
+export const newUi = (): Ui => ({ polish: {}, picked: {}, other: {}, otherOpen: {}, open: {}, undos: [], theme: 'auto', dark: false, askDraft: {}, askHits: {}, askWait: {} })
 
 export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 export const keyOf = (r: { root: string; card: { id: string } }) => `${r.root}#${r.card.id}`
@@ -881,8 +887,7 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
   const queue = all('queue').sort(byUrgency)
   const total = shown.reduce((n, b) => n + b.d.total, 0)
   const unseen = unseenList(m, now)
-  const late = all('waiting').filter((r) => r.card.awaiting?.remind_at && Date.parse(r.card.awaiting.remind_at) < now).length
-  const sideCount = { talking: all('fixing').length, waiting: all('waiting').length, late }
+  const sideCount = all('fixing').length + all('waiting').length
   const board = shown[0]
   const here = board?.d.jobs.find((j) => board.v.here?.includes(j.id))
   const name = board?.v.cockpit?.workspace.name ?? m.focused?.split('/').at(-1) ?? '操縦席'
@@ -890,12 +895,17 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
   const place = reading ? reading : !board ? '操縦席なし。ほかの案件の私の番は下に出ます' : here
     ? `${here.title}・${here.owner?.state ? `担当 ${OWNER_STATE[here.owner.state]}` : jobStatus(here)}` : board.v.worktreeName ?? (board.v.here ? '作業場所' : '窓口の作業場所')
   const top = `<header class="top">
-    <div class="project"><b>${esc(name)}</b>${repeatHtml(m, ui, shown) || '<button class="flag" disabled>記録の再読を依頼</button>'}</div>
+    <div class="project"><b>${esc(name)}</b>${moreMenu(ui, shown)}</div>
     <div class="place" title="${esc(place)}">${esc(place)}</div>
-    ${paneSwitch(ui, reading ? undefined : total, sideCount)}
+    ${paneSwitch(ui, reading ? undefined : total, sideCount, todayCount(m, now))}
   </header>`
   const notes = [...m.errors, ...shown.flatMap((b) => b.v.errors.map((e) => `${b.v.cockpit?.workspace.name ?? ''}: ${e}`))]
   const errs = notes.filter((e) => !isSoft(e))
+  const start = `<div class="ck${m.panel ? ' pnl' : ''}" data-theme="${ui.dark ? 'dark' : 'light'}">${top}
+    <main class="board${m.panel ? ' panel' : ''}" data-pane="${ui.pane ?? 'queue'}">
+      ${errs.length ? `<div class="errs" role="alert">${errs.map((e) => `<div>${esc(e)}</div>`).join('')}</div>` : ''}`
+  const end = `</main>${toastsHtml(ui, now)}</div>`
+  if (ui.pane === 'memo') return start + memoHtml(m, ui, now) + end
   const focusBoard = m.boards.find((b) => b.root === (ui.filter ?? m.focused)) ?? (m.panel ? m.boards[0] : undefined)
   const side = [
     focusBoard ? jobsHtml(focusBoard, now, m.panel ? '' : ui.filter ? '案件の今' : 'Orca で表示中') : '',
@@ -908,11 +918,8 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
     miniList('reports', '報告', all('reports'), ui, now, svg, showWs, (r) => `<span class="r">${esc(nearDate(r.card.at, now))}</span>`, false),
     miniList('closed', '片付いた', all('closed').slice(0, 40), ui, now, svg, showWs, (r) => `<span class="r ${r.pending ? 'pend' : 'recv'}">${r.pending ? '受け取り待ち' : '受け取った'}</span><small class="sp">${sp([esc(r.how), r.when && esc(nearDate(r.when, now))])}</small>`, false)
   ].join('')
-  const toast = toastsHtml(ui, now)
   const cards = queue.length ? queueHtml(queue, now, ui, svg, showWs) : '<p class="mut">ありません</p>'
-  return `<div class="ck${m.panel ? ' pnl' : ''}" data-theme="${ui.dark ? 'dark' : 'light'}">${top}
-    <main class="board${m.panel ? ' panel' : ''}" data-pane="${ui.pane ?? 'queue'}">
-      ${errs.length ? `<div class="errs" role="alert">${errs.map((e) => `<div>${esc(e)}</div>`).join('')}</div>` : ''}${choresHtml(shown.flatMap((b) => b.d.gaps), notes.filter(isSoft).length, 'chores')}
+  return `${start}${choresHtml(shown.flatMap((b) => b.d.gaps), notes.filter(isSoft).length, 'chores')}
       ${unseen.length ? `<button class="flag warn" type="button" data-act="unseen" aria-expanded="${!!ui.open.unseen}">窓口が読めていない連絡・案件 ${unseen.length}</button>` : ''}
       ${unseen.length && ui.open.unseen ? `<div class="notes warn" role="status"><b>窓口が読めていないもの</b>${unseen.map((x) => `<div>${esc(x)}</div>`).join('')}<div>窓口が直すので、ここで押すものはありません</div></div>` : ''}
       ${handoffHtml(shown, now)}
@@ -920,7 +927,7 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
       <div class="queue" aria-label="私の番">${coworkHtml(shown, ui, true, reading)}
         <h2 class="section-title">私の番 ${reading ? '' : total}</h2>${reading ?? cards}${standbyHtml(shown, ui)}${otherBoards(m, board?.root ?? m.focused, ui)}</div>
       <aside class="side">${reading || side || '<p class="mut">ありません</p>'}</aside>
-    </main>${toast}</div>`
+    ${end}`
 }
 
 /**
@@ -933,8 +940,10 @@ export function toastsHtml(ui: Ui, now: number, root?: string): string {
   const more = undos.length - 1
   const cut = undo?.label.indexOf('「') ?? -1
   const [verb, opt] = undo && cut > 0 ? [undo.label.slice(0, cut), undo.label.slice(cut)] : [undo?.label ?? '', '']
+  const memo = ui.memoUndos?.filter(u => u.until > now).at(-1)
   const html = ui.toast && ui.toast.until > now
     ? `<div class="toast" role="status"><span class="tx" title="${esc(ui.toast.text)}">${esc(ui.toast.text)}</span></div>`
+    : memo ? `<div class="toast undo" role="status">メモを完了にしました<button data-memo="undo" data-id="${esc(memo.id)}">元に戻す</button></div>`
     : undo
       ? `<div class="toast undo" role="status"><span class="tm" title="${esc(`${undo.label}「${undo.title}」。${undo.to}に届けます${more ? `。前の${more}件は各カードの「この操作を元に戻す」で戻せます` : ''}`)}"><span class="tv">${esc(verb)}</span>${opt ? `<span>${esc(opt)}</span>` : ''}${undo.label === FIX_SENT ? '<span>。直ると私の番に戻るので、待たずに次の件へ進めます</span>' : `<span class="tt">「${esc(undo.title)}</span><span>」。${esc(undo.to)}に届けます</span>`}</span>${more ? `<span class="more">前の${more}件は各カードの「この操作を元に戻す」で戻せます</span>` : ''}<button type="button" data-act="undo" data-op="${undo.opId}" data-root="${esc(undo.root)}">元に戻す</button></div>`
       : ''
@@ -942,21 +951,22 @@ export function toastsHtml(ui: Ui, now: number, root?: string): string {
 }
 
 
-function paneSwitch(ui: Ui, total: number | undefined, n: { talking: number; waiting: number; late: number }): string {
-  const cur = ui.pane ?? 'queue'
+function paneSwitch(ui: Ui, total: number | undefined, sideCount: number, today: number): string {
+  const tab = (pane: Ui['pane'], label: string, count?: number) =>
+    `<button type="button" role="tab" data-pane="${pane}" aria-selected="${(ui.pane ?? 'queue') === pane}">${label}${count === undefined ? '' : ` <span class="${count ? 'count' : 'mut'}">${count}</span>`}</button>`
   return `<div class="paneswitch" role="tablist" aria-label="出すもの">
-    <button type="button" role="tab" data-pane="queue" aria-selected="${cur === 'queue'}">私の番 ${total ?? ''}</button>
-    <button type="button" role="tab" data-pane="side" aria-selected="${cur === 'side'}">案件の今・待ち ${total === undefined ? '' : n.talking + n.waiting}</button></div>`
+    ${tab('queue', '私の番', total)}${tab('side', '案件の今・待ち', total === undefined ? undefined : sideCount)}${tab('memo', 'メモ', today)}</div>`
 }
 
-/** パネルで、メインに合図が届いていないとき。 */
-/**
- * 「記録の再読を依頼」。前に伝えたことを窓口が落としたときに押す。案件ごとの合図なので、案件 1 つを出しているとき（パネル・絞り込み）だけ出す。
- * 窓口の hook が押下を数え、2 回で新しいチャットへの引き継ぎに使う。
- */
-function repeatHtml(m: Model, ui: Ui, shown: Board[]): string {
-  if (shown.length !== 1 || !(m.panel || ui.filter)) return ''
-  return `<button class="flag repeat" type="button" data-act="repeat" data-root="${esc(shown[0]!.root)}" title="前に伝えたことを窓口が落としたときに押します。窓口が記録を読み直し、2 回押されると新しいチャットへ引き継ぎます">記録の再読を依頼</button>`
+export function themeSwitch(ui: Ui) {
+  return `<span class="seg" role="group" aria-label="外観">${(['auto', 'dark', 'light'] as const).map(t => `<button type="button" data-theme="${t}" aria-pressed="${ui.theme === t}">${t === 'light' ? '明' : t === 'dark' ? '暗' : '自動'}</button>`).join('')}</span>`
+}
+
+function moreMenu(ui: Ui, shown: Board[]) {
+  const repeat = shown.length === 1 ? `<button class="repeat" type="button" data-act="repeat" data-root="${esc(shown[0]!.root)}">前に伝えたことが抜けている</button>
+    <small>窓口が発言・判断記録を読み直します（2回で新チャットへ引き継ぎ）</small>` : ''
+  return `<details class="more-menu" data-fold="menu"${ui.open.menu ? ' open' : ''}><summary aria-label="その他">⋯</summary>
+    <div><div>外観${themeSwitch(ui)}</div>${repeat}</div></details>`
 }
 
 /** 窓口を新しいチャットに引き継いだ知らせ。古い知らせで今のチャットを取り違えないよう、1 日だけ出す。 */
@@ -1023,11 +1033,17 @@ export function coworkHtml(boards: Board[], ui: Ui, panel = false, reading?: Mod
 
 function otherBoards(m: Model, root: string | undefined, ui: Ui) {
   const others = (m.summaries ?? []).filter((x) => x.root !== root).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'ja'))
-  const row = (x: (typeof others)[number]) => `<button class="project-link" type="button" data-act="project" data-root="${esc(x.root)}"><span>${esc(x.name)}</span><span>${x.unreadable ? '読めません。' + esc(x.errors[0] ?? '') : `私の番 ${x.total}・返事待ち ${x.replies}`}</span></button>`
+  const row = (x: (typeof others)[number]) => {
+    const [client, project] = x.name.split(WORKSPACE_NAME_SEP)
+    const name = workspaceNameOk(x.name) ? `<small>${esc(client)}${WORKSPACE_NAME_SEP}</small>${esc(project)}` : esc(x.name)
+    const info = x.unreadable ? '読めません。' + esc(x.errors[0] ?? '')
+      : (x.replies ? `返事 ${x.replies}` : '') + (x.total ? `<b class="count">${x.total}</b>` : '')
+    return `<button class="project-link" type="button" data-act="project" data-root="${esc(x.root)}"><span>${name}</span>${info ? `<span>${info}</span>` : ''}</button>`
+  }
   const zero = others.filter((x) => !x.total && !x.unreadable)
   return `<section><h2 class="section-title">ほかの案件の私の番 ${others.reduce((n, x) => n + x.total, 0)}</h2>
-    ${others.filter((x) => x.total || x.unreadable).map(row).join('') || '<p class="mut">ありません</p>'}${others.some((x) => x.total) ? '<p class="mut">案件を押すと、その作業場所に切り替わります</p>' : ''}
-    <details data-fold="zero"${ui.open.zero ? ' open' : ''}><summary>私の番が無い案件 ${zero.length}</summary>${zero.map(row).join('')}</details></section>`
+    ${others.filter((x) => x.total || x.unreadable).map(row).join('') || '<p class="mut">ありません</p>'}
+    <details class="zero-fold" data-fold="zero"${ui.open.zero ? ' open' : ''}><summary>私の番なし ${zero.length}</summary>${zero.map(row).join('')}</details></section>`
 }
 
 export function selectedDraft(r: VRow, ui: Ui) {

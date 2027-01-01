@@ -1,5 +1,8 @@
 // 窓の画面の操作の表（/api/<名前> の受け口）。常駐のプロセス（server.ts）が ctx を渡して作る。
 import path from 'node:path'
+import { UNFILED } from '../src/memo.ts'
+import { memoActions } from './memo.ts'
+import { endpoint } from './lead.ts'
 import { ASK_ID, askItem, escapeAskSections, overlay, textError, unanswered, type Card, type Cockpit } from '../src/model.ts'
 import { polish } from '../src/polish.ts'
 import { clipDraft, isDraftFormat } from '../src/clip.ts'
@@ -18,6 +21,7 @@ import type { Ws } from './boards.ts'
 import { answers, HttpError, ownerFor, recordOp, str } from './actions.ts'
 
 export type ApiCtx = {
+  workspaces: () => Ws[]
   opts: Options
   active: () => Promise<{ path?: string; active?: string }>
   /** 今の Orca の事実（読み終えた回）。 */
@@ -64,6 +68,34 @@ export function createApi(ctx: ApiCtx): Api {
       ...(web ? { url: str(b.url) } : { path: str(b.path) }) })
   }
 
+  function mainTarget(ws: Ws) {
+    const main = ws.files.cockpit?.main
+    const terminal = main?.terminal ? [main.terminal, agentsOf(ws.root, ws.files).main?.terminalId].find(liveTerminal) : undefined
+    const chats = ctx.snap().owners.filter(x => x.kind === 'chat' && x.worktree === ws.root)
+      .sort((x, y) => Number(x.state === 'done') - Number(y.state === 'done') || (y.updatedAt ?? 0) - (x.updatedAt ?? 0))
+    const candidates = chats.filter(x => !ws.files.cockpit?.owners?.some(o => o.session === x.session))
+    const chat = candidates.find(x => x.title?.includes('窓口')) ?? (candidates.length === 1 ? candidates[0] : undefined)
+    return { terminal, session: main?.session || (!main?.terminal && !ctx.snap().ownersStale ? chat?.session : undefined), tab: chats[0]?.title }
+  }
+
+  const updateMemo = memoActions(opts.dir, async (row, to) => {
+    const matches = ctx.workspaces().filter(w => w.files.cockpit?.workspace.name === row.project)
+    if (row.project === UNFILED || matches.length !== 1) throw new HttpError(409, '送信先の案件を特定できません')
+    const ws = matches[0]!
+    const c = ws.files.cockpit!
+    const advisors = (c.owners ?? []).filter(o => o.state !== 'done' && c.streams.some(s => s.id === o.stream && s.form === 'cowork'))
+    const advisor = advisors.find(o => o.title?.includes('相談')) ?? advisors[0]
+    if (to === 'cowork' && !advisor) throw new HttpError(409, '稼働中の相談役がいません')
+    try {
+      const target = to === 'main' ? mainTarget(ws) : await endpoint(c, advisor!, orca)
+      if (target.terminal && liveTerminal(target.terminal)) return await orca.send(target.terminal, row.text)
+      if (!target.session || !orca.tell) throw Error('送信先のチャットまたは端末が見つかりません')
+      await orca.tell(target.session, row.text)
+    } catch (e) {
+      throw new HttpError(409, (e as Error).message)
+    }
+  })
+
   type Target = { terminal: string; how: string } | { worktree: string; how: string; tab?: string } | { how: string; reason: string }
   /**
    * 担当と話す先。端末の担当はその端末、チャットの担当はチャットのある worktree（Orca にはチャットのタブを前に出す手段が無い）、
@@ -73,14 +105,8 @@ export function createApi(ctx: ApiCtx): Api {
     const s = ctx.snap()
     const o = ownerFor(ctx.snap(), ws, c, card)
     if (o.how === 'main') {
-      // cockpit.json の main が古い（開き直した）ときは、本線に 1 つだけいるエージェントの端末を使う。窓口がチャット（main.terminal が空）なら推さない。
-      const t = o.terminal ? [o.terminal, agentsOf(ws.root, ws.files).main?.terminalId].find(liveTerminal) : undefined
-      if (t) return { terminal: t, how: '窓口の端末' }
-      // 窓口はチャット。本線を開き、本線で動いているチャット（済んでいないもの、新しいもの）の題を案内する。
-      const chat = s.owners
-        .filter((x) => x.kind === 'chat' && x.worktree === ws.root)
-        .sort((x, y) => Number(x.state === 'done') - Number(y.state === 'done') || (y.updatedAt ?? 0) - (x.updatedAt ?? 0))[0]
-      return { worktree: ws.root, how: '窓口', tab: chat?.title ?? '窓口' }
+      const { terminal, tab } = mainTarget(ws)
+      return terminal ? { terminal, how: '窓口の端末' } : { worktree: ws.root, how: '窓口', tab: tab ?? '窓口' }
     }
     const who = `担当「${o.title}」`
     if (o.how === 'terminal') {
@@ -125,6 +151,10 @@ export function createApi(ctx: ApiCtx): Api {
 
   return {
     answer,
+    async memo(b) {
+      if (b.type === 'send' && ctx.stale()) await ctx.refresh()
+      return updateMemo(b)
+    },
     async op(b, at = null) {
       const ws = knownWs(b.root)
       const log = await recordOp(ws, b)

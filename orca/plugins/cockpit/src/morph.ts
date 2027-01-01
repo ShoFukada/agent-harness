@@ -27,7 +27,7 @@ function walk(from: Node, to: Node, active: Element | null, pin: Pin | undefined
   const keep = pin && Array.from(from.childNodes).find((n) => pin.from.has(n))
   for (const y of Array.from(to.childNodes)) {
     const held = pin?.to.get(y)
-    const rest = Array.from(from.childNodes).slice(at)
+    const rest: Node[] = Array.from(from.childNodes).slice(at)
     const x = held && rest.includes(held) ? held : rest.find((n) => n !== keep && key(n) === key(y))
     if (!x) {
       from.insertBefore(y, from.childNodes[at] ?? null)

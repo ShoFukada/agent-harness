@@ -1,20 +1,20 @@
 // パネルと窓で同じ文字の段・配色・カードを使う。
 export const CSS = `
 .ck { color-scheme: light;
-  --bg:#e9edf0; --surface:#ffffff; --sunk:#f3f5f7; --ink:#15212c; --ink2:#4b5966; --ink3:#5c6671; --rule:#d3dae0; --rule2:#e4e9ed;
+  --bg:#f3f3f3; --surface:#ffffff; --sunk:#f5f5f5; --ink:#1f1f1f; --ink2:#494949; --ink3:#666666; --rule:#dfdfdf; --rule2:#eaeaea;
   --focus:#1f5fbf; --hot:#c2361a; --hot-bg:#fdeee9; --ok:#2b7649;
   --k-inbox:#0d756c; --k-send:#6a47c9; --k-decide:#1f3a68; --k-review:#0b6e99; --k-permit:#925d00; --k-stuck:#39434d; --k-talk:#5a6b7d; --k-report:#616b73; --k-consult:#2f6f5e;
   --f-delegate:#2c56c9; --f-cowork:#925e0e; --f-watch:#0e756a; --amber:#925d00; --amber-bg:#fbf1de; --ok-bg:#e6f3ea; --run:#5fa3e6; --run-bg:#e9f3fc; --mine:#1f3a68;
   --shadow:0 1px 0 rgba(21,33,44,.06), 0 1px 2px rgba(21,33,44,.06);
   /* Orca のチャットの既定（本文 13px、行の高さ 20/13）に合わせる。12px 未満は使わない。 */
   --fs-xs:12px; --fs-s:13px; --fs-m:13px; --fs-l:15px; --fs-xl:18px; --fs-xxl:26px;
-  font-family:"IBM Plex Sans JP","Hiragino Sans","Hiragino Kaku Gothic ProN",-apple-system,system-ui,sans-serif;
+  font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",system-ui,sans-serif;
   font-size:var(--fs-m); line-height:1.54; font-variant-numeric:tabular-nums; -webkit-font-smoothing:antialiased;
   /* 和欧の間隔は文字の空白でなく組版で付ける（R85。文の空白は tighten() が除く）。 */
   text-autospace:normal;
   background:var(--bg); color:var(--ink); min-height:100vh; container-type:inline-size; }
 .ck[data-theme="dark"] { color-scheme: dark;
-  --bg:#0e141a; --surface:#172029; --sunk:#121a21; --ink:#e4eaef; --ink2:#b1bdc8; --ink3:#94a1ad; --rule:#2a3641; --rule2:#212c36;
+  --bg:#181818; --surface:#1f1f1f; --sunk:#141414; --ink:#e6e6e6; --ink2:#c2c2c2; --ink3:#a1a1a1; --rule:#2b2b2b; --rule2:#232323;
   --focus:#7fb0ff; --hot:#ff7a56; --hot-bg:#3a1d15; --ok:#6cc58f;
   --k-inbox:#3fc1b3; --k-send:#a68bff; --k-decide:#8fb0e8; --k-review:#4fb6e3; --k-permit:#e0a640; --k-stuck:#d3dbe3; --k-talk:#9fb0c2; --k-report:#98a3ad; --k-consult:#77bfb0;
   --f-delegate:#7d9cf0; --f-cowork:#e0a94a; --f-watch:#4fc3b2; --amber:#e0a640; --amber-bg:#3a2d14; --ok-bg:#183424; --run:#4f8fd0; --run-bg:#16283a; --mine:#a9c1ef;
@@ -30,18 +30,27 @@ body { margin:0; }
 .ck small { font-size:var(--fs-xs); }
 
 /* ── 上の帯 ── */
-.ck .top { display:grid; gap:4px; padding:12px; border-bottom:1px solid var(--rule); }
+.ck .top { display:grid; grid-template-columns:minmax(0,1fr); gap:2px; padding:8px 12px 0; border-bottom:1px solid var(--rule); }
 .ck .project, .ck .project-link, .ck .live-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
 .ck .project b { font-size:var(--fs-l); }
 .ck .project b, .ck .place, .ck .project-link span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ck .project button, .ck .project-link span + span, .ck .live-head strong { flex:none; font-size:var(--fs-xs); }
-.ck .project button:disabled { color:var(--ink3); }
 .ck .place, .ck .live-info, .ck .live-line b { font-size:var(--fs-xs); color:var(--ink2); }
-.ck .project-link { width:100%; border:0; border-bottom:1px solid var(--rule2); background:none; padding:8px 0; text-align:left; }
-.ck .project-link span + span { max-width:70%; overflow-wrap:anywhere; white-space:normal; }
-.ck .project-link span:first-child { flex:1; text-decoration:underline; text-underline-offset:3px; }
-.ck .project-link::after { content:'›' / ''; color:var(--ink3); }
-.ck .project-link:hover { background:var(--sunk); }
+.ck .project-link { width:100%; min-height:28px; align-items:center; border:0; border-radius:5px; background:none; padding:4px 6px; text-align:left; font-size:var(--fs-xs); }
+.ck .project-link span + span { max-width:70%; overflow-wrap:anywhere; white-space:normal; color:var(--ink2); }
+.ck .project-link span:first-child { flex:1; }
+.ck .project-link small, .ck .zero-fold summary { color:var(--ink3); }
+.ck .project-link:hover, .ck .zero-fold summary:hover, .ck .more-menu summary:hover, .ck .more-menu .repeat:hover { background:var(--rule2); }
+.ck .zero-fold summary { padding:6px; font-size:var(--fs-xs); cursor:pointer; border-radius:5px; }
+.ck .count { display:inline-block; text-align:center; min-width:18px; padding:0 5px; border-radius:12px; background:var(--rule2); color:var(--ink); font-weight:500; }
+.ck .project-link .count { margin-left:6px; }
+.ck .more-menu { position:relative; flex:none; font-size:var(--fs-xs); }
+.ck .more-menu summary { cursor:pointer; list-style:none; border-radius:5px; padding:2px 6px; font-size:var(--fs-m); color:var(--ink2); }
+.ck .more-menu summary::-webkit-details-marker { display:none; }
+.ck .more-menu > div { position:absolute; top:100%; right:0; z-index:5; width:min(252px,calc(100vw - 24px)); padding:12px; border-radius:8px; border:1px solid var(--rule); background:var(--surface); box-shadow:0 4px 14px #0002; }
+.ck .more-menu > div > div { display:flex; justify-content:space-between; align-items:center; }
+.ck .more-menu .repeat { width:100%; text-align:left; border:0; border-top:1px solid var(--rule); padding:8px 0 4px; margin-top:10px; background:none; font-weight:600; }
+.ck .more-menu small { display:block; color:var(--ink2); }
 .ck .section-title { display:flex; justify-content:space-between; gap:8px; align-items:baseline; flex-wrap:wrap; font-size:var(--fs-l); margin:16px 0 8px; }
 .ck .section-title span { color:var(--f-cowork); font-size:var(--fs-s); }
 .ck.win .cowork-list { padding:0 16px 12px; }
@@ -65,10 +74,10 @@ body { margin:0; }
 .ck .seg button[aria-pressed="true"] { background:var(--ink); color:var(--surface); }
 
 .ck .board { display:grid; grid-template-columns:minmax(0,1fr); padding:0 12px 72px; }
-.ck .paneswitch { display:flex; gap:4px; margin-top:4px; min-width:0; }
-.ck .paneswitch button { flex:1 1 0; min-width:0; border:1px solid var(--ink3); background:none; border-radius:7px; padding:4px 8px; font-size:var(--fs-s); font-weight:600; color:var(--ink2); }
-.ck .paneswitch button[aria-selected="true"] { background:var(--ink); color:var(--surface); border-color:var(--ink); }
-.ck .paneswitch b { color:inherit; }
+.ck .paneswitch { display:flex; gap:clamp(4px,3cqw,16px); min-width:0; margin-top:3px; }
+.ck .paneswitch button { border:0; border-bottom:2px solid transparent; background:none; padding:6px 0; font-size:var(--fs-xs); color:var(--ink2); }
+.ck .paneswitch button[aria-selected="true"] { color:var(--ink); font-weight:600; border-bottom-color:var(--focus); }
+.ck .paneswitch .mut { font-weight:400; }
 .ck.pnl details.more summary { color:var(--focus); font-weight:400; }
 .ck .board[data-pane="queue"] .side, .ck .board[data-pane="side"] .queue { display:none; }
 .ck.pnl .body .acts { position:static; }
@@ -326,8 +335,6 @@ body { margin:0; }
 .ck .notes.warn { background:var(--surface); border:1px solid var(--rule); border-radius:6px; padding:8px 12px; gap:4px; font-size:var(--fs-s); }
 .ck .notes.warn > b { color:var(--k-permit); }
 .ck .notes.warn div { background:none; border:0; padding:0; }
-/* 切り替えのタブと同じ段に並ぶので、枠を付けずタブと見分ける（押せることは下線で示す。初見 2 巡目の追加）。 */
-.ck .flag.repeat { border:0; padding:1px 0; font-size:var(--fs-xs); color:var(--ink2); text-decoration:underline; text-underline-offset:3px; cursor:pointer; }
 .ck .errs { grid-column:1 / -1; display:grid; gap:4px; margin-bottom:12px; }
 .ck .chores { grid-column:1 / -1; margin-bottom:8px; font-size:var(--fs-s); color:var(--ink2); }
 .ck .chores b, .ck.win .wnotes b { font-weight:600; margin-right:8px; }
@@ -380,7 +387,10 @@ body { margin:0; }
  * パネルも窓と同じ色の役割にし、地は面の色 1 枚にする。開いた票は箱で浮かせず、選んでいる行の強調（薄い地と左の線）にとどめる（R111・初見 2 巡目 1）。
  * 停止の語だけを危険の色にする（窓の一覧の行と同じ）。
  */
-.ck.pnl { background:var(--surface); }
+.ck.pnl { --fs-s:var(--fs-xs); --fs-l:var(--fs-m); --fs-xl:var(--fs-m); --fs-xxl:var(--fs-m); background:var(--surface); }
+.ck.pnl .section-title { font-size:var(--fs-xs); color:var(--ink2); margin:14px 0 5px; }
+.ck.pnl .body { font-size:var(--fs-m); --fs-s:var(--fs-m); }
+.ck.pnl .strip .title::before { font-size:var(--fs-xs); vertical-align:baseline; }
 .ck.pnl .top { background:var(--surface); }
 .ck.pnl .strip[aria-expanded="true"] { background:var(--sunk); }
 .ck.pnl .strip .acts { background:var(--sunk); border-radius:0; }
@@ -391,7 +401,7 @@ body { margin:0; }
 .ck.win .hotc { color:var(--hot); }
 .ck.win .wtop { display:flex; flex-wrap:wrap; align-items:center; gap:8px 24px; padding:12px 16px 0; border-bottom:1px solid var(--rule); background:var(--bg); }
 .ck.win .pj { font-weight:700; font-size:var(--fs-l); line-height:1.5; padding-bottom:12px; }
-.ck.win .tabs { display:flex; gap:4px; align-self:end; }
+.ck.win .tabs { display:flex; flex-wrap:wrap; gap:4px; align-self:end; }
 .ck.win .tabs button { border:0; background:none; padding:8px 16px; font-size:var(--fs-m); color:var(--ink2); border-bottom:3px solid transparent; display:flex; gap:8px; align-items:center; }
 .ck.win .tabs button[aria-selected="true"] { color:var(--ink); font-weight:700; border-bottom-color:var(--ink); }
 .ck.win .tabs .n { font-size:var(--fs-s); color:var(--ink); font-weight:700; }
@@ -812,4 +822,38 @@ body { margin:0; }
 .ck.win .sent .tm { font-size:var(--fs-xs); color:var(--ink3); font-variant-numeric:tabular-nums; min-width:8.5em; }
 /* 1366 以下では操作の帯のキーの説明を外し、「次へ」まで 1 行に収める。 */
 @media (max-width:1366px) { .ck.win .dbtn .acts .hint { display:none; } }
+
+.ck.win .wbody.memo-body { overflow:auto; display:block; padding:0 16px 72px; }
+.ck .memos { max-width:760px; margin:0 auto; width:100%; min-width:0; }
+.ck .memos button { border:0; background:none; color:var(--ink2); border-radius:5px; padding:3px 6px; font-size:var(--fs-xs); }
+.ck .memos .period { display:flex; gap:4px; padding:12px 0 6px; }
+.ck .period button[aria-pressed="true"] { color:var(--ink); background:var(--rule2); font-weight:600; }
+.ck .period span { margin-left:4px; font-weight:400; color:var(--ink3); }
+.ck .memo-total { font-size:var(--fs-xs); color:var(--ink2); }
+.ck .memos section { margin:16px 0; }
+.ck .memos h2 { font-size:var(--fs-m); margin:0 0 4px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; overflow-wrap:anywhere; }
+.ck .memos h2 button, .ck .memo-send button { color:var(--focus); font-weight:500; }
+.ck .memos ul { margin:0; padding:0; }
+.ck .memo-row { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:4px; align-items:start; padding:3px 0; border-radius:5px; }
+.ck .memo-row:hover, .ck .memo-row:focus-within { background:var(--sunk); }
+.ck .memo-row input { margin:6px 3px; cursor:pointer; accent-color:var(--focus); }
+.ck .memos textarea, .ck .memos [data-add] { display:block; width:100%; font:inherit; color:inherit; border:0; border-radius:4px; background:none; padding:3px 4px; }
+.ck .memos textarea { field-sizing:content; resize:none; overflow-wrap:anywhere; min-height:26px; }
+.ck .memos [data-add]::placeholder { color:var(--ink3); }
+.ck .memos .overdue { color:var(--hot); background:var(--hot-bg); }
+.ck .memo-send { grid-column:2 / -1; justify-self:end; display:flex; gap:4px; }
+@container (min-width:420px) {
+  .ck .memo-row:has(.memo-send) { grid-template-columns:auto minmax(0,1fr) auto auto; }
+  .ck .memo-row:has(.memo-send) .memo-date { grid-column:4; grid-row:1; }
+  .ck .memo-send { grid-column:3; grid-row:1; }
+  .ck .memo-send button { padding-inline:4px; }
+}
+@media (hover:hover) {
+  .ck .memo-row:not(:hover):not(:focus-within) .memo-send { visibility:hidden; }
+  @container (max-width:419px) {
+    .ck .memo-row:not(:hover):not(:focus-within) .memo-send { display:none; }
+  }
+}
+.ck .memos summary { cursor:pointer; font-size:var(--fs-xs); color:var(--ink2); }
+.ck .memos button:hover { background:var(--rule2); }
 `

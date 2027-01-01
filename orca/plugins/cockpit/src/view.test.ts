@@ -9,7 +9,7 @@ import { CSS } from './style.ts'
 const NOW = Date.parse('2026-11-21T10:00:00+09:00')
 const svg = (s: string) => s
 function views(): CockpitView[] {
-  return sample(NOW).map((w) => ({
+  return sample(NOW).map((w): CockpitView => ({
     state: 'ok', root: `/ws/${w.dir}`, cockpit: parseCockpit(JSON.stringify(w.cockpit)), log: structuredClone(w.log), archive: [], figures: w.figure ? { '.orca/cockpit/figures/entry.svg': w.figure } : {},
     errors: [], workers: [], notifiedOp: 0
   }))
@@ -268,10 +268,11 @@ test('何もしなくてよいのは見ていないものが無いときだけ�
   assert.ok(!f.includes('calm warn'))
 })
 
-test('パネルは前面の案件 1 つ: 案件の列と地の色の切り替えを出さず、案件の今を出す', () => {
+test('パネルは前面の案件 1 つ: 外観をメニューに置き、案件の今を出す', () => {
   const h = html(model({ panel: true }, [views()[1]!]))
   assert.ok(!h.includes('data-filter'))
-  assert.ok(!h.includes('data-theme="dark"'))
+  assert.match(h, /class="more-menu"[\s\S]+data-theme="dark"[\s\S]+前に伝えたことが抜けている[\s\S]+<\/details>/)
+  assert.doesNotMatch(h, /記録の再読を依頼/)
   assert.match(text(h), /港南病院 予約（運用保守）/)
   assert.match(h, /aria-label="案件の今"/)
 })
@@ -280,7 +281,7 @@ test('子では案件の見出しとこの場所の仕事が私の番より前�
   const v = { ...views()[0]!, here: ['s2'] }
   const panel = model({ panel: true }, [v])
   const h = html(panel)
-  assert.match(text(h), /青葉物流 配車アプリ 記録の再読を依頼 AWS 構成案・私の番/)
+  assert.match(text(h), /青葉物流 配車アプリ .*前に伝えたことが抜けている .* AWS 構成案・私の番/)
   assert.ok(h.indexOf('AWS 構成案') < h.indexOf('class="queue"'))
   assert.ok(h.indexOf('AWS 構成案') < h.indexOf('配車画面の改修'))
   assert.equal(h.match(/class="t">AWS 構成案<\/span>/g)?.length, 1)
@@ -409,8 +410,8 @@ test('t270 パネルの5状態で見出しと切り替えを保ち、ほかの�
   const summaries = [0, 1, 2].map((total) => ({ root: '/w' + total, name: '仕事' + total, state: 'ok' as const, total, replies: 1, counts: {}, errors: [] }))
   for (const current of [v, { ...v, here: ['s2'] }, undefined, { ...v, cockpit: { ...v.cockpit!, cards: [] } }, { ...v, cockpit: undefined, errors: ['読めません'] }]) {
     const h = html(model({ panel: true, summaries, focused: v.root }, current ? [current] : []))
-    assert.match(text(h), /記録の再読を依頼 .*私の番 \d+ 案件の今・待ち \d+ .*一緒に進めている仕事 \d+ .*私の番 \d+ .*ほかの案件の私の番 3 .*仕事2 .*仕事1 .*私の番が無い案件 1/)
-    assert.equal(h.match(/role="tab"/g)?.length, 2)
+    assert.match(text(h), /外観 .*私の番 \d+ 案件の今・待ち \d+ .*一緒に進めている仕事 \d+ .*私の番 \d+ .*ほかの案件の私の番 3 .*仕事2 .*仕事1 .*私の番なし 1/)
+    assert.equal(h.match(/role="tab"/g)?.length, 3)
     if (!current?.cockpit) assert.match(text(h), /ありません .*ありません/)
   }
 })
@@ -469,7 +470,7 @@ test('14 壊れた他案件は0件に入れず理由を出す', () => {
   const summaries = [{ root: '/bad', name: '資料', state: 'ok' as const, errors: ['JSONの破損'], total: 0, counts: {}, replies: 0, unreadable: true }]
   const h = text(html(model({ panel: true, summaries })))
   assert.match(h, /資料 .*読めません.*JSONの破損/)
-  assert.match(h, /私の番が無い案件 0/)
+  assert.match(h, /私の番なし 0/)
 })
 
 test('15 仕事を特定できない場所は作業場所名を出す', () => {
@@ -504,4 +505,41 @@ test('操作のあとに自動で開いた票には、次の件を開いたと�
   assert.match(text(html(model(), { ...newUi(), sel: k, auto: k })), /次の件を開きました/)
   assert.doesNotMatch(text(html(model(), { ...newUi(), sel: k, auto: '/ws/aoba#r5' })), /次の件を開きました/)
   assert.match(text(html(model(), { ...newUi(), sel: k })), /コピーして送ったあとに「送信済みにする」を押します/)
+})
+
+test('他案件の件数と返信はあるときだけ表示し、顧客と案件名を分けて同数なら名前順にする', () => {
+  const summaries = ['社内｜B', '社内｜A', '社内｜C'].map((name, i) => ({
+    name, root: '/' + i, total: i === 2 ? 0 : 1, replies: i === 1 ? 2 : 0, state: 'ok' as const, counts: {}, errors: []
+  }))
+  const h = html(model({ panel: true, summaries })).split('ほかの案件の私の番')[1]!.split('</section>')[0]!
+  assert.match(h, /<small>社内｜<\/small>A.*返事 2<b class="count">1<\/b>.*<small>社内｜<\/small>B/)
+  assert.match(h, /class="zero-fold" data-fold="zero"><summary>私の番なし 1<\/summary>.*<\/small>C<\/span><\/button>/)
+  assert.doesNotMatch(h, /返事 0|返事待ち|案件を押すと/)
+  assert.equal(newUi().theme, 'auto')
+  assert.match(CSS, /\.ck\.pnl \{[^}]*--fs-l:var\(--fs-m\)/)
+  assert.match(CSS, /\.ck\.pnl \.section-title \{ font-size:var\(--fs-xs\)/)
+})
+
+test('東京の午前0時に繰り上げ、今日・3日以内・すべてで前面の追加欄と案件別の件数を保つ', () => {
+  const now = Date.parse('2026-12-31T15:00Z')
+  const summaries = ['甲', '乙', '丙'].map((name, i) => ({
+    name, root: '/' + i, total: i, dueDays: i ? ['2027-01-01'] : [], replies: 0, state: 'ok' as const, counts: {}, errors: []
+  }))
+  const memos = ['2026-12-31', '2027-01-01', '2027-01-04', '2027-01-05', undefined].map((due, i) => ({
+    id: String(i), text: '<本文' + i + '>', project: i ? '甲' : '未分類', due
+  }))
+  const m = model({ panel: true, summaries, focused: '/1', memos }, [])
+  const draw = (memoFilter: Ui['memoFilter'], t = now) => render(m, { ...newUi(), pane: 'memo', memoFilter }, t, svg)
+  const h = draw('today')
+  assert.match(h, /data-pane="memo" aria-selected="true">メモ <span class="count">2/)
+  assert.match(h, /今日 <span>2.*3日以内 <span>3.*すべて <span>5/)
+  assert.match(h, /今日期限2件（全体3件）/)
+  assert.match(h, /data-project="乙"[\s\S]*私の番 1[\s\S]*data-add="乙"[\s\S]*data-project="甲"[\s\S]*data-fold="memoMore"[\s\S]*data-add="丙"/)
+  assert.match(h, /memo-date overdue/)
+  assert.equal(h.match(/窓口へ/g)?.length, 1)
+  assert.doesNotMatch(h, /<本文|本文2/)
+  assert.equal(draw('today', now - 1).match(/data-row=/g)?.length, 1)
+  assert.equal(draw('3d').match(/data-row=/g)?.length, 3)
+  assert.equal(draw('all').match(/data-row=/g)?.length, 5)
+  assert.doesNotMatch(draw('all'), /memoMore/)
 })

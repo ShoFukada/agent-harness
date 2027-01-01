@@ -1,9 +1,10 @@
+import { memoHtml, todayCount } from './memo-view.ts'
 import { actionVerb, COWORK_ID, STAGES, stageOf, FORMS, FORM_LABEL, KIND_LABEL, doneText, isSynthetic, permitEffect, permitTarget, sentOps, timeOf, type Card, type ConsultMemo, type OpType, type Sent, type StreamForm, type TaskState } from './model.ts'
 import { fmtDate, nearDate, tokyoDay, upcomingMilestones } from './dates.ts'
 import { REPLY_LABEL, STOP_LABEL, byUrgency, countedRow, statusFallback, routeProblem, type IdleTask, type JobState, type JobView, type Row, type TaskView } from './state.ts'
 import {
   fromHref, jobStatus, issueBadges, actsHtml, draftText, coworkHtml, cardContent, excerptHtml, standbyHtml, points, inlineRich, linkedNote, loginNotice, cleanupRow, ago, backgroundParts, dueHtml, esc, fld, isSoft, keyOf, linkBtn, manualHtml, mono, note, optionsHtml, otherHtml, OWNER_STATE, ownerHtml, rich, choresHtml, sampleHtml, sp, stripHtml, toastsHtml, rowId,
-  type Board, type Model, type Theme, type Ui, type VRow
+  themeSwitch, type Board, type Model, type Ui, type VRow
 } from './view.ts'
 import { markdown } from './markdown.ts'
 import { answeredCount, askBoxHtml, viewAsks } from './window-asks.ts'
@@ -743,17 +744,18 @@ export function renderWindow(m: Model, ui: Ui, now: number, svg: Svg): string {
   // 欄を外して読めたもの（1 枚のカードの書き間違い）は 1 行に畳み、読めない・繋がらないものだけを赤で出す。
   const soft = errs.filter(isSoft)
   const hard = errs.filter((e) => !soft.includes(e))
-  const theme = `<span class="seg" role="group" aria-label="地の色">${(['light', 'dark', 'auto'] as Theme[]).map((t) => `<button type="button" data-theme="${t}" aria-pressed="${ui.theme === t}">${t === 'light' ? '明' : t === 'dark' ? '暗' : '自動'}</button>`).join('')}</span>`
-  if (!b) {
-    return `<div class="ck win" data-theme="${ui.dark ? 'dark' : 'light'}"><div class="wtop"><span class="pj">操縦席</span><div class="flags">${theme}</div></div>
-      <div class="calm pad"><b>操縦席がありません</b>${errs.map((e) => `<p class="mut">${esc(e)}</p>`).join('')}</div>${toastsHtml(ui, now)}</div>`
-  }
+  const theme = themeSwitch(ui)
   // 要対応の件数だけを濃く出す。対応済みの件数は返すものではないので弱く出す。
   const tabBtn = (k: Tab, label: string, n?: number, quiet = false) =>
     `<button type="button" role="tab" data-tab="${k}" aria-selected="${tab === k}">${label}${n === undefined ? '' : `<span class="n${n && !quiet ? '' : ' z'}">${n}</span>`}</button>`
+  const memoTab = tabBtn('memo', 'メモ', todayCount(m, now))
+  if (!b) {
+    return `<div class="ck win" data-theme="${ui.dark ? 'dark' : 'light'}"><div class="wtop"><span class="pj">操縦席</span><div class="tabs" role="tablist">${tabBtn('todo', '要対応')}${memoTab}</div><div class="flags">${theme}</div></div>
+      ${tab === 'memo' ? `<main class="wbody memo-body">${memoHtml(m, ui, now)}</main>` : `<div class="calm pad"><b>操縦席がありません</b>${errs.map((e) => `<p class="mut">${esc(e)}</p>`).join('')}</div>`}${toastsHtml(ui, now)}</div>`
+  }
   const stuck = b.d.counts.stuck
   const total = b.d.total
-  const body = tab === 'todo' ? viewTodo(b, ui, now, svg) : tab === 'whole' ? viewWhole(b, ui, now, svg) : tab === 'asks' ? viewAsks(b, ui, now) : viewDone(b, ui, now, svg)
+  const body = tab === 'memo' ? memoHtml(m, ui, now) : tab === 'todo' ? viewTodo(b, ui, now, svg) : tab === 'whole' ? viewWhole(b, ui, now, svg) : tab === 'asks' ? viewAsks(b, ui, now) : viewDone(b, ui, now, svg)
   const answered = answeredCount(b, ui)
   const open = ui.sideOpen !== false
   const unsent = m.boards.filter((x) => x.v.signal?.state === 'failed').map((x) =>
@@ -762,11 +764,11 @@ export function renderWindow(m: Model, ui: Ui, now: number, svg: Svg): string {
   const orcaBtns = `<span class="orcab"><button class="btn quiet" type="button" data-orca="open">Orca で開く</button><button class="btn quiet" type="button" data-orca="sync"${!front || front.root === b.root ? ' disabled' : ''}>Orca に合わせる</button></span>`
   return `<div class="ck win${open ? ' side-open' : ''}" data-theme="${ui.dark ? 'dark' : 'light'}">
     <div class="wtop"><button class="sidebtn" type="button" data-side="toggle" aria-controls="wcases" aria-expanded="${open}">案件の一覧</button><span class="pj">${esc(b.v.cockpit!.workspace.name)}</span>
-      <div class="tabs" role="tablist">${tabBtn('todo', '要対応', total)}${tabBtn('whole', '全体')}${tabBtn('asks', 'やりとり', answered || undefined)}${tabBtn('done', '対応済み', b.d.closed.length || undefined, true)}</div>
+      <div class="tabs" role="tablist">${tabBtn('todo', '要対応', total)}${tabBtn('whole', '全体')}${tabBtn('asks', 'やりとり', answered || undefined)}${tabBtn('done', '対応済み', b.d.closed.length || undefined, true)}${memoTab}</div>
       <div class="flags">${stuck ? `<span class="err">停止中 ${stuck} 件</span>` : ''}
         ${orcaBtns}${theme}</div></div>
     <div class="wmain">${open ? `${casesSide(m, b, orcaBtns)}<button class="wscrim" type="button" data-side="close" aria-label="案件の一覧を閉じる"></button>` : ''}<div class="wcol">
     ${hard.length || unsent.length ? `<div class="werrs" role="alert">${hard.map((e) => `<div>${esc(e)}</div>`).join('')}${unsent}</div>` : ''}
     ${sinceHtml(ui.since, b.root, now)}${choresHtml(b.d.gaps, soft.length, 'wnotes')}
-    <main class="wbody split">${body}</main></div></div>${toastsHtml(ui, now, b.root)}</div>`
+    <main class="wbody ${tab === 'memo' ? 'memo-body' : 'split'}">${body}</main></div></div>${toastsHtml(ui, now, b.root)}</div>`
 }

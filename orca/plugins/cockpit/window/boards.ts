@@ -101,8 +101,8 @@ export function createBoards(opts: {
     const drafts = lint(files.cockpit?.cards ?? [])
     return {
       state: !root ? 'no-workspace' : files.missing ? 'missing' : 'ok',
-      root, live: files.live, cockpit: files.cockpit, log: files.log, figures: files.figures, errors: files.errors,
-      archive: files.archive, ...(ws ? facts(ws) : { workers: [] }),
+      root, cockpit: files.cockpit, log: files.log, figures: files.figures, errors: files.errors,
+      archive: files.archive, ...(ws ? facts(ws) : { workers: [], live: files.live }),
       notifiedOp: root ? await readNotified(opts.dir, root) : 0, signal: ws?.signal, handoff: files.handoff, drafts: await drafts
     }
   }

@@ -1319,7 +1319,7 @@ test('自動の合図と押した送り直しが重なっても、同じ操作�
   let release!: () => void
   const gate = new Promise<void>((r) => (release = r))
   const { s, port, post } = await start([{ worktreeId: 'r::a', path: a, parentWorktreeId: null, agents: [] }], a, undefined, undefined, undefined, undefined, {
-    notifyRun: async (_from, id) => { sent.push(id); await gate }
+    notifyRun: async (_from, id) => { sent.push(id); await gate; return [] }
   })
   await listen(port, s.token).until(() => sent.length === 1)
   const manual = post('notify', { root: a })
@@ -1850,7 +1850,7 @@ test('窓の配信と操作の返事は同じ案件の中身を返し、追記�
   const feed = listen(port, s.token)
   const first = await feed.until((v) => ready(v) && !!board(v, b)?.current)
   const { boards, ...summary } = first
-  assert.deepEqual(summary, { focused: a, unseen: [{ name: '操縦席の無い案件', path: bare }], live: 3, errors: [] })
+  assert.deepEqual(summary, { theme: 'auto', memos: [], focused: a, unseen: [{ name: '操縦席の無い案件', path: bare }], live: 3, errors: [] })
   assert.deepEqual(boards.map((v) => v.root), [a, b, c])
   const prev = board(first, a)!
   const op = { root: a, item_id: 'r5', item_rev: 1, type: 'accept' }
@@ -2278,4 +2278,92 @@ test('三4・三5 裏の接続だけの間は見回りが作業場所の一覧�
   await tick()
   await new Promise(r => setTimeout(r, 60))
   assert.equal(state.reads, reads + 1)
+})
+
+test('固定ページの外観とメモを全画面で共有し、外部の書き換えと再起動を反映する', async () => {
+  const { a, b, rows } = workspaces()
+  const { origin, port, dir, post, s, orca } = await start(rows, a)
+  const window = listen(port, s.token)
+  await window.until(ready)
+  const page = await pinned(origin, b)
+  const pane = listen(port, page.token + '&' + page.query.slice(1))
+  await pane.until(v => v.theme === 'auto')
+  assert.match(await (await fetch(origin)).text(), /prefers-color-scheme:dark/)
+  const headers = { 'x-cockpit-token': page.token }
+  assert.equal((await post('theme', { theme: 'dark' }, headers)).status, 403)
+  assert.equal((await post('theme' + page.query, { theme: 'other' }, headers)).status, 400)
+  assert.equal((await post('theme' + page.query, { theme: 'dark' }, headers)).status, 200)
+  await Promise.all([window, pane].map(x => x.until(v => v.theme === 'dark')))
+  assert.deepEqual(JSON.parse(readFileSync(path.join(dir, 'ui.json'), 'utf8')), { theme: 'dark' })
+  const file = path.join(dir, 'memo.md')
+  await fsp.writeFile(file + '.tmp', '## 未分類\n- 手書き\n')
+  await fsp.rename(file + '.tmp', file)
+  await Promise.all([window, pane].map(x => x.until(v => v.memos?.[0]?.text === '手書き')))
+  const other = createServer({ port: 0, orca, dir })
+  servers.push(other)
+  const w = listen(await other.listen(), other.token)
+  await w.until(v => v.theme === 'dark' && v.memos?.length === 1)
+})
+
+test('固定ページの送信は保存済みの行に限り、窓口の端末に届いたときだけ消す', async () => {
+  const { a, b, rows } = workspaces()
+  const { origin, post, calls, dir, orca } = await start(rows, b)
+  const { token, query, read } = await pinned(origin, b)
+  await read()
+  const send = (body: unknown) => post('memo' + query, body, { 'x-cockpit-token': token })
+  const text = '保存した本文'
+  const add = { type: 'add', project: '案件A', text }
+  assert.equal((await post('memo?at=' + encodeURIComponent(a), add, { 'x-cockpit-token': token })).status, 403)
+  assert.equal((await send(add)).status, 200)
+  const id = (await read()).memos![0]!.id
+  const op = { type: 'send', to: 'main', id }
+  assert.equal((await send({ ...op, text: '別の文' })).status, 400)
+  assert.equal((await send({ ...op, id: 'なし' })).status, 409)
+  assert.match((await send({ ...op, to: 'cowork' })).body.error, /相談役/)
+  assert.equal(calls.filter(c => c[0] === 'send').length, 0)
+  const original = orca.send
+  orca.send = async () => { throw Error('端末が閉じています') }
+  assert.match((await send(op)).body.error, /端末が閉じています/)
+  assert.match(readFileSync(path.join(dir, 'memo.md'), 'utf8'), /保存した本文/)
+  orca.send = original
+  assert.equal((await send(op)).status, 200)
+  assert.deepEqual(calls.at(-1), ['send', 'term_main', text])
+  assert.deepEqual((await read()).memos, [])
+})
+
+test('窓口と相談役のチャットを分けて送る。済んだ担当を除き題に相談を含む担当を優先する', async () => {
+  const a = workspace('chat', { '.orca/cockpit.json': cockpit('案件A', {
+    main: { session: 'chat-main', run_id: 'run_main' },
+    streams: ['s1', 's2', 's3'].map(id => ({ id, title: id, form: 'cowork' })),
+    owners: [
+      { id: 'a', title: '相談済み', stream: 's1', state: 'done', session: 'old' },
+      { id: 'b', title: '資料', stream: 's2', session: 'draft' },
+      { id: 'c', title: '常設相談役', stream: 's3', session: 'advisor' }
+    ]
+  }) })
+  const { origin, post, orca } = await start([{ worktreeId: 'a', parentWorktreeId: null, path: a, agents: [] }], a)
+  const calls: string[][] = []
+  orca.tell = async (session, text) => { calls.push([session, text]); return true }
+  const { read } = await pinned(origin, a)
+  for (const to of ['main', 'cowork']) {
+    await post('memo', { type: 'add', project: '案件A', text: to })
+    const id = (await read()).memos![0]!.id
+    assert.equal((await post('memo', { type: 'send', id, to })).status, 200)
+  }
+  assert.deepEqual(calls, [['chat-main', 'main'], ['advisor', 'cowork']])
+})
+
+test('窓口のsessionの記載がない本線では、同じ場所の相談タブと窓口を区別する', async () => {
+  const root = workspace('chat', { '.orca/cockpit.json': cockpit('案件A', { main: { run_id: 'run_main' } }) })
+  const { origin, post, orca } = await start([{ worktreeId: 'a', parentWorktreeId: null, path: root, agents: [] }], root, undefined, [
+    { kind: 'chat', worktree: root, session: 'card', title: 'カードの相談', state: 'working' },
+    { kind: 'chat', worktree: root, session: 'desk', title: '開発 窓口', state: 'done' }
+  ])
+  const calls: string[] = []
+  orca.tell = async session => { calls.push(session); return false }
+  const { read } = await pinned(origin, root)
+  await post('memo', { type: 'add', project: '案件A', text: '相談' })
+  const id = (await read()).memos![0]!.id
+  assert.equal((await post('memo', { type: 'send', id, to: 'main' })).status, 200)
+  assert.deepEqual(calls, ['desk'])
 })

@@ -152,6 +152,10 @@ export type Derived = {
 export type StaleStatus = { basis: string[]; was?: string[] }
 
 export const countedRow = (r: Pick<Row, 'card'>) => COUNTED.includes(r.card.kind)
+export const dueDays = (queue: Row[]) => queue.flatMap(r => {
+  const time = r.card.due && countedRow(r) ? Date.parse(r.card.due) : NaN
+  return Number.isFinite(time) ? [tokyoDay(time)] : []
+})
 
 const RANK: Record<CardKind, number> = { stuck: 0, permit: 1, decide: 2, send: 3, review: 4, consult: 5, inbox: 6, talk: 7, report: 8 }
 const dueKey = (r: Row) => (r.card.kind === 'stuck' ? -Infinity : r.card.due ? dueAt(r.card.due) || Infinity : Infinity)
@@ -686,7 +690,7 @@ function accepted(v: CardView, log: UserLog): boolean {
 }
 
 /** 開いている（解けていない）外の待ちか。date は東京の日付がその日に来るまで。 */
-export const waitOpen = (w: Wait | undefined, today: string): w is Wait =>
+export const waitOpen = (w: Wait | undefined, today: string): boolean =>
   !!w && (w.kind === 'slot' || (w.kind === 'date' ? today < (w.on ?? '') : !waitMet(w)))
 
 /**
@@ -762,7 +766,7 @@ export function judgeTasks(c: Cockpit, log: UserLog, views: CardView[], facts: O
     else if (fix) set('run', 'record', fix)
     else if (reply) set('wait', 'record', cardHold(reply, 'reply', `${reply.card.awaiting?.who ?? '相手'}の返事待ち（${reply.card.awaiting?.what ?? reply.card.title}）`))
     else if (standby) set('idle', 'record', cardHold(standby, 'after', `順番待ち（「${pending.get(standby.card.id)!.title}」の完了待ち）`))
-    else if (waitOpen(t.wait, today)) {
+    else if (t.wait && waitOpen(t.wait, today)) {
       const x = t.wait
       set(x.kind === 'slot' ? 'idle' : 'wait', 'record', {
         kind: x.kind, label: waitLabel(x), since: x.since,

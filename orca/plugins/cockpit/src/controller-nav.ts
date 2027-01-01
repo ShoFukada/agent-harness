@@ -8,9 +8,9 @@ export const narrow = () => matchMedia('(max-width:640px)').matches
 
 export const tabOf = (c: Ctx): Tab => (c.win ? c.ui.tab ?? 'todo' : 'todo')
 /** 今のタブで右に出しているもの（j・k の今の位置）。全体はタスクの id。 */
-export const current = (c: Ctx) => ({ todo: c.ui.sel, whole: c.ui.task, asks: c.ui.thread, done: c.ui.doneSel })[tabOf(c)]
+export const current = (c: Ctx) => ({ memo: undefined, todo: c.ui.sel, whole: c.ui.task, asks: c.ui.thread, done: c.ui.doneSel })[tabOf(c)]
 /** キーで返答・協議する票。全体では開いている受信だけ（要対応で選んだまま隠れた票に返答しない）。 */
-export const cardKey = (c: Ctx) => ({ todo: c.ui.sel, whole: openInbox(c), asks: undefined, done: c.ui.doneSel })[tabOf(c)]
+export const cardKey = (c: Ctx) => ({ memo: undefined, todo: c.ui.sel, whole: openInbox(c), asks: undefined, done: c.ui.doneSel })[tabOf(c)]
 /** 全体の「届いた連絡」に今出ている受信の票（案件が切り替わった・片付いたあとに前の票へ返答しない）。 */
 function openInbox(c: Ctx): string | undefined {
   const r = c.rows.get(c.ui.sel ?? '')
