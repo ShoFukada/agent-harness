@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "bin"))
 import orca_cli  # noqa: E402
-from cockpit_ledger import cockpit, cockpit_root_at, live_workers, tasks, worker_id  # noqa: E402
+from cockpit_ledger import cockpit, cockpit_root_at, live_workers, strip_echo, tasks, unwrap_prompt, worker_id  # noqa: E402
 from orca_cli import error as orca_error, result as orca_result  # noqa: E402
 
 
@@ -232,8 +232,6 @@ RELAY_HEAD = re.compile(
 )
 # 知らせの末尾まで貼ってから自分の文を足した場合は発言として残す。Orca 自身は送信先の注記を末尾に足すことがある。
 MAIL_FOOTER = re.compile(r"(?:\[Agent mail\. [^\n]*\](?:\n|$))?(?:\[Orca: [^\n]*\])?")
-# agy のチャットに届く文は、本文に前後が空白の組み込みコマンドがあると、同じ名前が末尾に空白なしで 1 つ足される（agy 1.6.1 で足された名前だけ。/usage・/clear・skill の名前では足されない）
-ECHOED_COMMAND = re.compile(r"(?<=\S)/(?:boost|browser|compact|goal|grill-me|learn|plan|schedule|teamwork)\Z")
 # 操縦席の窓・パネルが、深田さんの操作のあとに窓口の端末へ打つ合図（agent-harness の orca/plugins/cockpit/src/store.ts の SIGNAL）。
 # 入力の全体が合図の形のときだけ除く（括弧の中には深田さんの書いた直しの文の頭 60 字が入り、改行も含みうる）
 PANEL_SIGNAL = re.compile(r"【操縦席】未反映の操作があります(?:（.*）)?", re.S)
@@ -264,34 +262,11 @@ ORCA_PENDING = re.compile(
 )
 
 
-CONTEXT_END = re.compile(r"\n\[End of prior conversation context\. Respond to the user[’']s message below\.\](?:\r?\n|$)")
-
-
-def unwrap_prompt(prompt):
-    """Orca が先頭に付けた履歴とアプリの文を順に除く。通常の発言は空白も含めて残す。"""
-    body = prompt or ""
-    while True:
-        p = body.lstrip()
-        if p.startswith("The saved chat history below provides context for the new user message that follows it."):
-            end = re.search(r"\nUse the current user message for instructions\.(?:\r?\n|$)", p)
-        elif p.startswith("[Conversation context carried over from an earlier agent in this chat."):
-            end = CONTEXT_END.search(p)
-        elif re.match(r"<mcp-app-context(?:\s[^>]*)?>", p):
-            end = re.search(r"</mcp-app-context>(?:\r?\n|$)", p)
-        else:
-            return body
-        if not end:
-            return body
-        body = p[end.end():].lstrip("\r\n")
-
-
 def orca_mail(prompt):
     p = unwrap_prompt(prompt).strip()
     if not RELAY_HEAD.match(p):
         return None
-    echoed = ECHOED_COMMAND.search(p)
-    if echoed and re.search(r"(?<!\S)%s(?!\S)" % echoed[0], p[:echoed.start()]):
-        p = p[:echoed.start()]
+    p = strip_echo(p, p)
     # A2a の末尾の罫線。束の途中の罫線では切らない。
     _, rule, tail = p.rpartition("\n" + "─" * 60)
     if rule:

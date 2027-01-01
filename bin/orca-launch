@@ -302,7 +302,7 @@ def utterance_section(root, reqs):
                 except ValueError:
                     continue
                 if isinstance(v, dict) and isinstance(v.get("id"), str) and isinstance(v.get("prompt"), str):
-                    full[v["id"]] = v["prompt"]
+                    full[v["id"]] = ledger.unwrap_prompt(v["prompt"])
     except OSError:
         pass
     # 全文があれば発言ごとに 1 つ、無ければ依頼ごとの引用を全部残す（同じ発言の別の箇所を引いた依頼もある）

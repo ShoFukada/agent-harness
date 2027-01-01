@@ -298,7 +298,7 @@ class Utterances(Base):
         kept = ["Orca restarted. って出たけど何？", self.RESTART + "\n何これ？", "これ何？\n" + self.RESTART]
         for prompt in [self.RESTART, *kept]:
             self.hook("UserPromptSubmit", prompt=prompt)
-        self.assertEqual([r["prompt"] for r in self.jsonl("notices.jsonl")], [self.RESTART])
+        self.assertEqual(self.jsonl("notices.jsonl"), [])
         self.assertEqual([r["prompt"] for r in self.jsonl("utterances.jsonl")], kept)
 
     def test_carried_context_only_records_current_words(self):
@@ -311,8 +311,31 @@ class Utterances(Base):
             self.hook("UserPromptSubmit", prompt=prefix + body)
         self.assertTrue(is_relay(self.CONTEXT.strip()))
         self.hook("UserPromptSubmit", prompt=self.CONTEXT + "/compact")
-        self.assertEqual([r["prompt"] for r in self.jsonl("notices.jsonl")], [self.RESTART, mail])
+        self.assertEqual([r["prompt"] for r in self.jsonl("notices.jsonl")], [mail])
         self.assertEqual([r["prompt"] for r in self.jsonl("utterances.jsonl")], ["neonにしました。"] * 2)
+
+    def test_echoed_command_from_history_is_not_speech(self):
+        prefix = self.CONTEXT.replace("以前の会話", "先に /compact を実行")
+        mail = "──── From: term_1 (status) ────\nSubject: 経過\nOK\n" + "─" * 60
+        for text in (mail, self.RESTART):
+            self.hook("UserPromptSubmit", prompt=prefix + text + "/compact")
+        self.assertEqual(self.jsonl("utterances.jsonl"), [])
+        self.assertEqual([r["prompt"] for r in self.jsonl("notices.jsonl")], [mail])
+
+    def test_incomplete_or_quoted_context_is_kept(self):
+        prompts = [self.CONTEXT.split("\n")[0] + " ってどういう意味？", self.CONTEXT.split("[End")[0],
+                   self.CONTEXT[:-12], '<mcp-app-context id="example">\n途中']
+        for prompt in prompts:
+            self.hook("UserPromptSubmit", prompt=prompt)
+        self.assertEqual([r["prompt"] for r in self.jsonl("utterances.jsonl")], prompts)
+
+    def test_context_end_accepts_trailing_spaces_and_crlf(self):
+        prefixes = [self.CONTEXT, "The saved chat history below provides context for the new user message that follows it.\n"
+                    "履歴\nUse the current user message for instructions.\n\n",
+                    '<mcp-app-context id="example">\n情報\n</mcp-app-context>\n\n']
+        for prefix in prefixes:
+            self.hook("UserPromptSubmit", prompt=(prefix.rstrip() + " \t\n\n").replace("\n", "\r\n") + "本文")
+        self.assertEqual([r["prompt"] for r in self.jsonl("utterances.jsonl")], ["本文"] * 3)
 
     def test_old_context_is_removed_only_on_read(self):
         path = os.path.join(self.root, ".orca", "cockpit", "utterances.jsonl")
@@ -367,6 +390,10 @@ class MainWithoutCockpit(Base):
         self.assertEqual([(u["id"], u["prompt"], u["session"], u["at"]) for u in self.jsonl("utterances.jsonl")],
                          [("u-1", text, SESSION, self.now), ("u-2", "次", SESSION, self.now)])
         self.assertEqual(sorted(os.listdir(os.path.join(self.root, ".orca", "cockpit"))), ["keep.lock", "utterances.jsonl"])
+
+    def test_only_current_words_are_kept_after_context(self):
+        self.hook("UserPromptSubmit", env=self.orca, prompt=Utterances.CONTEXT + "続き")
+        self.assertEqual([r["prompt"] for r in self.jsonl("utterances.jsonl")], ["続き"])
 
     def test_notices_are_not_her_utterances(self):
         self.hook("UserPromptSubmit", env=self.orca, prompt="<task-notification>\n<summary>x</summary>\n</task-notification>")

@@ -7,6 +7,42 @@ import re
 from orca_cli import orca
 
 
+# agy のチャットに届く文は、本文に前後が空白の組み込みコマンドがあると、同じ名前が末尾に空白なしで 1 つ足される（agy 1.6.1 で足された名前だけ。/usage・/clear・skill の名前では足されない）
+ECHOED_COMMAND = re.compile(r"(?<=\S)/(?:boost|browser|compact|goal|grill-me|learn|plan|schedule|teamwork)\Z")
+
+
+def strip_echo(body, source):
+    echoed = ECHOED_COMMAND.search(body.rstrip())
+    if echoed and re.search(r"(?<!\S)%s(?!\S)" % echoed[0], source):
+        return body[:echoed.start()]
+    return body
+
+
+CONTEXT_END = re.compile(r"\n\[End of prior conversation context\. Respond to the user[’']s message below\.\][ \t]*(?:\r?\n|$)")
+
+
+def unwrap_prompt(prompt):
+    """Orca が先頭に付けた履歴とアプリの文を順に除く。通常の発言は空白も含めて残す。"""
+    prompt = prompt or ""
+    body = prompt
+    while True:
+        p = body.lstrip()
+        if p.startswith("The saved chat history below provides context for the new user message that follows it."):
+            end = re.search(r"\nUse the current user message for instructions\.[ \t]*(?:\r?\n|$)", p)
+        elif p.startswith("[Conversation context carried over from an earlier agent in this chat."):
+            end = CONTEXT_END.search(p)
+        elif re.match(r"<mcp-app-context(?:\s[^>]*)?>", p):
+            end = re.search(r"</mcp-app-context>[ \t]*(?:\r?\n|$)", p)
+        else:
+            if body != prompt:
+                # agy は取り除いた履歴にしかないコマンド名も末尾に足す。
+                return strip_echo(body, prompt[:len(prompt) - len(body)])
+            return body
+        if not end:
+            return body
+        body = p[end.end():].lstrip("\r\n")
+
+
 def cockpit_path(root):
     return os.path.join(root, ".orca", "cockpit.json")
 

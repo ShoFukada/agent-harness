@@ -1052,6 +1052,16 @@ class LaunchTest(unittest.TestCase):
         self.assertNotIn("u-9", spec)
         self.assertNotIn("省いた", spec)
 
+    def test_cockpit_task_removes_history_before_limiting_the_brief(self):
+        prompt = ("[Conversation context carried over from an earlier agent in this chat.]\n" + "履歴" * 6000 +
+                  "\n[End of prior conversation context. Respond to the user’s message below.]\n\n今の依頼の全文")
+        root = self.cockpit([], said=[{"id": "u-2", "quote": "今の依頼"}], utter=[{"id": "u-2", "prompt": prompt}])
+        r = self.run_cockpit(root)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        spec = self.spec_text()
+        self.assertIn("深田（u-2）:\n> 今の依頼の全文", spec)
+        self.assertNotIn("履歴履歴", spec)
+
     def test_cockpit_task_keeps_each_quote_and_skips_broken_lines(self):
         # 記録に無い同じ発言を別の依頼が別の箇所で引いたら両方残す。UTF-8 が途中で切れた行があってもほかの行は読む（Codex 中 4・5）
         root = self.cockpit([], said=[{"id": "u-1", "quote": "前半の引用"}],

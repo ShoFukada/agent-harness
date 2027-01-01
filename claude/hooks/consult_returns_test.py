@@ -65,7 +65,7 @@ class ConsultCard(ConsultBase):
 
     def test_her_words_in_the_consult_are_recorded_with_the_card_without_the_main_role(self):
         self.launch()
-        out = self.say("案 A で。あと見積書も送って")
+        out = self.say('<mcp-app-context id="example">\n履歴\n</mcp-app-context>\n\n案 A で。あと見積書も送って')
         [u] = self.jsonl("utterances.jsonl")
         self.assertEqual((u["id"], u["card"], u["session"], u["prompt"]), ("u-1", "d21", "s-consult", "案 A で。あと見積書も送って"))
         self.assertNotIn("メイン", out)
@@ -694,7 +694,7 @@ class AskFromWindow(Base):
 
     def test_the_question_from_the_window_is_her_words_and_the_launch_is_not(self):
         self.launch("R2", question="凡例は何個がいい？")
-        self.say("5 つでどう？")
+        self.say('<mcp-app-context id="example">\n履歴\n</mcp-app-context>\n\n5 つでどう？')
         rows = self.jsonl("utterances.jsonl")
         self.assertEqual([(u["id"], u["ask"], u["prompt"]) for u in rows], [("u-1", "ask1", "凡例は何個がいい？"), ("u-2", "ask1", "5 つでどう？")])
         self.assertNotIn("card", rows[0])
