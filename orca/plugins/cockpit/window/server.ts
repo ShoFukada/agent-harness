@@ -7,6 +7,7 @@ import http from 'node:http'
 import { stripTypeScriptTypes } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { fileURLToPath } from 'node:url'
 import type { clipDraft } from '../src/clip.ts'
 import type { draftLinter } from '../src/lint.ts'
@@ -87,6 +88,54 @@ export function askCli(cmd: string): AskCmd {
         reject(new Error(why.length > 300 ? `${why.slice(0, 300)}…` : why))
       })
     )
+}
+
+async function activeProfile(index: string): Promise<string> {
+  try {
+    const id = JSON.parse(await fsp.readFile(index, 'utf8'))?.activeProfileId
+    if (typeof id === 'string' && id && id !== '.' && id !== '..' && !/[\\/\0]/.test(id)) return id
+  } catch {
+    // プロファイルを選んでいない環境では既定を使う。
+  }
+  return 'local-default'
+}
+
+function zoomScale(level: number) {
+  const zoom = Math.round(Math.pow(1.2, level) * 10000) / 10000
+  return zoom >= 0.5 && zoom <= 2 ? zoom : undefined
+}
+
+function profileZoom(file: string) {
+  try {
+    const db = new DatabaseSync(file, { readOnly: true })
+    try {
+      const row = db.prepare("SELECT payload FROM profile_state_documents WHERE domain = 'ui'").get()
+      if (typeof row?.payload !== 'string') return
+      const level = JSON.parse(row.payload)?.uiZoomLevel
+      if (Number.isFinite(level)) return zoomScale(level) ?? 1
+    } finally {
+      db.close()
+    }
+  } catch {
+    // 古い形式や読み取り失敗時は Preferences を参照する。
+    return undefined
+  }
+}
+
+async function preferencesZoom(file: string) {
+  try {
+    const prefs = JSON.parse(await fsp.readFile(file, 'utf8'))
+    for (const hosts of Object.values(prefs?.partition?.per_host_zoom_levels ?? {})) {
+      for (const [key, level] of Object.entries(hosts ?? {})) {
+        if (!key.endsWith('/renderer/index.html') || typeof level !== 'number') continue
+        const scale = zoomScale(level)
+        if (scale !== undefined) return scale
+      }
+    }
+  } catch {
+    return 1
+  }
+  return 1
 }
 
 export function createServer(opts: Options) {
@@ -196,31 +245,23 @@ export function createServer(opts: Options) {
     broadcast(true)
   }
 
-  const preferences = path.join(opts.home ?? os.homedir(), 'Library/Application Support/orca/Preferences')
-  let zoomCache: { mtimeMs: number; scale: number } | undefined
+  const orcaRoot = path.join(opts.home ?? os.homedir(), 'Library/Application Support/Orca')
+  const index = path.join(orcaRoot, 'orca-profile-index.json')
+  const preferences = path.join(orcaRoot, 'Preferences')
+  let zoomCache: { key: string; scale: number } | undefined
   async function orcaZoom() {
-    try {
-      const { mtimeMs } = await fsp.stat(preferences)
-      if (zoomCache?.mtimeMs === mtimeMs) return zoomCache.scale
-      const prefs = JSON.parse(await fsp.readFile(preferences, 'utf8'))
-      const partitions = prefs?.partition?.per_host_zoom_levels ?? {}
-      let scale = 1
-      outer: for (const hosts of Object.values(partitions)) {
-        for (const [key, level] of Object.entries(hosts ?? {})) {
-          if (!key.endsWith('/renderer/index.html') || typeof level !== 'number') continue
-          const zoom = Math.round(Math.pow(1.2, level) * 10000) / 10000
-          if (zoom >= 0.5 && zoom <= 2) {
-            scale = zoom
-            break outer
-          }
-        }
-      }
-      zoomCache = { mtimeMs, scale }
-      return scale
-    } catch {
-      zoomCache = undefined
-      return 1
-    }
+    const id = await activeProfile(index)
+    const file = path.join(orcaRoot, 'profiles', id, 'profile-state.db')
+    // チェックポイントまでは DB 本体が変わらず、WAL だけが更新される。
+    const stamps = await Promise.all([index, file, file + '-wal', preferences].map(async name => {
+      const stat = await fsp.stat(name).catch(() => undefined)
+      return stat && [stat.mtimeMs, stat.size]
+    }))
+    const key = JSON.stringify([id, ...stamps])
+    if (zoomCache?.key === key) return zoomCache.scale
+    const scale = (stamps[1] && profileZoom(file)) ?? await preferencesZoom(preferences)
+    zoomCache = { key, scale }
+    return scale
   }
   async function windowView(at: string | null) {
     const view = await boardView(at)

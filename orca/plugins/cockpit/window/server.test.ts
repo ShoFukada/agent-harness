@@ -4,6 +4,7 @@ import { promises as fsp, chmodSync, existsSync, mkdirSync, mkdtempSync, readFil
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, test, type TestContext } from 'node:test'
 import { ASK_SCREEN, PERMIT_SCREEN, sampleBrowser, writeSample } from '../fixtures/demo.ts'
 import { FAKE_LINT, OLD_M1 } from '../fixtures/drafts.ts'
@@ -2428,10 +2429,63 @@ test('メモが届いたか不明なときは再送前の確認を促し、画�
   }
 })
 
+async function zoomPanel(t: TestContext) {
+  const { a, rows } = workspaces()
+  const home = tmp('cockpit-home-')
+  const root = path.join(home, 'Library/Application Support/Orca')
+  const { origin } = await start(rows, a, undefined, undefined, undefined, 0, { home })
+  const { read } = await pinned(origin, a)
+  function profile(id = 'local-default') {
+    const dir = path.join(root, 'profiles', id)
+    mkdirSync(dir, { recursive: true })
+    const db = new DatabaseSync(path.join(dir, 'profile-state.db'))
+    t.after(() => db.close())
+    db.exec('PRAGMA journal_mode=WAL; CREATE TABLE profile_state_documents(domain TEXT PRIMARY KEY, payload TEXT)')
+    const update = db.prepare("INSERT OR REPLACE INTO profile_state_documents VALUES ('ui', ?)")
+    return (uiZoomLevel: number | string) => update.run(JSON.stringify({ uiZoomLevel }))
+  }
+  return { root, profile, zoom: async () => (await read()).orcaZoom }
+}
+
+test('固定パネルは古い Preferences よりプロファイルの等倍を優先する', async t => {
+  const { root, profile, zoom } = await zoomPanel(t)
+  const set = profile()
+  writeFileSync(path.join(root, 'Preferences'), JSON.stringify({
+    partition: { per_host_zoom_levels: { a: { '/renderer/index.html': -1 } } }
+  }))
+  assert.equal(await zoom(), 0.8333)
+  set('0')
+  assert.equal(await zoom(), 0.8333)
+  set(0)
+  assert.equal(await zoom(), 1)
+  set(10)
+  assert.equal(await zoom(), 1)
+})
+
+test('固定パネルは WAL への追記で倍率を更新する', async t => {
+  const { profile, zoom } = await zoomPanel(t)
+  const set = profile()
+  for (const [level, scale] of [[-1, 0.8333], [0, 1], [1, 1.2]] as const) {
+    set(level)
+    assert.equal(await zoom(), scale)
+  }
+})
+
+test('固定パネルは選択中のプロファイルを使い、不正な ID は既定に戻す', async t => {
+  const { root, profile, zoom } = await zoomPanel(t)
+  profile()(-1)
+  profile('other')(1)
+  const index = path.join(root, 'orca-profile-index.json')
+  for (const activeProfileId of ['other', '../profiles/other', '..', 'a\\b']) {
+    writeFileSync(index, JSON.stringify({ activeProfileId }))
+    assert.equal(await zoom(), activeProfileId === 'other' ? 1.2 : 0.8333)
+  }
+})
+
 test('固定パネルは Preferences の更新に追従し、読めない倍率は等倍に戻す', async () => {
   const { a, rows } = workspaces()
   const home = tmp('cockpit-home-')
-  const file = path.join(home, 'Library/Application Support/orca/Preferences')
+  const file = path.join(home, 'Library/Application Support/Orca/Preferences')
   mkdirSync(path.dirname(file), { recursive: true })
   const { origin, port, s } = await start(rows, a, undefined, undefined, undefined, 0, { home })
   const { read } = await pinned(origin, a)
