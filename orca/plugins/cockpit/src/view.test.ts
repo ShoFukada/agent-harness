@@ -535,6 +535,7 @@ test('東京の午前0時に繰り上げ、今日・3日以内・すべてで前
   assert.match(h, /今日 <span>2.*3日以内 <span>3.*すべて <span>5/)
   assert.match(h, /今日期限2件（全体3件）/)
   assert.match(h, /data-project="乙"[\s\S]*私の番 1[\s\S]*data-add="乙"[\s\S]*data-project="甲"[\s\S]*data-fold="memoMore"[\s\S]*data-add="丙"/)
+  assert.match(h, /data-fold="memoMore"><summary>ほかの案件/)
   assert.match(h, /memo-date overdue/)
   assert.equal(h.match(/窓口へ/g)?.length, 1)
   assert.doesNotMatch(h, /<本文|本文2/)

@@ -210,7 +210,7 @@ export function orcaCli(bin = 'orca', signal?: AbortSignal): Orca {
         }
       ),
     screen: async (terminal) => (((await run(['terminal', 'read', '--terminal', terminal, '--screen'])).terminal as { tail?: string[] } | undefined)?.tail ?? []),
-    send: async (terminal, text) => void (await run(['terminal', 'send', '--terminal', terminal, '--text', text, '--enter'])),
+    send: async (terminal, text) => void (await run(['terminal', 'send', '--terminal', terminal, '--text=' + text, '--enter'])),
     keys: async (terminal, text) => void (await run(['terminal', 'send', '--terminal', terminal, '--text', text])),
     reply: async (from, id, body) => void (await run(['orchestration', 'reply', '--id', id, '--from', from, '--body-file', '-'], body)),
     sendTo: async (from, to, subject, body) =>

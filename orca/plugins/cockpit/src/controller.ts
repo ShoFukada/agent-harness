@@ -174,14 +174,16 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
   const onMemo = memoControls(c)
   function closeMenu() {
     const menu = app.querySelector<HTMLDetailsElement>('.more-menu[open]')
-    if (!menu) return false
+    if (!menu) return
     menu.open = false
     ui.open.menu = false
-    return true
   }
   document.addEventListener('click', e => {
     if (!(e.target as Element).closest?.('.more-menu summary')) closeMenu()
   }, true)
+  document.addEventListener('focusin', e => {
+    if (!(e.target as Element).closest?.('.more-menu')) closeMenu()
+  })
   const act = acts(c)
   const ask = asks(c)
   const tid = tidy(c)
@@ -252,7 +254,13 @@ export function mount(t: Transport, opts: { panel?: boolean; window?: boolean } 
 
   document.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return
-    if (e.key === 'Escape' && closeMenu()) return
+    if (app.querySelector('.more-menu[open]')) {
+      if (e.key === 'Escape') {
+        closeMenu()
+        app.querySelector<HTMLElement>('.more-menu summary')?.focus()
+      }
+      return
+    }
     if (/^(Escape|Enter|j|k|t|u|[1-9])$/.test(e.key)) dismissKeptToast()
     const typing = (e.target as Element).closest?.('textarea,input')
     // ボタンやリンクの上の Enter はその操作にする（選んだあと「担当と話す」に移って Enter で決まらないように）。

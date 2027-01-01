@@ -998,7 +998,17 @@ test('固定パネルの外観は配信で変わり、メニューは選択、�
   s.click('.place')
   assert.equal(menu().open, false)
   menu().open = true
+  s.$('button[data-theme="light"]')!.focus()
+  for (const key of ['j', '1', 'k']) s.key(key)
+  assert.equal(s.ui.sel, undefined)
+  assert.deepEqual(s.ui.picked, {})
   s.key('Escape')
+  assert.equal(menu().open, false)
+  assert.ok(document.activeElement === s.$('.more-menu summary'))
+  menu().open = true
+  s.$('button[data-theme="dark"]')!.focus()
+  assert.ok(menu().open)
+  s.$('button[data-pane="memo"]')!.focus()
   assert.equal(menu().open, false)
 })
 
@@ -1073,4 +1083,122 @@ test('本文の保存中に窓口へ送ると、保存後のIDだけを渡す', 
   gate.resolve({ edited: 'new' })
   await s.flush()
   assert.deepEqual(calls, [{ type: 'edit', id: 'old', text: '新しい文' }, { type: 'send', id: 'new', to: 'main' }])
+})
+
+function memoPanel() {
+  const v = view()
+  const project = v.cockpit!.workspace.name
+  const s = setup([v], { panel: true })
+  s.w.happyDOM.setViewport({ width: 360, height: 800 })
+  const memos = ['上', '下'].map(id => ({ id, project, text: id + 'の文', due: '2026-11-21' }))
+  const show = (rows = memos) => {
+    s.ctl.receive({ views: [v], focused: R, memos: rows })
+    s.ctl.draw()
+  }
+  show()
+  s.click('[data-pane="memo"]')
+  const edit = s.$('[data-edit="上"]') as HTMLTextAreaElement
+  const press = (field: HTMLElement, key: string) => field.dispatchEvent(new s.w.KeyboardEvent('keydown', { key, bubbles: true }) as never)
+  const input = (value: string) => {
+    edit.focus()
+    edit.value = value
+    edit.dispatchEvent(new s.w.Event('input', { bubbles: true }) as never)
+  }
+  const click = (action: string, row = '上') => {
+    const button = s.$(`[data-row="${row}"] [data-memo="${action}"]`)!
+    const down = new s.w.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+    button.dispatchEvent(down as never)
+    assert.ok(down.defaultPrevented)
+    assert.ok(document.activeElement === edit)
+    button.click()
+  }
+  return { ...s, project, edit, input, show, press, memos, click }
+}
+
+for (const action of ['main', 'cowork', 'done', 'due', '下の行']) test('編集中に押した操作を保存後に1回だけ実行する ' + action, async () => {
+  const s = memoPanel()
+  const gate = Promise.withResolvers<{ edited: string }>()
+  const calls: unknown[] = []
+  s.t.memo = async op => { calls.push(op); return op.type === 'edit' ? gate.promise : {} }
+  s.input('本文\n\t続き')
+  if (action === '下の行') s.click('done', '下')
+  else s.click(action)
+  assert.deepEqual(calls, [{ type: 'edit', id: '上', text: '本文 続き' }])
+  s.show([{ ...s.memos[0]!, id: '変更後', text: '本文 続き' }, s.memos[1]!])
+  assert.equal(s.$('.memo-conflict'), null)
+  gate.resolve({ edited: '変更後' })
+  await s.flush()
+  const id = '変更後'
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1], action === '下の行' ? { type: 'done', id: '下' }
+    : action === 'due' ? { type: 'due', id, due: '2026-11-24' }
+    : action === 'done' ? { type: 'done', id } : { type: 'send', id, to: action })
+  assert.equal(s.$('.memo-conflict'), null)
+})
+
+test('本文の保存に失敗しても下書きを保ち、送信を止め、Escapeで破棄する', async () => {
+  const s = memoPanel()
+  const calls: unknown[] = []
+  s.t.memo = async op => { calls.push(op); throw Error('通信失敗') }
+  s.input('失わない文')
+  s.click('main')
+  await s.flush()
+  s.show()
+  assert.deepEqual(calls, [{ type: 'edit', id: '上', text: '失わない文' }])
+  assert.equal(s.edit.value, '失わない文')
+  assert.match(s.$('.toast')!.textContent!, /通信失敗/)
+  s.input('取り消す')
+  s.press(s.edit, 'Escape')
+  s.show()
+  assert.equal(s.edit.value, '上の文')
+  assert.ok(document.activeElement !== s.edit)
+  assert.equal(calls.length, 1)
+})
+
+test('保存中に他の画面で行が変わっても下書きと新しい本文が両方残る', async () => {
+  const s = memoPanel()
+  s.t.memo = async () => { throw Error('このメモは変更または削除されました') }
+  s.input('手元の下書き')
+  s.edit.blur()
+  s.show([{ ...s.memos[0]!, id: '外部', text: '外部の文' }])
+  await s.flush()
+  assert.equal((s.$('.memo-conflict textarea') as HTMLTextAreaElement).value, '手元の下書き')
+  assert.equal((s.$('[data-edit="外部"]') as HTMLTextAreaElement).value, '外部の文')
+  s.$('[data-memo="discard"]')!.click()
+  assert.equal(s.$('.memo-conflict'), null)
+})
+
+test('追加欄の末尾にある実在日を期間より優先し、存在しない日付は本文に残す', async () => {
+  const s = memoPanel()
+  const calls: unknown[] = []
+  s.t.memo = async op => { calls.push(op); return {} }
+  const add = s.$('[data-add]') as HTMLInputElement
+  add.focus()
+  for (const date of ['2028-02-29', '2027-02-29']) {
+    add.value = '確認\tする @' + date
+    s.press(add, 'Enter')
+    await s.flush()
+    assert.equal(add.value, '')
+  }
+  assert.deepEqual(calls, [
+    { type: 'add', project: s.project, text: '確認 する', due: '2028-02-29' },
+    { type: 'add', project: s.project, text: '確認 する @2027-02-29', due: '2026-11-21' }
+  ])
+})
+
+test('追加欄への貼り付けは改行が消える前にタブとまとめて空白に変える', async () => {
+  const s = memoPanel()
+  const calls: unknown[] = []
+  s.t.memo = async op => { calls.push(op); return {} }
+  const add = s.$('[data-add]') as HTMLInputElement
+  add.focus()
+  const clipboardData = new s.w.DataTransfer()
+  clipboardData.setData('text/plain', '資料\r\n\t確認 @2027-01-04')
+  const paste = new s.w.ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true })
+  add.dispatchEvent(paste as never)
+  assert.ok(paste.defaultPrevented)
+  assert.equal(add.value, '資料 確認 @2027-01-04')
+  s.press(add, 'Enter')
+  await s.flush()
+  assert.deepEqual(calls, [{ type: 'add', project: s.project, text: '資料 確認', due: '2027-01-04' }])
 })

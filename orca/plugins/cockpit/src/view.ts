@@ -49,6 +49,7 @@ export type Ui = {
   undos: { root: string; opId: number; itemId: string; rev: number; label: string; title: string; to: string; until: number }[]
   memoFilter?: MemoFilter
   memoDraft?: Map<string, string>
+  memoEdits?: Map<string, Memo & { saving?: boolean }>
   memoUndos?: { id: string; until: number }[]
   pane?: 'queue' | 'side' | 'memo'
   tab?: 'todo' | 'whole' | 'asks' | 'done' | 'memo'

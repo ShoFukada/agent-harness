@@ -8,16 +8,25 @@ import { changeMemo, listMemos, type Removed } from './memo.ts'
 import { orcaCli } from './orca-cli.ts'
 import { resolveWorkspace, workspaceMap } from './workspace.ts'
 
+function ancestor(active: string, matches: (dir: string) => boolean) {
+  for (let dir = active; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    if (matches(dir)) return dir
+  }
+}
+
 async function projectOf(value: string, dir: string) {
   if (!path.isAbsolute(value) && !value.startsWith('.') && !value.startsWith('~/') && (value.includes('｜') || !existsSync(value))) return value.trim()
   const active = path.resolve(value.startsWith('~/') ? path.join(os.homedir(), value.slice(2)) : value)
   const file = (root: string) => path.join(root, '.orca', 'cockpit.json')
-  let root: string | undefined = active
-  if (!existsSync(file(active))) {
-    const rows = await orcaCli(process.env.COCKPIT_ORCA ?? 'orca').ps().catch(() => [])
+  const hasBoard = (root: string) => existsSync(file(root))
+  const gitRoot = ancestor(active, d => existsSync(path.join(d, '.git')))
+  let root = [active, gitRoot].find((d): d is string => !!d && hasBoard(d))
+  if (!root) {
+    const rows = await orcaCli(process.env.COCKPIT_ORCA ?? 'orca').ps()
     const mapping = workspaceMap(dir)
     const roots = new Set<string>()
-    const candidates = [active, ...rows.map(r => r.path), ...mapping.values()]
+    const tree = ancestor(active, d => d === gitRoot || rows.some(r => r.path === d) || mapping.has(d)) ?? active
+    const candidates = [tree, ...rows.map(r => r.path), ...mapping.values()]
     let main: string | undefined
     try {
       const common = execFileSync('git', ['-C', active, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
@@ -27,11 +36,10 @@ async function projectOf(value: string, dir: string) {
       // OrcaにはGitの管理外の作業場所もある。
     }
     for (const p of candidates) {
-      for (let d = p; d !== path.dirname(d); d = path.dirname(d)) {
-        if (existsSync(file(d))) { roots.add(d); break }
-      }
+      const board = ancestor(p, hasBoard)
+      if (board) roots.add(board)
     }
-    root = resolveWorkspace(active, rows, roots, mapping)?.root
+    root = resolveWorkspace(tree, rows, roots, mapping)?.root
     if (!root && main) root = resolveWorkspace(main, [], roots, mapping)?.root
   }
   const name = root && JSON.parse(readFileSync(file(root), 'utf8')).workspace?.name

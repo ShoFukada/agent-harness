@@ -98,3 +98,41 @@ test('同文のメモを二重送信せず、送信中の外部編集は上書�
   await assert.rejects(sending({ ...request, id: (await listMemos(dir))[0]!.id }), /送信済み/)
   assert.equal(readFileSync(file, 'utf8'), changed)
 })
+
+test('cockpit-memoは子のサブディレクトリから別リポジトリの親案件を選び、一覧の取得失敗時は本線に書かない', async t => {
+  const { dir, file, cli, list } = setup(t)
+  const parent = path.join(dir, '依頼元')
+  const main = path.join(dir, '資料')
+  const child = path.join(dir, '作業中')
+  const sub = path.join(child, 'src', 'docs')
+  for (const root of [parent, main]) {
+    mkdirSync(path.join(root, '.orca'), { recursive: true })
+    writeFileSync(path.join(root, '.orca/cockpit.json'), JSON.stringify({ workspace: { name: path.basename(root) } }))
+  }
+  await promisify(execFile)('git', ['init', '-q', main])
+  await promisify(execFile)('git', ['-C', main, '-c', 'user.name=Test', '-c', 'user.email=t@example.org', 'commit', '-qm', 'initial', '--allow-empty'])
+  await promisify(execFile)('git', ['-C', main, 'worktree', 'add', '-q', '--detach', child])
+  mkdirSync(sub, { recursive: true })
+  const worktrees = [
+    { worktreeId: 'p', path: parent, repoId: 'parent', agents: [] },
+    { worktreeId: 'm', path: main, repoId: 'docs', isMainWorktree: true, agents: [] },
+    { worktreeId: 'c', path: child, repoId: 'docs', parentWorktreeId: 'p', agents: [] }
+  ]
+  const bin = path.join(dir, 'orca')
+  writeFileSync(bin, `#!/bin/sh\ncat <<'END'\n${JSON.stringify({ result: { worktrees } })}\nEND\n`, { mode: 0o755 })
+  await cli('add', '--project', sub, '子から追加')
+  assert.equal((await list())[0]!.project, '依頼元')
+  const before = readFileSync(file, 'utf8')
+  writeFileSync(bin, '#!/bin/sh\necho \'{"ok":false,"error":{"message":"一覧取得失敗"}}\'\nexit 1\n')
+  await assert.rejects(cli('add', '--project', sub, '誤記'), /一覧取得失敗/)
+  assert.equal(readFileSync(file, 'utf8'), before)
+})
+
+test('新しい見出しの前は末尾の改行数によらず空行を1つだけ入れる', async t => {
+  const { dir, file } = setup(t)
+  for (const end of ['', '\n', '\n\n', '\n \n\n']) {
+    writeFileSync(file, '## 前\n- 本文' + end)
+    await changeMemo(dir, { type: 'add', project: '次', text: '追加' })
+    assert.equal(readFileSync(file, 'utf8'), '## 前\n- 本文\n\n## 次\n- [ ] 追加\n')
+  }
+})

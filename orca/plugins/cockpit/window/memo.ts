@@ -2,12 +2,10 @@ import { createHash } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { lockMemo, writeAtomic } from '../src/store.ts'
-import { memoLimit, type Memo, type MemoTarget } from '../src/memo.ts'
+import { isDay, memoBody, memoLimit, type Memo, type MemoTarget } from '../src/memo.ts'
 import { HttpError } from './actions.ts'
 
 const heading = /^##[ \t]+(.+)$/
-const suffix = /\s+@(\d{4}-\d{2}-\d{2})$/
-const isDay = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().startsWith(s)
 const single = (v: unknown) => typeof v === 'string' && !/[\x00-\x1f\x7f]/.test(v) && v.trim()
 
 export function dueDay(value: unknown, now = Date.now()) {
@@ -46,9 +44,7 @@ function parse(source: string) {
     const body = line.slice(1).trim()
     if (/^\[[xX]\]/.test(body) || body === '[ ]') continue
     const value = body.replace(/^\[ \]\s+/, '').trim()
-    const date = suffix.exec(value)?.[1]
-    const due = date && isDay(date) ? date : undefined
-    const text = due ? value.replace(suffix, '') : value
+    const { text, due } = memoBody(value)
     if (!text) continue
     const project = section.name
     const key = JSON.stringify([project, text, due])
@@ -80,7 +76,7 @@ export async function listMemos(dir: string) {
 }
 
 function format(text: string, due?: string) {
-  if (!due && isDay(suffix.exec(text)?.[1] ?? '')) throw new HttpError(400, '末尾の@YYYY-MM-DDは期限用です。本文と期限を分けてください')
+  if (!due && memoBody(text).due) throw new HttpError(400, '末尾の@YYYY-MM-DDは期限用です。本文と期限を分けてください')
   return '- [ ] ' + text + (due ? ' @' + due : '')
 }
 
@@ -112,7 +108,7 @@ export async function changeMemo(dir: string, b: Record<string, unknown>, hooks:
         while (end > section.start + 1 && !lines[end - 1]!.trim()) end--
         lines.splice(undo ? Math.min(section.start + undo.offset, section.end) : end, 0, line)
       } else {
-        if (lines.length && lines.at(-1)) lines.push('')
+        while (lines.length && !lines.at(-1)!.trim()) lines.pop()
         if (lines.length) lines.push('')
         lines.push('## ' + project, line, '')
       }

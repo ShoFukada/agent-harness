@@ -2,6 +2,7 @@
 import path from 'node:path'
 import { UNFILED } from '../src/memo.ts'
 import { memoActions } from './memo.ts'
+import { deliveryUnknown } from './answer.ts'
 import { endpoint } from './lead.ts'
 import { ASK_ID, askItem, escapeAskSections, overlay, textError, unanswered, type Card, type Cockpit } from '../src/model.ts'
 import { polish } from '../src/polish.ts'
@@ -15,7 +16,7 @@ import { openTarget } from './open.ts'
 import { mailboxOf, type MailOrca } from './mail.ts'
 import type { signals } from './notify.ts'
 import { agentsIn, automationFact, type OrcaSnapshot } from './orca-snapshot.ts'
-import { CHAT_HANDLE, descendants } from './orca-state.ts'
+import { CHAT_HANDLE, descendants, screenAsk } from './orca-state.ts'
 import type { Options } from './server.ts'
 import type { Ws } from './boards.ts'
 import { answers, HttpError, ownerFor, recordOp, str } from './actions.ts'
@@ -68,14 +69,26 @@ export function createApi(ctx: ApiCtx): Api {
       ...(web ? { url: str(b.url) } : { path: str(b.path) }) })
   }
 
-  function mainTarget(ws: Ws) {
-    const main = ws.files.cockpit?.main
-    const terminal = main?.terminal ? [main.terminal, agentsOf(ws.root, ws.files).main?.terminalId].find(liveTerminal) : undefined
-    const chats = ctx.snap().owners.filter(x => x.kind === 'chat' && x.worktree === ws.root)
-      .sort((x, y) => Number(x.state === 'done') - Number(y.state === 'done') || (y.updatedAt ?? 0) - (x.updatedAt ?? 0))
-    const candidates = chats.filter(x => !ws.files.cockpit?.owners?.some(o => o.session === x.session))
-    const chat = candidates.find(x => x.title?.includes('窓口')) ?? (candidates.length === 1 ? candidates[0] : undefined)
-    return { terminal, session: main?.session || (!main?.terminal && !ctx.snap().ownersStale ? chat?.session : undefined), tab: chats[0]?.title }
+  const chatsAt = (root: string) => ctx.snap().owners.filter(x => x.kind === 'chat' && x.worktree === root)
+
+  function memoMain(ws: Ws) {
+    const { main, owners } = ws.files.cockpit!
+    if (main?.terminal || main?.session || ctx.snap().ownersStale) return main ?? {}
+    const desks = chatsAt(ws.root).filter(x => x.title?.includes('窓口'))
+    const session = desks.length === 1 ? desks[0]?.session : undefined
+    return { session: owners?.some(o => o.session === session) ? undefined : session }
+  }
+
+  async function checkTerminal(ws: Ws, terminal: string) {
+    const { main, workers } = agentsOf(ws.root, ws.files)
+    const stop = [main, ...workers].find(a => a?.terminalId === terminal)?.stop
+    if (stop === 'dead') throw Error('送信先の端末が閉じています')
+    const waiting = '送信先の端末が確認待ちで止まっています。先に確認へ答えてください'
+    if (stop === 'blocked' || stop === 'waiting') throw Error(waiting)
+    if (orca.screen) {
+      const lines = await orca.screen(terminal)
+      if (screenAsk(lines, 'permit') || screenAsk(lines, 'question')) throw Error(waiting)
+    }
   }
 
   const updateMemo = memoActions(opts.dir, async (row, to) => {
@@ -86,12 +99,19 @@ export function createApi(ctx: ApiCtx): Api {
     const advisors = (c.owners ?? []).filter(o => o.state !== 'done' && c.streams.some(s => s.id === o.stream && s.form === 'cowork'))
     const advisor = advisors.find(o => o.title?.includes('相談')) ?? advisors[0]
     if (to === 'cowork' && !advisor) throw new HttpError(409, '稼働中の相談役がいません')
+    let sending = false
     try {
-      const target = to === 'main' ? mainTarget(ws) : await endpoint(c, advisor!, orca)
-      if (target.terminal && liveTerminal(target.terminal)) return await orca.send(target.terminal, row.text)
+      const target = to === 'main' ? memoMain(ws) : await endpoint(c, advisor!, orca)
+      if (liveTerminal(target.terminal)) {
+        await checkTerminal(ws, target.terminal)
+        sending = true
+        return await orca.send(target.terminal, row.text)
+      }
       if (!target.session || !orca.tell) throw Error('送信先のチャットまたは端末が見つかりません')
+      sending = true
       await orca.tell(target.session, row.text)
     } catch (e) {
+      if (sending && deliveryUnknown(e)) throw new HttpError(409, '届いたか確かめられません。再送する前に相手のチャットや端末を確認してください')
       throw new HttpError(409, (e as Error).message)
     }
   })
@@ -105,7 +125,9 @@ export function createApi(ctx: ApiCtx): Api {
     const s = ctx.snap()
     const o = ownerFor(ctx.snap(), ws, c, card)
     if (o.how === 'main') {
-      const { terminal, tab } = mainTarget(ws)
+      const terminal = c.main?.terminal ? [c.main.terminal, agentsOf(ws.root, ws.files).main?.terminalId].find(liveTerminal) : undefined
+      const tab = chatsAt(ws.root)
+        .sort((x, y) => Number(x.state === 'done') - Number(y.state === 'done') || (y.updatedAt ?? 0) - (x.updatedAt ?? 0))[0]?.title
       return terminal ? { terminal, how: '窓口の端末' } : { worktree: ws.root, how: '窓口', tab: tab ?? '窓口' }
     }
     const who = `担当「${o.title}」`

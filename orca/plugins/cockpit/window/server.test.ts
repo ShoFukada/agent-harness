@@ -5,7 +5,7 @@ import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, test, type TestContext } from 'node:test'
-import { sampleBrowser, writeSample } from '../fixtures/demo.ts'
+import { ASK_SCREEN, PERMIT_SCREEN, sampleBrowser, writeSample } from '../fixtures/demo.ts'
 import { FAKE_LINT, OLD_M1 } from '../fixtures/drafts.ts'
 import { sample, sampleChain } from '../fixtures/sample.ts'
 import { draftLinter } from '../src/lint.ts'
@@ -658,6 +658,8 @@ test('チャットへの返事は、「--」で始まる文も改行も 1 つの
   chmodSync(bin, 0o755)
   assert.equal(await orcaCli(bin).tell!('s-1', '--now\n"引用"'), true)
   assert.deepEqual(readFileSync(path.join(dir, 'args'), 'utf8').split('\0'), ['agent', 'send', '--id', 'orca_session_id:s-1', '--text=--now\n"引用"', '--json', ''])
+  await orcaCli(bin).send('term_main', '--enter --help')
+  assert.deepEqual(readFileSync(path.join(dir, 'args'), 'utf8').split('\0'), ['terminal', 'send', '--terminal', 'term_main', '--text=--enter --help', '--enter', '--json', ''])
   // 断られたときは、届いたことにしない。
   writeFileSync(bin, '#!/bin/sh\necho \'{"ok":true,"result":{"status":"refused","code":"agent_session_ended","message":"The chat has ended"}}\'\n')
   await assert.rejects(orcaCli(bin).tell!('s-1', 'x'), /The chat has ended/)
@@ -2366,4 +2368,62 @@ test('窓口のsessionの記載がない本線では、同じ場所の相談タ�
   const id = (await read()).memos![0]!.id
   assert.equal((await post('memo', { type: 'send', id, to: 'main' })).status, 200)
   assert.deepEqual(calls, ['desk'])
+})
+
+async function memoDestination(main: object, titles: string[] = [], state: PsAgent['state'] = 'working') {
+  const { a, rows } = workspaces()
+  rows[0]!.agents = [agent('t:main', { state })]
+  writeFileSync(path.join(a, '.orca/cockpit.json'), cockpit('案件A', {
+    main,
+    streams: [{ id: 's1', title: '相談', form: 'cowork' }],
+    owners: [{ id: 'o', stream: 's1', terminal: 'term_w1', title: '相談役' }]
+  }))
+  const { origin, post, orca, calls, dir } = await start(rows, a, undefined,
+    titles.map((title, i) => ({ title, kind: 'chat', session: 's' + i, worktree: a, state: 'working' })))
+  orca.tell = async (session, text) => { calls.push(['tell', session, text]); return false }
+  const { read } = await pinned(origin, a)
+  await post('memo', { type: 'add', project: '案件A', text: '残す本文' })
+  const id = (await read()).memos![0]!.id
+  async function refused(reason: RegExp, to = 'main') {
+    const r = await post('memo', { type: 'send', to, id })
+    assert.equal(r.status, 409)
+    assert.match(r.body.error, reason)
+    assert.match(readFileSync(path.join(dir, 'memo.md'), 'utf8'), /残す本文/)
+    assert.deepEqual(calls.filter(([op]) => op === 'tell' || op === 'send'), [])
+  }
+  return { orca, refused }
+}
+
+test('メモは確認待ちの窓口と相談役へ送らず、一覧が作業中でも端末に問いが出ていれば止める', async () => {
+  const main = { terminal: 'term_main' }
+  const reason = /送信先の端末が確認待ちで止まっています。先に確認へ答えてください/
+  const stopped = await memoDestination(main, [], 'waiting')
+  await stopped.refused(reason)
+  await stopped.refused(reason, 'cowork')
+  const { orca, refused } = await memoDestination(main)
+  for (const lines of [ASK_SCREEN, PERMIT_SCREEN]) {
+    orca.screen = async terminal => { assert.equal(terminal, 'term_main'); return lines }
+    await refused(reason)
+  }
+})
+
+test('メモは閉じた窓口の代わりに別端末やチャットを選ばず、窓口の題がない場合や複数ある場合も残す', async () => {
+  const reason = /送信先/
+  await (await memoDestination({ terminal: 'term_gone' }, ['窓口'])).refused(reason)
+  await (await memoDestination({}, ['質問'])).refused(reason)
+  await (await memoDestination({}, ['窓口', '別の窓口'])).refused(reason)
+})
+
+test('メモが届いたか不明なときは再送前の確認を促し、画面を読めないだけなら送らない', async () => {
+  const desk = await memoDestination({ terminal: 'term_main' })
+  const chat = await memoDestination({ session: 's' })
+  const reason = /届いたか確かめられません。再送する前に相手のチャットや端末を確認してください/
+  desk.orca.screen = async () => { throw Object.assign(Error('画面取得失敗'), { code: 'ETIMEDOUT' }) }
+  await desk.refused(/画面取得失敗/)
+  desk.orca.screen = async () => []
+  for (const code of ['ETIMEDOUT', 'runtime_timeout', 'operation_unknown']) {
+    desk.orca.send = chat.orca.tell = async () => { throw Object.assign(Error('不明'), { code }) }
+    await desk.refused(reason)
+    await chat.refused(reason)
+  }
 })

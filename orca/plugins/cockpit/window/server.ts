@@ -294,7 +294,7 @@ export function createServer(opts: Options) {
   const tailnet = opts.tailnetHosts ?? []
   const hosts = () => [`127.0.0.1:${port}`, `localhost:${port}`, ...tailnet]
   const origins = () => [`http://127.0.0.1:${port}`, `http://localhost:${port}`, ...tailnet.map((h) => `https://${h}`)]
-  // at を外したり差し替えたりしても、固定ページのトークンでほかの案件を操作できない。
+  // 固定ページのトークンでは他案件のカードや端末を直接操作できない。全案件で共有するのは外観とメモだけ。
   const pageToken = (at: string | null) => at === null ? token : createHmac('sha256', token).update(at).digest('base64url')
   const tokenOk = (got: unknown, at: string | null) => {
     const expected = pageToken(at)

@@ -850,9 +850,6 @@ body { margin:0; }
 }
 @media (hover:hover) {
   .ck .memo-row:not(:hover):not(:focus-within) .memo-send { visibility:hidden; }
-  @container (max-width:419px) {
-    .ck .memo-row:not(:hover):not(:focus-within) .memo-send { display:none; }
-  }
 }
 .ck .memos summary { cursor:pointer; font-size:var(--fs-xs); color:var(--ink2); }
 .ck .memos button:hover { background:var(--rule2); }
