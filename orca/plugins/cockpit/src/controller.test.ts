@@ -1115,6 +1115,18 @@ function memoPanel() {
   return { ...s, project, edit, input, show, press, memos, click }
 }
 
+test('2行目のメモ操作にフォーカスしたまま再描画しても同じ行の操作に留まる', () => {
+  const s = memoPanel()
+  for (const action of ['done', 'due', 'main', 'cowork']) {
+    const selector = `[data-row="下"] [data-memo="${action}"]`
+    const control = s.$(selector)!
+    control.focus()
+    s.ctl.draw()
+    assert.ok(document.activeElement === control, action)
+    assert.ok(s.$(selector) === control, action)
+  }
+})
+
 for (const action of ['main', 'cowork', 'done', 'due', '下の行']) test('編集中に押した操作を保存後に1回だけ実行する ' + action, async () => {
   const s = memoPanel()
   const gate = Promise.withResolvers<{ edited: string }>()

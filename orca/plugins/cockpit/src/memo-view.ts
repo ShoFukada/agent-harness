@@ -13,10 +13,10 @@ function memoRow(row: Memo, ui: Ui, send: boolean, today: string, later: string)
   const label = !due ? '期限なし' : due === today ? '今日' : due === later ? '3日後' : due.slice(5).replace('-', '/')
   const next = due === today ? '3日後' : due === later ? '期限なし' : '今日'
   return `<li class="memo-row" data-row="${id}">
-    <input type="checkbox" data-memo="done" aria-label="完了にする（${esc(text)}）">
+    <input type="checkbox" data-memo="done" data-id="${id}" aria-label="完了にする（${esc(text)}）">
     <textarea rows="1" data-edit="${id}" aria-label="メモ本文"${draft?.saving ? ' readonly' : ''}>${esc(draft?.text ?? text)}</textarea>
-    <button class="memo-date${due && due < today ? ' overdue' : ''}" data-memo="due" title="${due ?? label}。押すと${next}に変更">${label}</button>
-    ${send ? '<span class="memo-send"><button data-memo="main">窓口へ</button><button data-memo="cowork">相談役へ</button></span>' : ''}
+    <button class="memo-date${due && due < today ? ' overdue' : ''}" data-memo="due" data-id="${id}" title="${due ?? label}。押すと${next}に変更">${label}</button>
+    ${send ? `<span class="memo-send"><button data-memo="main" data-id="${id}">窓口へ</button><button data-memo="cowork" data-id="${id}">相談役へ</button></span>` : ''}
   </li>`
 }
 
