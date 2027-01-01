@@ -61,7 +61,7 @@ function show(): void {
     notice.textContent = missing ? errors.join('。') : ''
     if (missing) return
   }
-  ctl.receive({ theme: last.theme, memos: last.memos, views: last.boards, summaries: last.summaries, focused: last.focused, unseen: last.unseen, live: last.live, errors })
+  ctl.receive({ orcaZoom: last.orcaZoom, theme: last.theme, memos: last.memos, views: last.boards, summaries: last.summaries, focused: last.focused, unseen: last.unseen, live: last.live, errors })
   ctl.draw()
 }
 

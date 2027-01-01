@@ -209,6 +209,7 @@ export type FocusResult = { focused: boolean; how?: string }
 /** 常駐のプロセスが窓のページに SSE で送る全体。 */
 export type Theme = 'light' | 'dark' | 'auto'
 export type WindowView = {
+  orcaZoom?: number
   theme?: Theme
   memos?: import('./memo.ts').Memo[]
   summaries?: BoardSummary[]

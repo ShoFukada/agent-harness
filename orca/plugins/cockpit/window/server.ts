@@ -196,10 +196,36 @@ export function createServer(opts: Options) {
     broadcast(true)
   }
 
+  const preferences = path.join(opts.home ?? os.homedir(), 'Library/Application Support/orca/Preferences')
+  let zoomCache: { mtimeMs: number; scale: number } | undefined
+  async function orcaZoom() {
+    try {
+      const { mtimeMs } = await fsp.stat(preferences)
+      if (zoomCache?.mtimeMs === mtimeMs) return zoomCache.scale
+      const prefs = JSON.parse(await fsp.readFile(preferences, 'utf8'))
+      const partitions = prefs?.partition?.per_host_zoom_levels ?? {}
+      let scale = 1
+      outer: for (const hosts of Object.values(partitions)) {
+        for (const [key, level] of Object.entries(hosts ?? {})) {
+          if (!key.endsWith('/renderer/index.html') || typeof level !== 'number') continue
+          const zoom = Math.round(Math.pow(1.2, level) * 10000) / 10000
+          if (zoom >= 0.5 && zoom <= 2) {
+            scale = zoom
+            break outer
+          }
+        }
+      }
+      zoomCache = { mtimeMs, scale }
+      return scale
+    } catch {
+      zoomCache = undefined
+      return 1
+    }
+  }
   async function windowView(at: string | null) {
     const view = await boardView(at)
     if (memoError) view.errors.push(memoError)
-    return { ...view, theme, memos }
+    return { ...view, theme, memos, orcaZoom: at === null ? undefined : await orcaZoom() }
   }
   async function boardView(at: string | null) {
     const errors = warning ? [warning] : []
@@ -307,7 +333,7 @@ export function createServer(opts: Options) {
     const imports = nonce && Object.fromEntries([...SERVED].map(rel => ['/' + rel, '/' + rel + query]))
     const map = nonce ? `<script type="importmap" nonce="${nonce}">${JSON.stringify({ imports })}</script>` : ''
     return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;background:#f8f8f8;color:#1f1f1f}@media(prefers-color-scheme:dark){html,body{background:#181818;color:#e6e6e6}}</style>
+<style>html,body{margin:0;background:#f8f8f8;color:#1f1f1f}@media(prefers-color-scheme:dark){html,body{background:#141414;color:#ebebeb}}</style>
 <meta name="cockpit-token" content="${pageToken(at)}"><title>操縦席</title><link rel="icon" href="/favicon.ico${query}"></head><body><div id="loading" role="status" style="padding:12px;font:14px system-ui;opacity:.7">操縦席を読み込んでいます…</div>${map}<script type="module" src="/window/page.ts${query}"></script></body></html>`
   }
 

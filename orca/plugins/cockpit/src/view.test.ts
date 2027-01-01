@@ -286,7 +286,8 @@ test('子では案件の見出しとこの場所の仕事が私の番より前�
   assert.ok(h.indexOf('AWS 構成案') < h.indexOf('配車画面の改修'))
   assert.equal(h.match(/class="t">AWS 構成案<\/span>/g)?.length, 1)
   const noMatch = html(model({ panel: true, allTotal: 17 }, []), { ...newUi(), pane: 'side' })
-  assert.match(text(noMatch), /操縦席なし。ほかの案件の私の番は下に出ます/)
+  assert.match(text(noMatch), /操縦席なし/)
+  assert.doesNotMatch(noMatch, /下に出ます|一緒に進めている仕事|>私の番 0|>0<\/span>/)
   assert.ok(noMatch.includes('data-pane='))
 })
 
@@ -410,9 +411,10 @@ test('t270 パネルの5状態で見出しと切り替えを保ち、ほかの�
   const summaries = [0, 1, 2].map((total) => ({ root: '/w' + total, name: '仕事' + total, state: 'ok' as const, total, replies: 1, counts: {}, errors: [] }))
   for (const current of [v, { ...v, here: ['s2'] }, undefined, { ...v, cockpit: { ...v.cockpit!, cards: [] } }, { ...v, cockpit: undefined, errors: ['読めません'] }]) {
     const h = html(model({ panel: true, summaries, focused: v.root }, current ? [current] : []))
-    assert.match(text(h), /外観 .*私の番 \d+ 案件の今・待ち \d+ .*一緒に進めている仕事 \d+ .*私の番 \d+ .*ほかの案件の私の番 3 .*仕事2 .*仕事1 .*私の番なし 1/)
+    assert.match(text(h), /外観 .*私の番( [1-9]\d*)? 案件の今・待ち( [1-9]\d*)? メモ .*ほかの案件の私の番 3 .*仕事2 .*仕事1 .*私の番なし 1/)
     assert.equal(h.match(/role="tab"/g)?.length, 3)
-    if (!current?.cockpit) assert.match(text(h), /ありません .*ありません/)
+    assert.doesNotMatch(h, /一緒に進めている仕事 0|>0<\/span>/)
+    if (!current?.cockpit) assert.doesNotMatch(h, /class="section-title">私の番/)
   }
 })
 
@@ -543,4 +545,27 @@ test('東京の午前0時に繰り上げ、今日・3日以内・すべてで前
   assert.equal(draw('3d').match(/data-row=/g)?.length, 3)
   assert.equal(draw('all').match(/data-row=/g)?.length, 5)
   assert.doesNotMatch(draw('all'), /memoMore/)
+})
+
+test('Orca の倍率は等倍以外のパネルに限り、操縦席がないときは他案件から始める', () => {
+  const m = model({ panel: true, orcaZoom: 0.8333, summaries: [
+    { root: '/other', name: '北風商事 ｜ 在庫管理', state: 'ok', total: 2, replies: 1, counts: {}, errors: [] }
+  ] }, [])
+  const h = html(m)
+  assert.match(h, /class="ck pnl"[^>]*style="--orca-zoom:0.8333"/)
+  assert.match(h, /class="queue"[^>]*>\s*<section><h2 class="section-title">ほかの案件の私の番 2/)
+  assert.match(h, /<small>北風商事｜<\/small>在庫管理/)
+  assert.doesNotMatch(html({ ...m, panel: false }), /--orca-zoom/)
+  assert.doesNotMatch(html({ ...m, orcaZoom: 1 }), /--orca-zoom/)
+})
+
+test('通常の票だけのパネルでは今の線と空の共同作業欄を省く', () => {
+  const m = model({ panel: true })
+  for (const b of m.boards) {
+    b.d.cowork = []
+    b.d.queue = b.d.queue.filter(r => r.card.kind !== 'stuck' && !r.card.due)
+  }
+  const h = html(m)
+  assert.match(h, /class="lane none"/)
+  assert.doesNotMatch(h, /now-line|cowork-list/)
 })

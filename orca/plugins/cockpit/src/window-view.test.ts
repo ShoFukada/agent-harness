@@ -597,7 +597,8 @@ test('初見 2 巡目: 見張るの経路は線の一覧で「最終確認 hh:mm
   assert.match(t, /Slack #aoba-dev 最終確認 /)
   assert.doesNotMatch(t, /に読んだ/)
   assert.match(CSS, /\.ck\.win \.wdet \{ display:flex; flex-direction:column; min-height:100%; \}/)
-  assert.match(CSS, /\.ck\.win \.dbtn \{ margin-top:auto;/)
+  assert.match(CSS, /\.ck\.win \.wdet:has\(> \.dbtn\)::after \{[^}]*flex:1;/)
+  assert.match(CSS, /\.ck\.win \.dbtn \{ order:1;/)
 })
 
 test('初見 2 巡目: タスクのエージェントが停止で要対応に出ていれば、全体の行と詳細の状態も停止と出す（作業中と「停止を開く」を並べない）', () => {

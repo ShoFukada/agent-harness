@@ -1,4 +1,5 @@
-import { afterEach, assert, mockHost, mountWorker as mountRaw, test } from 'orca/testing'
+import { afterEach, assert, mockHost, mountWorker as mountRaw } from 'orca/testing'
+import { test } from 'node:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'

@@ -23,6 +23,7 @@ export type Model = {
   errors: string[]
   /** パネル（Orca の右のサイドバー、前面の案件 1 つ）。 */
   panel?: boolean
+  orcaZoom?: number
   allTotal?: number
 }
 export type { Theme }
@@ -767,12 +768,10 @@ function queueHtml(rows: VRow[], now: number, ui: Ui, svg: (raw: string) => stri
   }
   const order: Bucket[] = ['stuck', 'over', 'today', 'tomorrow', 'week', 'later', 'none']
   const out: string[] = []
-  let nowDrawn = false
   for (const b of order) {
     const list = lanes.get(b)
-    if (b !== 'over' && b !== 'stuck' && !nowDrawn) {
+    if (b === 'today' && out.length) {
       out.push(`<div class="now-line" aria-hidden="true"><span>今 ${hhmm(now)}</span><i></i></div>`)
-      nowDrawn = true
     }
     if (!list) continue
     const sub = b === 'today' ? fmtDate(localDay(now)) : b === 'over' || b === 'stuck' ? `${list.length} 件` : ''
@@ -869,7 +868,7 @@ function jobsHtml(b: Board, now: number, label: string): string {
     ${here.length ? `<h3 class="job-title">この作業場所の仕事</h3><ul class="jobs">${here.map((j) => jobHtml(j, b, false)).join('')}</ul>` : ''}
     ${ms.length ? `<ul class="ms">${ms.map((x) => `<li><b>${x.left === 0 ? '今日' : `あと ${x.left} 日`}</b><span>${esc(x.label)}</span></li>`).join('')}</ul>` : ''}
     ${groups || (b.v.here?.length ? '' : '<p class="mut">動いている仕事はありません</p>')}
-    ${done ? `<p class="mut" style="margin:6px 0 0;font-size:var(--fs-xs)">済んだ仕事 ${done}</p>` : ''}</section>`
+    ${done ? `<p class="mut" style="margin:4px 0 0;font-size:var(--fs-xs)">済んだ仕事 ${done}</p>` : ''}</section>`
 }
 
 function miniList(name: string, title: string, rows: VRow[], ui: Ui, now: number, svg: (raw: string) => string, showWs: boolean, right: (r: Row) => string, openByDefault: boolean): string {
@@ -893,7 +892,7 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
   const here = board?.d.jobs.find((j) => board.v.here?.includes(j.id))
   const name = board?.v.cockpit?.workspace.name ?? m.focused?.split('/').at(-1) ?? '操縦席'
   const reading = m.reading
-  const place = reading ? reading : !board ? '操縦席なし。ほかの案件の私の番は下に出ます' : here
+  const place = reading ? reading : !board ? '操縦席なし' : here
     ? `${here.title}・${here.owner?.state ? `担当 ${OWNER_STATE[here.owner.state]}` : jobStatus(here)}` : board.v.worktreeName ?? (board.v.here ? '作業場所' : '窓口の作業場所')
   const top = `<header class="top">
     <div class="project"><b>${esc(name)}</b>${moreMenu(ui, shown)}</div>
@@ -902,7 +901,8 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
   </header>`
   const notes = [...m.errors, ...shown.flatMap((b) => b.v.errors.map((e) => `${b.v.cockpit?.workspace.name ?? ''}: ${e}`))]
   const errs = notes.filter((e) => !isSoft(e))
-  const start = `<div class="ck${m.panel ? ' pnl' : ''}" data-theme="${ui.dark ? 'dark' : 'light'}">${top}
+  const zoom = m.panel && m.orcaZoom && m.orcaZoom !== 1 ? ` style="--orca-zoom:${esc(m.orcaZoom)}"` : ''
+  const start = `<div class="ck${m.panel ? ' pnl' : ''}" data-theme="${ui.dark ? 'dark' : 'light'}"${zoom}>${top}
     <main class="board${m.panel ? ' panel' : ''}" data-pane="${ui.pane ?? 'queue'}">
       ${errs.length ? `<div class="errs" role="alert">${errs.map((e) => `<div>${esc(e)}</div>`).join('')}</div>` : ''}`
   const end = `</main>${toastsHtml(ui, now)}</div>`
@@ -925,8 +925,8 @@ export function render(m: Model, ui: Ui, now: number, svg: (raw: string) => stri
       ${unseen.length && ui.open.unseen ? `<div class="notes warn" role="status"><b>窓口が読めていないもの</b>${unseen.map((x) => `<div>${esc(x)}</div>`).join('')}<div>窓口が直すので、ここで押すものはありません</div></div>` : ''}
       ${handoffHtml(shown, now)}
       ${m.panel ? '' : casesHtml(m, ui, now)}
-      <div class="queue" aria-label="私の番">${coworkHtml(shown, ui, true, reading)}
-        <h2 class="section-title">私の番 ${reading ? '' : total}</h2>${reading ?? cards}${standbyHtml(shown, ui)}${otherBoards(m, board?.root ?? m.focused, ui)}</div>
+      <div class="queue" aria-label="私の番">${coworkHtml(shown, ui, reading)}
+        ${board || reading ? `<h2 class="section-title">私の番 ${reading ? '' : total}</h2>${reading ?? cards}${standbyHtml(shown, ui)}` : ''}${otherBoards(m, board?.root ?? m.focused, ui)}</div>
       <aside class="side">${reading || side || '<p class="mut">ありません</p>'}</aside>
     ${end}`
 }
@@ -954,7 +954,7 @@ export function toastsHtml(ui: Ui, now: number, root?: string): string {
 
 function paneSwitch(ui: Ui, total: number | undefined, sideCount: number, today: number): string {
   const tab = (pane: Ui['pane'], label: string, count?: number) =>
-    `<button type="button" role="tab" data-pane="${pane}" aria-selected="${(ui.pane ?? 'queue') === pane}">${label}${count === undefined ? '' : ` <span class="${count ? 'count' : 'mut'}">${count}</span>`}</button>`
+    `<button type="button" role="tab" data-pane="${pane}" aria-selected="${(ui.pane ?? 'queue') === pane}">${label}${count ? ` <span class="count">${count}</span>` : ''}</button>`
   return `<div class="paneswitch" role="tablist" aria-label="出すもの">
     ${tab('queue', '私の番', total)}${tab('side', '案件の今・待ち', total === undefined ? undefined : sideCount)}${tab('memo', 'メモ', today)}</div>`
 }
@@ -1007,9 +1007,9 @@ export function preface(r: Row): string {
 
 export { UNDO_GRACE_MS, OTHER }
 
-export function coworkHtml(boards: Board[], ui: Ui, panel = false, reading?: Model['reading']): string {
+export function coworkHtml(boards: Board[], ui: Ui, reading?: Model['reading']): string {
   const rows = boards.flatMap((b) => b.d.cowork.map((r) => ({ ...r, v: b.v })))
-  if (!panel && !rows.length) return ''
+  if (!rows.length && !reading) return ''
   const waiting = boards.reduce((sum, b) => sum + b.d.replies, 0)
   const line = (name: string, text: string) => `<div class="live-line"><b>${name}</b><span>${linkedNote(text.replace(/^#{1,6}\s+/, ''))}</span></div>`
   const items = rows.map((r) => {
@@ -1029,14 +1029,14 @@ export function coworkHtml(boards: Board[], ui: Ui, panel = false, reading?: Mod
       ${cleanupRow(r, `<div class="live-actions">${answerActs(r, ui)}<button class="btn quiet" type="button" data-act="focus" data-key="${esc(keyOf(r))}">担当の${agent?.chat ? 'チャット' : '端末'}を開く</button></div>`)}
     </article>`
   })
-  return `<section class="cowork-list"><h2 class="section-title">一緒に進めている仕事 ${reading ? '' : rows.length}${waiting ? `<span>返事待ち ${waiting}</span>` : ''}</h2>${reading || items.join('') || '<p class="mut">ありません</p>'}</section>`
+  return `<section class="cowork-list"><h2 class="section-title">一緒に進めている仕事 ${reading ? '' : rows.length}${waiting ? `<span>返事待ち ${waiting}</span>` : ''}</h2>${reading || items.join('')}</section>`
 }
 
 function otherBoards(m: Model, root: string | undefined, ui: Ui) {
   const others = (m.summaries ?? []).filter((x) => x.root !== root).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'ja'))
   const row = (x: (typeof others)[number]) => {
     const [client, project] = x.name.split(WORKSPACE_NAME_SEP)
-    const name = workspaceNameOk(x.name) ? `<small>${esc(client)}${WORKSPACE_NAME_SEP}</small>${esc(project)}` : esc(x.name)
+    const name = workspaceNameOk(x.name) ? `<small>${esc(client.trim())}${WORKSPACE_NAME_SEP}</small>${esc(project.trim())}` : esc(x.name)
     const info = x.unreadable ? '読めません。' + esc(x.errors[0] ?? '')
       : (x.replies ? `返事 ${x.replies}` : '') + (x.total ? `<b class="count">${x.total}</b>` : '')
     return `<button class="project-link" type="button" data-act="project" data-root="${esc(x.root)}"><span>${name}</span>${info ? `<span>${info}</span>` : ''}</button>`

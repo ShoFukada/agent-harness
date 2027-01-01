@@ -2427,3 +2427,27 @@ test('メモが届いたか不明なときは再送前の確認を促し、画�
     await chat.refused(reason)
   }
 })
+
+test('固定パネルは Preferences の更新に追従し、読めない倍率は等倍に戻す', async () => {
+  const { a, rows } = workspaces()
+  const home = tmp('cockpit-home-')
+  const file = path.join(home, 'Library/Application Support/orca/Preferences')
+  mkdirSync(path.dirname(file), { recursive: true })
+  const { origin, port, s } = await start(rows, a, undefined, undefined, undefined, 0, { home })
+  const { read } = await pinned(origin, a)
+  assert.equal((await read()).orcaZoom, 1)
+  const prefs = (level: number | string) => JSON.stringify({
+    partition: { per_host_zoom_levels: { a: { localhost: 2 }, b: { '/app.asar/out/renderer/index.html': level } } }
+  })
+  let time = Date.now() / 1000
+  for (const [raw, expected] of [
+    ['{', 1], ['{}', 1], [prefs(1), 1.2], [prefs(10), 1], [prefs(-10), 1], [prefs('-1'), 1], [prefs(-1), 0.8333]
+  ] as const) {
+    writeFileSync(file, raw)
+    time += 1
+    utimesSync(file, time, time)
+    assert.equal((await read()).orcaZoom, expected)
+  }
+  const win = listen(port, s.token)
+  assert.equal((await win.until(() => true)).orcaZoom, undefined)
+})

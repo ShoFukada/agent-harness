@@ -347,7 +347,7 @@ test('結んだカードが全部閉じたのに済でないタスクを stale_t
   assert.deepEqual(closed(report(c, w.log, [gone], undefined, 'skipped', NOW)), [STALE])
   assert.deepEqual(closed(report(c, w.log, [gone], facts('failed'), 'ok', NOW)), [STALE], '止まった worker は停止の票で拾う')
   // 担当の受け取り（同じ仕事の開いた担当）として読む worker は、Dispatch が終わっていれば出す。
-  c.owners = [{ id: 'o1', stream: 's1', title: '一覧の担当', state: 'open', worker: { task_id: 'task_aoba_list' } }]
+  c.owners = [{ id: 'o1', stream: 's1', title: '一覧の担当', state: 'open', worker: { run_id: 'run_l', task_id: 'task_aoba_list' } }]
   assert.deepEqual(closed(report(c, w.log, [gone], facts('dispatched'), 'ok', NOW)), [STALE], '担当が動いていれば出さない')
   assert.deepEqual(closed(report(c, w.log, [gone], facts('stopped'), 'ok', NOW)), ['t1（結んだカードが全部閉じた）', STALE])
 })
@@ -849,7 +849,7 @@ test('hook の CLI（orcaFacts）も、作業中でない一緒に作る担当�
     list: async () => ({ runs: [{ id: 'run_owner', coordinator: 'structworker_aws' }, { id: 'run_main', coordinator: null }] }),
     workers: async (run: string) => (read.push(run), byRun[run] ?? [])
   }
-  const cli = (state: AgentRow['state'], r = runs) =>
+  const cli = (state: AgentRow['state'], r: Parameters<typeof orcaFacts>[9] = runs) =>
     orcaFacts('/ws', w.cockpit, async () => [], async () => [], async () => null, undefined, undefined, undefined, async () => [{ session: 'sess-aws', kind: 'chat' as const, state }], r).then((x) => x.facts!)
   const facts = await cli('done')
   assert.deepEqual([facts.coordinating, read], [{ o1: ['ctx_w'] }, ['run_main', 'run_owner']])
