@@ -41,8 +41,8 @@ test('diff に変更の説明を書いた新規カードと開いたカードの
   check(1)
   c.cards.push({ ...review, diff: 'docs/a.md' })
   check(2)
-  c.cards.at(-1)!.diff = diff
-  check(2)
+  const message = applyChange(c, { cards: [{ ...review, rev: 2 }] }).errors.join()
+  assert.ok(message.includes(diff.slice(0, 25)) && !message.includes(diff))
 })
 
 test('差分ページとローカルファイルを通し、説明文と壊れた URL は欄ごとに断る', () => {
@@ -50,15 +50,43 @@ test('差分ページとローカルファイルを通し、説明文と壊れ�
   const write = (patch: Partial<Card>) => applyChange(c, { cards: [{ ...revised(c), ...patch }] }).errors
   for (const diff of ['https://github.com/org/repo/compare/a...b', 'https://github.com/org/repo/pull/42',
     'http://localhost:8080', 'file:///tmp/report.html', '/tmp/report.html', '~/docs/a.md', 'docs/a.md',
+    'docs/設計（案）.md', 'docs/議事録（1月）、補足.md', 'docs/my file.md', 'file:///tmp/a b.html', './p310', 'bin/tool', '', '  ',
     'README.md', 'docs/a.md#anchor', 'results/report.html?query', 'src/app.ts:42'])
     assert.deepEqual(write({ diff }), [], diff)
-  for (const diff of ['変更を確認', 'before / after を確認', '表示。md', 'docs/変更（済）', 'docs/a.md\n次', 'docs/' + '長'.repeat(1100),
+  for (const diff of ['追加/削除を整理', 'before/after を確認', 'hover/focus の配色を修正', ' docs/a.md', 'docs/a.md ',
+    'file:///tmp/変更（済）', 'file:///tmp/a%0Ab.md', '変更を確認', 'before / after を確認', '表示。md', 'docs/変更（済）', 'docs/a.md\n次', 'docs/' + '長'.repeat(1100),
     'https://', 'https://host/a b', 'file:///tmp/a b', 'https://user:pass@host', 'ftp://host/file'])
     assert.match(write({ diff }).join(), /diff は/, diff)
   const href = '変更を確認してください'
   const errors = write({ href, links: [{ label: '資料', href }], from: { who: '担当', href }, draft: { to: '担当', text: '確認', href } })
   for (const field of ['href', 'links[0].href', 'from.href', 'draft.href'])
     assert.ok(errors.some((e) => e.includes(`カード d21: ${field} は`)), field)
+})
+
+test('チャットの宛名は from.href、メールの宛先は draft.href にだけ書ける', () => {
+  const c = aoba()
+  const chat = 'orca_session_id:00000000-0000-4000-8000-000000000000'
+  const mail = 'mailto:user@example.com'
+  const write = (href: string) => applyChange(c, { cards: [{ ...revised(c), from: { who: '担当', href: chat },
+    draft: { to: '担当', text: '確認', format: 'mail', href } }] }, { lint: { d21: { format: 'mail', violations: [] } } }).errors
+  assert.deepEqual(write(mail), [])
+  for (const href of [chat, 'mailto:', 'mailto:user', 'mailto:u ser@example.com', 'mailto:u\nser@example.com'])
+    assert.match(write(href).join(), /draft\.href は/)
+  for (const href of [chat, mail])
+    assert.match(applyChange(c, { cards: [{ ...revised(c), href }] }).errors.join(), /d21: href は/)
+})
+
+test('古い説明文を残して閉じる・題を直す・リンクを並べ替えるときは再検査しない', () => {
+  const c = aoba()
+  const links = [{ label: '資料', href: 'docs/a.md' }, { label: '差分', href: '追加/削除を整理' }]
+  const old = { ...revised(c), id: 'd999', diff: '表示を直した。', links }
+  c.cards.push(old)
+  const write = (patch: Partial<Card>) => applyChange(c, { cards: [{ ...old, rev: old.rev + 1, ...patch }] }).errors
+  assert.deepEqual(write({ state: 'done', rev: old.rev }), [])
+  assert.deepEqual(write({ title: '図を追加するか' }), [])
+  assert.deepEqual(write({ links: [...links].reverse() }), [])
+  assert.deepEqual(write({ links: links.slice(1) }), [])
+  assert.match(write({ links: [{ label: '資料', href: '追加/削除を確認' }] }).join(), /links\[0\]\.href は/)
 })
 
 test('済のカードの古い説明文は書き戻せるが、新たな誤記は断る', () => {

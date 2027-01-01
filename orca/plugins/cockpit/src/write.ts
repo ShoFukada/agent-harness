@@ -1,5 +1,6 @@
 // 帳簿（cockpit.json）を書く道具の中身。窓口は Write・Edit で cockpit.json を書かず、この検査を通した変更だけを書く（R47-1）。
 // ファイルに触らない純粋な関数で、CLI（window/write.ts）が読み書きとロックを受け持つ。
+import { fileURLToPath } from 'node:url'
 import { issues } from './issues.ts'
 import {
   ASK_ID, cleanupText, isCleanupOp, badFields, CHAT_HANDLE, busyDispatch, CARD_SHAPE, returnId, tidyOpsOf, cardHeadError, DRAFT_FORMATS, draftRoute, FORMAT_LABEL, FORMS, INTAKE_SHAPE, LEGACY_TASK_KEYS, isNewCard, OPTION_COLUMNS, missingFields, overlay, parseCockpit, REQUEST_SHAPE, RUN_ID, STATUS_MAX, TASK_MARKS, TASK_SHAPE, timeOf, unmappedElements, upgradeCard, WATCH_SHAPE, WORKER_SHAPE,
@@ -872,37 +873,51 @@ function contentErrors(card: Card, rows: Rows, input: Input): string[] {
   return out.map((s) => `カード ${card.id}: ${s}${CARDS_GUIDE}`)
 }
 
-function linkTarget(value: string): boolean {
-  if (/[\x00-\x1f\u2028\u2029]/.test(value) || value.trim() !== value) return false
-  if (/^https?:\/\//i.test(value) || value.startsWith('file://')) {
-    if (/\s/.test(value)) return false
+const controlChar = /[\x00-\x1f\u2028\u2029]/
+
+function linkTarget(field: string, value: string): boolean {
+  if (controlChar.test(value) || value.trim() !== value) return false
+  if (field === 'from.href' && value.startsWith(CHAT_HANDLE))
+    return /^[\w-]+$/.test(value.slice(CHAT_HANDLE.length))
+  if (field === 'draft.href' && /^mailto:/i.test(value))
+    return /^mailto:[^\s@:/?#]+@(?:[\w-]+\.)+[a-z0-9-]+(?:\?\S*)?$/i.test(value)
+  if (/^https?:\/\//i.test(value)) {
     const url = URL.parse(value)
-    if (!url || url.username || url.password) return false
-    return url.protocol !== 'file:' || (!url.host && url.pathname !== '/')
+    return !!url && !/\s/.test(value) && !url.username && !url.password
   }
-  // 行番号・クエリ・アンカーを除いたファイル名で判定する。存在と所属は開くときに確かめる。
-  const file = value.split(/[?#]/, 1)[0]!.replace(/:\d+$/, '')
-  if (file.length > 1024 || /[。、（）]|^[a-z][\w+.-]*:/i.test(file)) return false
-  if (file.includes('/')) return !file.endsWith('/') && !/\s\/|\/\s/.test(file)
-  return /^.+\.[a-z0-9_-]+$/i.test(file)
+  // file URL は開くときと同じく復号してから、末尾のファイル名を見る。
+  let file: string
+  if (value.startsWith('file://')) {
+    try { file = fileURLToPath(value) } catch { return false }
+  } else {
+    if (/^[a-z][\w+.-]*:/i.test(value)) return false
+    file = value.split(/[?#]/, 1)[0]!
+  }
+  file = file.replace(/:\d+$/, '')
+  if (file.length > 1024 || file.includes('。') || controlChar.test(file)) return false
+  const slash = file.lastIndexOf('/')
+  const base = file.slice(slash + 1)
+  return /^.+\.[a-z0-9_-]+$/i.test(base) || (slash >= 0 && /^[\w.-]+$/.test(base))
 }
 
 function linkErrors(card: Card, prev: Card | undefined): string[] {
   const errors: string[] = []
-  // 閉じるだけのときや済のカードの書き戻しでは、以前から残る説明文を直させない。
-  const all = !prev || (card.state === 'open' && card.rev > prev.rev)
   function check(field: string, value?: string, old?: string) {
-    if (value == null || (!all && value === old) || linkTarget(value)) return
+    if (!value?.trim() || value === old || linkTarget(field, value)) return
     const hint = field === 'diff'
       ? '差分ページの URL（PR・compare）か差分ファイルのパスを書く（変更の説明は purpose・look_for・evidence に書く）'
       : '開く先の URL（http・https・file）かファイルのパスを書く'
-    errors.push(`カード ${card.id}: ${field} は${hint}`)
+    const preview = value.replace(/^https?:\/\/[^/]*@/i, '…@').replace(/\s+/g, ' ')
+    errors.push(`カード ${card.id}: ${field} は${hint}。入力「${clip(preview)}」`)
   }
   check('diff', card.diff, prev?.diff)
   check('href', card.href, prev?.href)
   check('draft.href', card.draft?.href, prev?.draft?.href)
   check('from.href', card.from?.href, prev?.from?.href)
-  card.links?.forEach((link, i) => check(`links[${i}].href`, link.href, prev?.links?.[i]?.href))
+  const previous = new Set(Array.isArray(prev?.links) ? prev.links.map((link) => link?.href) : [])
+  card.links?.forEach(({ href }, i) => {
+    if (!previous.has(href)) check(`links[${i}].href`, href)
+  })
   return errors
 }
 
