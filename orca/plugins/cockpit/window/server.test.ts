@@ -2429,30 +2429,39 @@ test('メモが届いたか不明なときは再送前の確認を促し、画�
   }
 })
 
+const zoomSchema = 'CREATE TABLE profile_state_documents(domain TEXT PRIMARY KEY, payload TEXT)'
+
 async function zoomPanel(t: TestContext) {
   const { a, rows } = workspaces()
   const home = tmp('cockpit-home-')
   const root = path.join(home, 'Library/Application Support/Orca')
   const { origin } = await start(rows, a, undefined, undefined, undefined, 0, { home })
   const { read } = await pinned(origin, a)
-  function profile(id = 'local-default') {
-    const dir = path.join(root, 'profiles', id)
-    mkdirSync(dir, { recursive: true })
-    const db = new DatabaseSync(path.join(dir, 'profile-state.db'))
-    t.after(() => db.close())
-    db.exec('PRAGMA journal_mode=WAL; CREATE TABLE profile_state_documents(domain TEXT PRIMARY KEY, payload TEXT)')
-    const update = db.prepare("INSERT OR REPLACE INTO profile_state_documents VALUES ('ui', ?)")
-    return (uiZoomLevel: number | string) => update.run(JSON.stringify({ uiZoomLevel }))
-  }
-  return { root, profile, zoom: async () => (await read()).orcaZoom }
-}
-
-test('固定パネルは古い Preferences よりプロファイルの等倍を優先する', async t => {
-  const { root, profile, zoom } = await zoomPanel(t)
-  const set = profile()
+  mkdirSync(root, { recursive: true })
   writeFileSync(path.join(root, 'Preferences'), JSON.stringify({
     partition: { per_host_zoom_levels: { a: { '/renderer/index.html': -1 } } }
   }))
+  function emptyProfile(id = 'local-default') {
+    const dir = path.join(root, 'profiles', id)
+    mkdirSync(dir, { recursive: true })
+    const file = path.join(dir, 'profile-state.db')
+    const db = new DatabaseSync(file)
+    t.after(() => db.close())
+    return { db, file }
+  }
+  function profile(id?: string) {
+    const { db } = emptyProfile(id)
+    db.exec('PRAGMA journal_mode=WAL')
+    db.exec(zoomSchema)
+    const update = db.prepare("INSERT OR REPLACE INTO profile_state_documents VALUES ('ui', ?)")
+    return (uiZoomLevel: number | string) => update.run(JSON.stringify({ uiZoomLevel }))
+  }
+  return { root, emptyProfile, profile, zoom: async () => (await read()).orcaZoom }
+}
+
+test('固定パネルは古い Preferences よりプロファイルの等倍を優先する', async t => {
+  const { profile, zoom } = await zoomPanel(t)
+  const set = profile()
   assert.equal(await zoom(), 0.8333)
   set('0')
   assert.equal(await zoom(), 0.8333)
@@ -2460,6 +2469,32 @@ test('固定パネルは古い Preferences よりプロファイルの等倍を�
   assert.equal(await zoom(), 1)
   set(10)
   assert.equal(await zoom(), 1)
+})
+
+test('固定パネルは排他ロック解除後に DB が未更新でも倍率を読み直す', async t => {
+  const { emptyProfile, zoom } = await zoomPanel(t)
+  const { db, file } = emptyProfile()
+  // WAL では排他トランザクション中も読み取れるので、通常のジャーナルを使う。
+  db.exec(`PRAGMA journal_mode=DELETE;
+    ${zoomSchema};
+    INSERT INTO profile_state_documents VALUES ('ui', '{"uiZoomLevel":1}');
+    BEGIN EXCLUSIVE`)
+  const before = await fsp.stat(file)
+  assert.equal(await zoom(), 0.8333)
+  db.exec('ROLLBACK')
+  const after = await fsp.stat(file)
+  assert.equal(after.mtimeMs, before.mtimeMs)
+  assert.equal(after.size, before.size)
+  assert.equal(await zoom(), 1.2)
+})
+
+test('固定パネルはテーブルがない場合も payload が壊れている場合も Preferences を使う', async t => {
+  const { emptyProfile, zoom } = await zoomPanel(t)
+  const { db } = emptyProfile()
+  assert.equal(await zoom(), 0.8333)
+  db.exec(zoomSchema)
+  db.exec("INSERT INTO profile_state_documents VALUES ('ui', '{')")
+  assert.equal(await zoom(), 0.8333)
 })
 
 test('固定パネルは WAL への追記で倍率を更新する', async t => {

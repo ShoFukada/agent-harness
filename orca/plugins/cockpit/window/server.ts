@@ -259,8 +259,10 @@ export function createServer(opts: Options) {
     }))
     const key = JSON.stringify([id, ...stamps])
     if (zoomCache?.key === key) return zoomCache.scale
-    const scale = (stamps[1] && profileZoom(file)) ?? await preferencesZoom(preferences)
-    zoomCache = { key, scale }
+    const own = stamps[1] ? profileZoom(file) : undefined
+    const scale = own ?? await preferencesZoom(preferences)
+    // ロックが外れてもファイル情報は変わらないので、DB が読めなければ次回も試す。
+    if (own !== undefined || !stamps[1]) zoomCache = { key, scale }
     return scale
   }
   async function windowView(at: string | null) {
