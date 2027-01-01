@@ -76,9 +76,9 @@ import time
 # nix-darwin は ~/.claude/hooks にこの clone の hooks のフォルダを張る。同じフォルダのモジュールを読む
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from cockpit_records import (  # noqa: E402
-    ASK_ID, BINDING, CARD_ID, KEEPER, NOTICE_PREFIX, RETURN_ID, active_rulings, add_ruling, append_jsonl, append_notice, append_utterance,
+    ASK_ID, BINDING, CARD_ID, KEEPER, NOTICE_PREFIX, ORCA_RESTART, RETURN_ID, active_rulings, add_ruling, append_jsonl, append_notice, append_utterance,
     chat_home, cockpit, cockpit_root_at, cockpit_state_path, is_relay, iso, ledger_guard, load_keep, locked, mtime, norm, now, orca_mail,
-    open_lines, orca, orca_result, out, path_of, read_json, read_jsonl, ruling_line, rulings, run_orca, save_keep, state_report, ts, utterances,
+    open_lines, orca, orca_result, out, path_of, read_json, read_jsonl, ruling_line, rulings, run_orca, save_keep, state_report, ts, unwrap_prompt, utterances,
     write_json
 )
 from consult_returns import (  # noqa: E402
@@ -377,8 +377,8 @@ def on_prompt(root, inp):
         if not_speech(prompt):
             # Orca の知らせだけを記録する（窓の合図・相談の知らせ・背景の作業の知らせは、待ちを解く出来事ではない）
             mail = orca_mail(prompt)
-            if mail:
-                append_notice(root, {"at": iso(), "session": session, "prompt": mail})
+            if mail or prompt.strip() == ORCA_RESTART:
+                append_notice(root, {"at": iso(), "session": session, "prompt": mail or ORCA_RESTART})
             save_keep(root, keep)
             bind_main(root, inp, False, takeover_text)
             # 知らせが続く離席中も順番を見失わないよう、ID と理由だけを流す（R186。件数・念押し・checks は流さない）
@@ -709,6 +709,7 @@ def hook():
         return
     kind = None
     if inp.get("hook_event_name") == "UserPromptSubmit":
+        inp["prompt"] = unwrap_prompt(inp.get("prompt"))
         try:
             note_turn()
         except OSError as e:
@@ -757,7 +758,7 @@ def cmd_relay(args):
         inp = json.loads(sys.stdin.read() or "{}")
     except ValueError:
         inp = {}
-    sys.exit(0 if isinstance(inp, dict) and is_relay(inp.get("prompt")) else 1)
+    sys.exit(0 if isinstance(inp, dict) and isinstance(inp.get("prompt"), str) and is_relay(inp["prompt"]) else 1)
 
 
 def cmd_ledger_guard(args):

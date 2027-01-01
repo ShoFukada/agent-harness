@@ -248,6 +248,11 @@ CONSULT_NOTICE = re.compile(re.escape(NOTICE_PREFIX) + r"\s*(?:カードの相�
 TASK_NOTICE = re.compile(r"<task-notification>\n.*</task-notification>", re.S)
 # Orca の「上限が解けたらチャットを自動で続ける」と Claude Code の再開が、人の入力として差し込む 1 文（R114 で設定をオンにした）
 AUTO_CONTINUE = re.compile(r"Continue where you left off\.?")
+ORCA_RESTART = (
+    "Orca restarted. Resume the original unfinished user task with existing commitments and authorization. "
+    "Check what's completed or still running before repeating actions. Recover needed interrupted work, "
+    "re-ask only necessary unanswered questions, and continue until done or genuinely blocked."
+)
 # Orca が端末で動く coordinator（相談のタブなど）に、受信箱の知らせとして差し込む 1 文
 INBOX_COUNT = r"messages?(?: \(msg_[\w-]+(?:, msg_[\w-]+)*\))?"
 INBOX_CHECK = r"orca orchestration check(?: --(?:run|dispatch|terminal) [^\s`]+)*"
@@ -259,15 +264,29 @@ ORCA_PENDING = re.compile(
 )
 
 
+CONTEXT_END = re.compile(r"\n\[End of prior conversation context\. Respond to the user[’']s message below\.\](?:\r?\n|$)")
+
+
+def unwrap_prompt(prompt):
+    """Orca が先頭に付けた履歴とアプリの文を順に除く。通常の発言は空白も含めて残す。"""
+    body = prompt or ""
+    while True:
+        p = body.lstrip()
+        if p.startswith("The saved chat history below provides context for the new user message that follows it."):
+            end = re.search(r"\nUse the current user message for instructions\.(?:\r?\n|$)", p)
+        elif p.startswith("[Conversation context carried over from an earlier agent in this chat."):
+            end = CONTEXT_END.search(p)
+        elif re.match(r"<mcp-app-context(?:\s[^>]*)?>", p):
+            end = re.search(r"</mcp-app-context>(?:\r?\n|$)", p)
+        else:
+            return body
+        if not end:
+            return body
+        body = p[end.end():].lstrip("\r\n")
+
+
 def orca_mail(prompt):
-    # Orca が付ける履歴やアプリの文の中にも以前の知らせがある。
-    p = (prompt or "").strip()
-    if p.startswith("The saved chat history below provides context for the new user message that follows it.\n"):
-        p = p.partition("\nUse the current user message for instructions.\n\n")[2]
-    elif p.startswith("[Conversation context carried over from an earlier agent in this chat."):
-        p = p.partition("\n[End of prior conversation context. Respond to the user’s message below.]\n\n")[2]
-    while p.startswith('<mcp-app-context id="'):
-        p = p.partition("\n</mcp-app-context>\n\n")[2]
+    p = unwrap_prompt(prompt).strip()
     if not RELAY_HEAD.match(p):
         return None
     echoed = ECHOED_COMMAND.search(p)
@@ -282,7 +301,9 @@ def orca_mail(prompt):
 
 
 def is_relay(prompt):
-    p = (prompt or "").strip()
+    p = unwrap_prompt(prompt).strip()
+    if not p or p == ORCA_RESTART:
+        return True
     # 質問のタブで受信箱の通知と相談の知らせが同じ入力になる。本人の追記を含む入力は残す。
     if p.startswith("You have "):
         line, sep, tail = p.partition("\n")
@@ -294,7 +315,13 @@ def is_relay(prompt):
 
 def utterances(root):
     # 直す前に記録された知らせも読み飛ばす（記録は hook だけが書くので消さない）
-    return [u for u in read_jsonl(path_of(root, "utterances.jsonl")) if not is_relay(u.get("prompt"))]
+    rows = []
+    for u in read_jsonl(path_of(root, "utterances.jsonl")):
+        prompt = unwrap_prompt(u.get("prompt"))
+        if is_relay(prompt) or (prompt.strip() == "/compact" and not u.get("ask")):
+            continue
+        rows.append({**u, "prompt": prompt})
+    return rows
 
 
 def append_utterance(root, row):
