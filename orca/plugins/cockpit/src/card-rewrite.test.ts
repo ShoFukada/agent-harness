@@ -140,7 +140,7 @@ test('本文の番号は同時に書くカード・タスク・判断と照合�
   assert.match(err, /manual.steps\[0\].*p310/)
   assert.match(err, /t3.*表示を調べる.*R104.*確認して閉じる.*R999/)
   assert.equal(run({ title: 't3.medium、p3100、p311、foo_p310、d3b2e16、`p310`、`R104`', manual: { ...p.manual, command: 'echo t3' },
-    quote: 't3', request: 'p310', reason: 'R104', background: { text: '背景', quote: 'p310' }, href: 'p310', links: [{ label: 'p310', href: 't3' }] }), '')
+    quote: 't3', request: 'p310', reason: 'R104', background: { text: '背景', quote: 'p310' }, href: './p310', links: [{ label: 'p310', href: './t3' }] }), '')
   assert.equal(run({ title: 'R7年度の予算を決める' }), '')
   const draft = { to: '担当', via: 'LINE', text: 'R104・p310', format: 'line' as const, attachments: ['確認資料.pdf'] }
   const send = { ...p, kind: 'send', manual: undefined, draft }

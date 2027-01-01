@@ -33,6 +33,45 @@ const revised = (c: Cockpit): Card => ({
 })
 const utter = [{ id: 'u1', at: '2026-11-21T09:00:00+09:00' }, { id: 'u2', at: '2026-11-21T09:10:00+09:00' }, { id: 'u3', at: '2026-11-21T09:20:00+09:00' }]
 
+test('diff に変更の説明を書いた新規カードと開いたカードの改訂には記入先を返す', () => {
+  const c = aoba()
+  const diff = '左パネルをOrca本体のprofile-state.db（ui.uiZoomLevel・WAL更新）へリアルタイム追従させて現在の100%等倍に戻し、ダーク地色をOrcaペインと統一した。0件セクション・重複見出し・黒帯見出し・不要な時刻線を省き、4px余白グリッド・選択線視認性・タッチ幅16px入力を整えた'
+  const review: Card = { id: 'v336', kind: 'review', state: 'open', rev: 1, title: '表示を確認', stream: 's1', diff }
+  const check = (rev: number) => assert.match(applyChange(c, { cards: [{ ...review, rev }] }).errors.join(), /カード v336: diff .*URL.*パス.*purpose・look_for・evidence/)
+  check(1)
+  c.cards.push({ ...review, diff: 'docs/a.md' })
+  check(2)
+  c.cards.at(-1)!.diff = diff
+  check(2)
+})
+
+test('差分ページとローカルファイルを通し、説明文と壊れた URL は欄ごとに断る', () => {
+  const c = aoba()
+  const write = (patch: Partial<Card>) => applyChange(c, { cards: [{ ...revised(c), ...patch }] }).errors
+  for (const diff of ['https://github.com/org/repo/compare/a...b', 'https://github.com/org/repo/pull/42',
+    'http://localhost:8080', 'file:///tmp/report.html', '/tmp/report.html', '~/docs/a.md', 'docs/a.md',
+    'README.md', 'docs/a.md#anchor', 'results/report.html?query', 'src/app.ts:42'])
+    assert.deepEqual(write({ diff }), [], diff)
+  for (const diff of ['変更を確認', 'before / after を確認', '表示。md', 'docs/変更（済）', 'docs/a.md\n次', 'docs/' + '長'.repeat(1100),
+    'https://', 'https://host/a b', 'file:///tmp/a b', 'https://user:pass@host', 'ftp://host/file'])
+    assert.match(write({ diff }).join(), /diff は/, diff)
+  const href = '変更を確認してください'
+  const errors = write({ href, links: [{ label: '資料', href }], from: { who: '担当', href }, draft: { to: '担当', text: '確認', href } })
+  for (const field of ['href', 'links[0].href', 'from.href', 'draft.href'])
+    assert.ok(errors.some((e) => e.includes(`カード d21: ${field} は`)), field)
+})
+
+test('済のカードの古い説明文は書き戻せるが、新たな誤記は断る', () => {
+  const c = aoba()
+  const old: Card = { ...revised(c), state: 'done', diff: '表示を修正した。' }
+  c.cards.push({ ...old, id: 'v331' })
+  const saved = card(c, 'v331')
+  assert.deepEqual(applyChange(c, { cards: [saved] }).errors, [])
+  const changed = { ...saved, rev: saved.rev + 1 }
+  assert.deepEqual(applyChange(c, { cards: [{ ...changed, href: 'docs/a.md' }] }).errors, [])
+  assert.match(applyChange(c, { cards: [{ ...changed, diff: '表示を再修正した。' }] }).errors.join(), /v331: diff は/)
+})
+
 test('書く道具: 全体の置き換え・知らない欄・形の違う欄・無い参照を断り、理由を返す', () => {
   const c = aoba()
   assert.match(applyChange(c, { version: 3 }).errors[0]!, /書けない欄: version/)

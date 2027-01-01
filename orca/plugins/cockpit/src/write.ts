@@ -872,6 +872,40 @@ function contentErrors(card: Card, rows: Rows, input: Input): string[] {
   return out.map((s) => `カード ${card.id}: ${s}${CARDS_GUIDE}`)
 }
 
+function linkTarget(value: string): boolean {
+  if (/[\x00-\x1f\u2028\u2029]/.test(value) || value.trim() !== value) return false
+  if (/^https?:\/\//i.test(value) || value.startsWith('file://')) {
+    if (/\s/.test(value)) return false
+    const url = URL.parse(value)
+    if (!url || url.username || url.password) return false
+    return url.protocol !== 'file:' || (!url.host && url.pathname !== '/')
+  }
+  // 行番号・クエリ・アンカーを除いたファイル名で判定する。存在と所属は開くときに確かめる。
+  const file = value.split(/[?#]/, 1)[0]!.replace(/:\d+$/, '')
+  if (file.length > 1024 || /[。、（）]|^[a-z][\w+.-]*:/i.test(file)) return false
+  if (file.includes('/')) return !file.endsWith('/') && !/\s\/|\/\s/.test(file)
+  return /^.+\.[a-z0-9_-]+$/i.test(file)
+}
+
+function linkErrors(card: Card, prev: Card | undefined): string[] {
+  const errors: string[] = []
+  // 閉じるだけのときや済のカードの書き戻しでは、以前から残る説明文を直させない。
+  const all = !prev || (card.state === 'open' && card.rev > prev.rev)
+  function check(field: string, value?: string, old?: string) {
+    if (value == null || (!all && value === old) || linkTarget(value)) return
+    const hint = field === 'diff'
+      ? '差分ページの URL（PR・compare）か差分ファイルのパスを書く（変更の説明は purpose・look_for・evidence に書く）'
+      : '開く先の URL（http・https・file）かファイルのパスを書く'
+    errors.push(`カード ${card.id}: ${field} は${hint}`)
+  }
+  check('diff', card.diff, prev?.diff)
+  check('href', card.href, prev?.href)
+  check('draft.href', card.draft?.href, prev?.draft?.href)
+  check('from.href', card.from?.href, prev?.from?.href)
+  card.links?.forEach((link, i) => check(`links[${i}].href`, link.href, prev?.links?.[i]?.href))
+  return errors
+}
+
 /**
  * カードの行の断り: 頭の形・語調・文面の書式・欄の形・参照・整理の指示・要素と行き先・版。開いたカードで必須の欄が欠けていれば warning で名指しする。
  * 語調と文面は渡された形で見てから、変更の行そのものを読み込みと同じ形に直す（upgradeCard。書く行も、このあとの検査もこの形を使う）。
@@ -889,6 +923,7 @@ function cardErrors(x: Card, c: Cockpit, rows: Rows, input: Input): { errors: st
   // 返しの印は読むときは配列なら受ける（python の照合と同じ）が、書くときは return_id の形だけにする。
   const bad = [...badFields(card), ...(['from_returns', 'held_returns'] as const).filter((k) => Array.isArray(card[k]) && !card[k]!.every(returnId))]
   if (bad.length) out.push(`カード ${card.id}: ${bad.join('・')} の形が違う${CARDS_GUIDE}`)
+  if (!bad.length) out.push(...linkErrors(card, prev))
   if (!has(rows.streams, card.stream)) out.push(`カード ${card.id}: 仕事 ${card.stream} が無い`)
   for (const t of card.tasks ?? []) {
     if (!has(rows.tasks, t)) out.push(`カード ${card.id}: タスク ${t} が無い`)
